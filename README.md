@@ -50,11 +50,12 @@ If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live ref
 
 | Route | Purpose |
 | --- | --- |
-| `GET /` | Single-page UI (leaderboard + late-window curves + replay) |
+| `GET /` | Single-page UI (leaderboard + curves + checkpoint tabs + replay) |
 | `GET /api/health` | Health check |
 | `GET /api/leaderboard?scene=&window=` | Rank from store |
 | `GET /api/curves?scene=` | Late-window cumulative ΔI series (downsampled) |
-| `GET /api/replay?scene=&index=` | Post-race scrub slice of the curve |
+| `GET /api/checkpoints?scene=` | T-30…T-1 + SEALED ranking frames (nearest samples) |
+| `GET /api/replay?scene=&index=` | Post-race scrub slice of the curve (+ checkpoint labels) |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 
 ## Railway deploy
@@ -169,27 +170,55 @@ UI: enable **重播模式** after seal to scrub the time axis without auto-jumpi
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CURVE_DIR` | `<store_dir>/curves` | Curve JSON directory |
+| `CHECKPOINT_DIR` | `<store_dir>/checkpoints` | Checkpoint board JSON directory |
 | `LATE_WINDOW_SEC` | `2700` (45m) | Late window length |
 | `CURVE_MAX_POINTS` | `160` | Cap after density downsample |
 | `CURVE_TOP_N` | `6` | Horses drawn on chart |
 | `PRUNE_RAW_WHEN_SEALED` | `0` | `1` = drop raw JSONL for scene when curve seals |
 
+### Checkpoint ranking boards (T-N + SEALED)
+
+Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **SEALED** (pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points.
+
+Each frame: label, timestamp used, horse ranks with cumulative / attributed inflow, share of ΔP, odds, confidence.
+
+**Never marked missed.** If the poller did not hit the exact second, the builder picks the nearest sample (or interpolates when neighbors straddle the target). Soft quality tolerances (still emit outside them):
+
+| Label | Tolerance |
+| --- | --- |
+| T-30, T-15 | ±60 s |
+| T-10 | ±45 s |
+| T-5 | ±30 s |
+| T-4 | ±25 s |
+| T-3 | ±20 s |
+| T-2, T-1 | ±15 s |
+| SEALED | ±30 s |
+
+```bash
+cashflow checkpoints --store data/snapshots.jsonl --scene 5
+cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --json
+```
+
+UI: **檢查點排行榜** tabs by label; sealed replay payloads also include these frames.
+
 ## Package layout
 
 ```
 src/cashflow/
-  client.py        # j18 HTTP (urllib)
-  poller.py        # lifecycle-aware cadence
-  store.py         # JSONL snapshot store
-  curves.py        # late-window cumulative ΔI + downsample
-  curve_store.py   # bounded curve JSON + raw prune
-  parse.py         # odds / timely / rank parsers
-  lifecycle.py     # OPEN→…→SEALED→CLOSED
-  attribution.py   # WIN implied share → ΔI
-  leaderboard.py   # ranking + text/JSON
-  web.py           # single-page UI + $PORT server
+  client.py            # j18 HTTP (urllib)
+  poller.py            # lifecycle-aware cadence
+  store.py             # JSONL snapshot store
+  curves.py            # late-window cumulative ΔI + downsample
+  curve_store.py       # bounded curve JSON + raw prune
+  checkpoints.py       # T-N + SEALED ranking frames (nearest/interpolate)
+  checkpoint_store.py  # compact checkpoint JSON
+  parse.py             # odds / timely / rank parsers
+  lifecycle.py         # OPEN→…→SEALED→CLOSED
+  attribution.py       # WIN implied share → ΔI
+  leaderboard.py       # ranking + text/JSON
+  web.py               # single-page UI + $PORT server
   cli.py
-Dockerfile         # Railway-friendly image
+Dockerfile             # Railway-friendly image
 railway.toml
 ```
 

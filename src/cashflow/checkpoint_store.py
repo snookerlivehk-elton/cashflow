@@ -1,0 +1,122 @@
+"""Bounded persistence for late-window checkpoint ranking boards.
+
+One small JSON file per (date_id, scene_num). Separate from continuous
+curve series — same post-time axis, fixed T-N + SEALED frames only.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+from .checkpoints import (
+    CHECKPOINT_OFFSETS_MIN,
+    DEFAULT_MIN_ABS_DELTA_I,
+    DEFAULT_TOP_N,
+    CheckpointBoard,
+    build_checkpoint_board,
+)
+from .curves import DEFAULT_LATE_WINDOW_SEC
+from .models import OddsSnapshot
+from .store import JsonlSnapshotStore
+
+log = logging.getLogger(__name__)
+
+
+class CheckpointBoardStore:
+    """One JSON file per (date_id, scene_num) under a directory."""
+
+    def __init__(self, directory: str | Path) -> None:
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, scene_num: int, date_id: int | None) -> Path:
+        did = "na" if date_id is None else str(date_id)
+        return self.directory / f"{did}_scene{scene_num}.json"
+
+    def save(self, board: CheckpointBoard) -> Path:
+        path = self._path(board.scene_num, board.date_id)
+        path.write_text(
+            json.dumps(board.to_dict(), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def load(
+        self, scene_num: int, *, date_id: int | None = None
+    ) -> CheckpointBoard | None:
+        if date_id is not None:
+            path = self._path(scene_num, date_id)
+            if path.exists():
+                return CheckpointBoard.from_dict(
+                    json.loads(path.read_text(encoding="utf-8"))
+                )
+            return None
+        matches = sorted(self.directory.glob(f"*_scene{scene_num}.json"))
+        if not matches:
+            return None
+        return CheckpointBoard.from_dict(
+            json.loads(matches[-1].read_text(encoding="utf-8"))
+        )
+
+    def upsert_from_snapshots(
+        self,
+        snapshots: list[OddsSnapshot],
+        *,
+        late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
+        top_n: int = DEFAULT_TOP_N,
+        min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
+    ) -> CheckpointBoard | None:
+        board = build_checkpoint_board(
+            snapshots,
+            late_window_sec=late_window_sec,
+            top_n=top_n,
+            min_abs_delta_i=min_abs_delta_i,
+            offsets_min=CHECKPOINT_OFFSETS_MIN,
+        )
+        if board is None:
+            return None
+        self.save(board)
+        return board
+
+    def list_scenes(self) -> list[tuple[int | None, int]]:
+        out: list[tuple[int | None, int]] = []
+        for path in sorted(self.directory.glob("*_scene*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                out.append((data.get("date_id"), int(data["scene_num"])))
+            except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+                continue
+        return out
+
+
+def ensure_checkpoints_for_scene(
+    snap_store: JsonlSnapshotStore,
+    checkpoint_store: CheckpointBoardStore,
+    scene_num: int,
+    *,
+    date_id: int | None = None,
+    late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
+    top_n: int = DEFAULT_TOP_N,
+    min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
+) -> CheckpointBoard | None:
+    """Rebuild checkpoint boards from snapshots; fall back to persisted JSON."""
+    snaps = snap_store.load_scene(scene_num, date_id=date_id)
+    if len(snaps) < 2:
+        return checkpoint_store.load(scene_num, date_id=date_id)
+
+    board = checkpoint_store.upsert_from_snapshots(
+        snaps,
+        late_window_sec=late_window_sec,
+        top_n=top_n,
+        min_abs_delta_i=min_abs_delta_i,
+    )
+    if board:
+        log.debug(
+            "checkpoints scene=%s frames=%s sealed=%s",
+            scene_num,
+            len(board.frames),
+            board.sealed,
+        )
+    return board
