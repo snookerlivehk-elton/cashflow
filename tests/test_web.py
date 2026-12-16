@@ -109,7 +109,17 @@ def test_http_endpoints(tmp_path):
         assert 'data-page="history"' in html
         assert 'data-page="ops"' in html
         assert 'id="scene"' not in html  # no scene dropdown
-        assert "refreshMode" in html
+        # Live is display-only; window/refresh/reload live under 運維 overrides
+        live_html = html[html.find('id="view-live"') : html.find('id="view-history"')]
+        ops_html = html[html.find('id="view-ops"') :]
+        assert 'id="window"' not in live_html
+        assert 'id="refreshMode"' not in live_html
+        assert 'id="reload"' not in live_html
+        assert "liveTune" in live_html
+        assert "進階覆寫" in ops_html
+        assert 'id="window"' in ops_html
+        assert 'id="refreshMode"' in ops_html
+        assert 'id="reload"' in ops_html
         assert "setInterval" in html
         assert "/api/scenes" in html
         assert "/api/history" in html
@@ -122,6 +132,8 @@ def test_http_endpoints(tmp_path):
         assert "/api/checkpoints" in html
         assert "封盤" in html
         assert "密封" not in html
+        assert "重新載入" not in live_html
+        assert "視窗（秒）" not in live_html
 
         conn.request("GET", "/api/config")
         cfg = json.loads(conn.getresponse().read())
