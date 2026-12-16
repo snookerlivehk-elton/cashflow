@@ -90,6 +90,25 @@ docker build -t cashflow .
 docker run --rm -p 8080:8080 -e PORT=8080 -e ENABLE_POLLER=0 cashflow
 ```
 
+## 阿里云热更新
+
+On every push to `main`, [`.github/workflows/deploy-aliyun.yml`](.github/workflows/deploy-aliyun.yml) SSHs to the server and runs `/cashflow/hot-update.sh` (`git fetch` + hard reset to `origin/main`, `pip install`, `systemctl restart cashflow`).
+
+Required GitHub repository secrets:
+
+| Secret | Required | Meaning |
+| --- | --- | --- |
+| `ALIYUN_HOST` | yes | Server hostname or IP |
+| `ALIYUN_USER` | yes | SSH user |
+| `ALIYUN_SSH_KEY` | yes | Private key (PEM); never commit this |
+| `ALIYUN_PORT` | no | SSH port (default `22`) |
+
+Agents or local machines can run the same path over SSH (use your own key; do not put private keys in the repo):
+
+```bash
+ssh -i ~/.ssh/<your-aliyun-key> -p "${ALIYUN_PORT:-22}" "${ALIYUN_USER}@${ALIYUN_HOST}" /cashflow/hot-update.sh
+```
+
 ## CLI
 
 ### Live poller → JSONL snapshots
