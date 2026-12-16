@@ -143,6 +143,28 @@ class Poller:
         self.polls_done += 1
         return written
 
+    def refresh_scene(self, scene_num: int) -> OddsSnapshot | None:
+        """Fetch timely + one scene (for UI live refresh). Ensures scene is tracked."""
+        if scene_num not in self.runtime:
+            self.runtime[scene_num] = SceneRuntime(scene_num=scene_num)
+        self._throttle()
+        try:
+            timely = parse_timely(self.client.fetch_timely())
+            self._last_global_poll = self.clock()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("timely fetch failed during refresh: %s", exc)
+            timely = {}
+        focus = timely.get("focus_scene")
+        focus_type = timely.get("focus_type")
+        result_scene = timely.get("result_scene")
+        return self._poll_scene(
+            scene_num,
+            focus_scene=focus if isinstance(focus, int) else None,
+            focus_type=focus_type if isinstance(focus_type, int) else None,
+            result_scene=result_scene if isinstance(result_scene, int) else None,
+            force_odds=True,
+        )
+
     def _poll_scene(
         self,
         scene_num: int,
@@ -150,6 +172,7 @@ class Poller:
         focus_scene: int | None,
         focus_type: int | None,
         result_scene: int | None,
+        force_odds: bool = False,
     ) -> OddsSnapshot | None:
         rt = self.runtime[scene_num]
         try:
@@ -181,11 +204,11 @@ class Poller:
         rt.lifecycle = pre.value
         rt.last_poll_at = self.clock()
 
-        if not should_poll_odds(pre) and pre != Lifecycle.SEALED:
-            return None
-
-        if pre == Lifecycle.CLOSED:
-            return None
+        if not force_odds:
+            if not should_poll_odds(pre) and pre != Lifecycle.SEALED:
+                return None
+            if pre == Lifecycle.CLOSED:
+                return None
 
         try:
             self._throttle()

@@ -1,0 +1,512 @@
+"""Minimal single-page late-money leaderboard web UI (stdlib http.server).
+
+Binds $PORT for Railway. Prefer JSONL store; optional live refresh + background poller.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from .client import J18Client
+from .leaderboard import (
+    build_leaderboard_from_delta,
+    build_rolling_leaderboard,
+    deltas_from_snapshots,
+)
+from .attribution import attribute_win_delta
+from .poller import Poller, PollerConfig
+from .store import JsonlSnapshotStore
+
+log = logging.getLogger(__name__)
+
+PAGE_HTML = """<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>臨場大額流入</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #1a222c;
+    --text: #e8eef4;
+    --muted: #8b9aab;
+    --accent: #3d9a6a;
+    --warn: #c9a227;
+    --bad: #c45c5c;
+    --line: #2a3542;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: "Noto Sans TC", "PingFang TC", "Helvetica Neue", sans-serif;
+    background:
+      radial-gradient(1200px 600px at 10% -10%, #1c3a2e 0%, transparent 55%),
+      radial-gradient(900px 500px at 100% 0%, #243044 0%, transparent 50%),
+      var(--bg);
+    color: var(--text);
+  }
+  main { max-width: 920px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  h1 { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.02em; margin: 0 0 0.25rem; }
+  .sub { color: var(--muted); font-size: 0.95rem; margin-bottom: 1.25rem; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end;
+    margin-bottom: 1rem;
+  }
+  label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; color: var(--muted); }
+  select, button {
+    font: inherit; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); padding: 0.45rem 0.7rem;
+  }
+  button {
+    background: var(--accent); border-color: transparent; color: #04140c;
+    font-weight: 600; cursor: pointer;
+  }
+  button.secondary { background: var(--panel); color: var(--text); border-color: var(--line); }
+  button:disabled { opacity: 0.5; cursor: wait; }
+  .meta {
+    display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem;
+    font-size: 0.85rem; color: var(--muted); margin-bottom: 0.75rem;
+  }
+  .meta strong { color: var(--text); font-weight: 600; }
+  .flags span {
+    display: inline-block; margin: 0.15rem 0.25rem 0 0; padding: 0.15rem 0.45rem;
+    border: 1px solid var(--line); border-radius: 4px; font-size: 0.75rem;
+  }
+  table {
+    width: 100%; border-collapse: collapse; background: rgba(26,34,44,0.72);
+    border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  }
+  th, td { padding: 0.55rem 0.65rem; text-align: right; border-bottom: 1px solid var(--line); }
+  th:nth-child(2), td:nth-child(2) { text-align: center; }
+  th { font-size: 0.75rem; color: var(--muted); font-weight: 600; background: #141b23; }
+  tr:last-child td { border-bottom: none; }
+  .conf-ok { color: var(--accent); }
+  .conf-caution { color: var(--warn); }
+  .conf-low, .conf-stale { color: var(--bad); }
+  .empty, .err { color: var(--muted); padding: 1.5rem 0; }
+  .err { color: var(--bad); }
+  footer { margin-top: 1rem; font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<main>
+  <h1>臨場大額流入</h1>
+  <p class="sub">WIN 隱含份額估計 · 非官方每馬投注額</p>
+  <div class="bar">
+    <label>場次
+      <select id="scene"></select>
+    </label>
+    <label>視窗（秒）
+      <select id="window">
+        <option value="60" selected>60</option>
+        <option value="120">120</option>
+        <option value="0">相鄰幀</option>
+      </select>
+    </label>
+    <button type="button" id="reload">重新載入</button>
+    <button type="button" class="secondary" id="refresh">Live 刷新</button>
+  </div>
+  <div class="meta" id="meta"></div>
+  <div class="flags" id="flags"></div>
+  <div id="board"><p class="empty">載入中…</p></div>
+  <footer id="disclaimer"></footer>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+async function boot() {
+  const cfg = await (await fetch('/api/config')).json();
+  const sel = $('scene');
+  sel.innerHTML = '';
+  (cfg.scenes || []).forEach((n) => {
+    const o = document.createElement('option');
+    o.value = n; o.textContent = '第 ' + n + ' 場';
+    if (n === cfg.default_scene) o.selected = true;
+    sel.appendChild(o);
+  });
+  if (cfg.default_window != null) $('window').value = String(cfg.default_window);
+  sel.addEventListener('change', load);
+  $('window').addEventListener('change', load);
+  $('reload').addEventListener('click', load);
+  $('refresh').addEventListener('click', () => load(true));
+  await load(false);
+}
+function fmt(n) {
+  if (n == null || Number.isNaN(n)) return '—';
+  return Number(n).toLocaleString('en-HK', { maximumFractionDigits: 0 });
+}
+function pct(n) {
+  if (n == null) return '—';
+  return (n * 100).toFixed(1) + '%';
+}
+async function load(live) {
+  const scene = $('scene').value;
+  const windowSec = $('window').value;
+  $('reload').disabled = true;
+  $('refresh').disabled = true;
+  try {
+    let url = '/api/leaderboard?scene=' + encodeURIComponent(scene)
+      + '&window=' + encodeURIComponent(windowSec);
+    if (live === true) {
+      url = '/api/refresh?scene=' + encodeURIComponent(scene)
+        + '&window=' + encodeURIComponent(windowSec);
+      const res = await fetch(url, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      render(data);
+    } else {
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      render(data);
+    }
+  } catch (e) {
+    $('board').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+    $('meta').innerHTML = '';
+    $('flags').innerHTML = '';
+  } finally {
+    $('reload').disabled = false;
+    $('refresh').disabled = false;
+  }
+}
+function render(data) {
+  const board = data.leaderboard || data;
+  const rows = board.leaderboard || [];
+  $('meta').innerHTML =
+    '<span>lifecycle <strong>' + (board.lifecycle || '—') + '</strong></span>' +
+    '<span>Δ pool.WIN <strong>' + fmt(board.delta_pool) + '</strong></span>' +
+    '<span>window <strong>' + ((board.window && board.window.kind) || '—') + '</strong></span>' +
+    (data.snapshot_count != null ? '<span>snapshots <strong>' + data.snapshot_count + '</strong></span>' : '') +
+    (data.poller_running != null ? '<span>poller <strong>' + (data.poller_running ? 'on' : 'off') + '</strong></span>' : '');
+  const flags = board.flags || [];
+  $('flags').innerHTML = flags.length
+    ? flags.map((f) => '<span>' + f + '</span>').join('')
+    : '';
+  $('disclaimer').textContent = board.disclaimer
+    || 'estimated from pool + odds; not official per-horse investment';
+  if (!rows.length) {
+    $('board').innerHTML = '<p class="empty">尚無上榜資料（需要 ≥2 幀快照，或門檻過濾後為空）</p>';
+    return;
+  }
+  let html = '<table><thead><tr>'
+    + '<th>#</th><th>馬</th><th>估計流入 ΔI</th><th>佔 ΔP</th><th>賠率</th><th>信心</th>'
+    + '</tr></thead><tbody>';
+  rows.forEach((e) => {
+    const odds = (e.odds_t1 != null && e.odds_t2 != null)
+      ? (e.odds_t1 + '→' + e.odds_t2) : '—';
+    const conf = e.confidence || 'ok';
+    html += '<tr>'
+      + '<td>' + e.rank + '</td>'
+      + '<td>' + e.horse + '</td>'
+      + '<td>' + fmt(e.delta_investment_est) + '</td>'
+      + '<td>' + pct(e.share_of_delta_pool) + '</td>'
+      + '<td>' + odds + '</td>'
+      + '<td class="conf-' + conf + '">' + conf + '</td>'
+      + '</tr>';
+  });
+  html += '</tbody></table>';
+  $('board').innerHTML = html;
+}
+boot();
+</script>
+</body>
+</html>
+"""
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_scenes(raw: str | None) -> list[int]:
+    if not raw or not raw.strip():
+        return list(range(1, 12))
+    return [int(x) for x in raw.split(",") if x.strip()]
+
+
+def leaderboard_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    window: float = 60.0,
+    min_delta_i: float = 500.0,
+    min_delta_p: float = 1000.0,
+    top: int = 12,
+) -> dict[str, Any]:
+    snaps = store.load_scene(scene)
+    if len(snaps) < 2:
+        return {
+            "scene_num": scene,
+            "lifecycle": snaps[-1].lifecycle if snaps else "SKIP",
+            "window": {"kind": "insufficient"},
+            "pool": "WIN",
+            "delta_pool": 0.0,
+            "leaderboard": [],
+            "flags": ["need_more_snapshots"],
+            "disclaimer": "estimated from pool + odds; not official per-horse investment",
+            "snapshot_count": len(snaps),
+            "error": None,
+        }
+
+    if window and window > 0:
+        board = build_rolling_leaderboard(
+            snaps,
+            window_seconds=window,
+            min_abs_delta_i=min_delta_i,
+            min_delta_p=min_delta_p,
+            top_n=top,
+        )
+    else:
+        deltas = deltas_from_snapshots(snaps, skip_sealed=True)
+        if not deltas:
+            d = attribute_win_delta(snaps[-2], snaps[-1])
+            deltas = [d] if d else []
+        board = (
+            build_leaderboard_from_delta(
+                deltas[-1],
+                min_abs_delta_i=min_delta_i,
+                min_delta_p=min_delta_p,
+                top_n=top,
+            )
+            if deltas
+            else None
+        )
+
+    if board is None:
+        return {
+            "scene_num": scene,
+            "lifecycle": snaps[-1].lifecycle,
+            "window": {"kind": "empty"},
+            "pool": "WIN",
+            "delta_pool": 0.0,
+            "leaderboard": [],
+            "flags": ["no_attributable_delta"],
+            "disclaimer": "estimated from pool + odds; not official per-horse investment",
+            "snapshot_count": len(snaps),
+        }
+
+    out = board.to_dict()
+    out["snapshot_count"] = len(snaps)
+    return out
+
+
+class AppState:
+    def __init__(
+        self,
+        *,
+        store_path: str,
+        scenes: list[int],
+        default_scene: int,
+        window: float,
+        base_url: str,
+        enable_poller: bool,
+        min_interval: float,
+        min_delta_i: float = 500.0,
+        min_delta_p: float = 1000.0,
+    ) -> None:
+        self.store = JsonlSnapshotStore(store_path)
+        self.scenes = scenes
+        self.default_scene = default_scene
+        self.window = window
+        self.base_url = base_url
+        self.min_delta_i = min_delta_i
+        self.min_delta_p = min_delta_p
+        self.client = J18Client(base_url=base_url)
+        self.poller = Poller(
+            self.client,
+            self.store,
+            PollerConfig(
+                scenes=scenes,
+                store_path=store_path,
+                global_min_interval=min_interval,
+            ),
+        )
+        self.poller_thread: threading.Thread | None = None
+        self.poller_running = False
+        self._stop = threading.Event()
+        if enable_poller:
+            self.start_poller()
+
+    def start_poller(self) -> None:
+        if self.poller_running:
+            return
+        self._stop.clear()
+        self.poller_running = True
+
+        def _run() -> None:
+            log.info("background poller started scenes=%s", self.scenes)
+            while not self._stop.is_set():
+                try:
+                    self.poller.poll_once()
+                except Exception:  # noqa: BLE001
+                    log.exception("background poll failed")
+                # cadence: reuse poller sleep via short wait; poll_once already throttles
+                self._stop.wait(2.0)
+            self.poller_running = False
+            log.info("background poller stopped")
+
+        self.poller_thread = threading.Thread(target=_run, name="cashflow-poller", daemon=True)
+        self.poller_thread.start()
+
+    def stop_poller(self) -> None:
+        self._stop.set()
+
+
+def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            log.info("%s - %s", self.address_string(), fmt % args)
+
+        def _send(self, code: int, body: bytes, content_type: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, code: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self._send(code, raw, "application/json; charset=utf-8")
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path
+            qs = parse_qs(parsed.query)
+
+            if path in ("/", "/index.html"):
+                self._send(200, PAGE_HTML.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if path == "/api/health":
+                self._json(200, {"ok": True})
+                return
+            if path == "/api/config":
+                self._json(
+                    200,
+                    {
+                        "scenes": state.scenes,
+                        "default_scene": state.default_scene,
+                        "default_window": state.window,
+                        "poller_running": state.poller_running,
+                        "store": str(state.store.path),
+                    },
+                )
+                return
+            if path == "/api/leaderboard":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    window = float((qs.get("window") or [state.window])[0])
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/window"})
+                    return
+                payload = leaderboard_payload(
+                    state.store,
+                    scene=scene,
+                    window=window,
+                    min_delta_i=state.min_delta_i,
+                    min_delta_p=state.min_delta_p,
+                )
+                payload["poller_running"] = state.poller_running
+                self._json(200, payload)
+                return
+
+            self._json(404, {"error": "not found"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path
+            qs = parse_qs(parsed.query)
+            if path != "/api/refresh":
+                self._json(404, {"error": "not found"})
+                return
+            try:
+                scene = int((qs.get("scene") or [state.default_scene])[0])
+                window = float((qs.get("window") or [state.window])[0])
+            except (TypeError, ValueError):
+                self._json(400, {"error": "invalid scene/window"})
+                return
+            try:
+                snap = state.poller.refresh_scene(scene)
+            except Exception as exc:  # noqa: BLE001
+                self._json(502, {"error": f"live refresh failed: {exc}"})
+                return
+            payload = leaderboard_payload(
+                state.store,
+                scene=scene,
+                window=window,
+                min_delta_i=state.min_delta_i,
+                min_delta_p=state.min_delta_p,
+            )
+            payload["poller_running"] = state.poller_running
+            payload["refreshed"] = snap.to_dict() if snap else None
+            self._json(200, payload)
+
+    return Handler
+
+
+def build_state_from_env() -> AppState:
+    scenes = _parse_scenes(os.environ.get("SCENES"))
+    default_scene = int(os.environ.get("SCENE", scenes[0] if scenes else 1))
+    if default_scene not in scenes:
+        scenes = sorted(set(scenes) | {default_scene})
+    return AppState(
+        store_path=os.environ.get("STORE_PATH", "data/snapshots.jsonl"),
+        scenes=scenes,
+        default_scene=default_scene,
+        window=float(os.environ.get("WINDOW_SECONDS", "60")),
+        base_url=os.environ.get("BASE_URL", "https://api.j18.hk"),
+        enable_poller=_env_bool("ENABLE_POLLER", False),
+        min_interval=float(os.environ.get("MIN_INTERVAL", "2")),
+        min_delta_i=float(os.environ.get("MIN_DELTA_I", "500")),
+        min_delta_p=float(os.environ.get("MIN_DELTA_P", "1000")),
+    )
+
+
+def serve(
+    host: str = "0.0.0.0",
+    port: int | None = None,
+    *,
+    state: AppState | None = None,
+) -> None:
+    if port is None:
+        port = int(os.environ.get("PORT", "8080"))
+    app = state or build_state_from_env()
+    Path(app.store.path).parent.mkdir(parents=True, exist_ok=True)
+    handler = make_handler(app)
+    httpd = ThreadingHTTPServer((host, port), handler)
+    log.info(
+        "cashflow web on http://%s:%s store=%s poller=%s",
+        host,
+        port,
+        app.store.path,
+        app.poller_running,
+    )
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        log.info("shutting down")
+    finally:
+        app.stop_poller()
+        httpd.server_close()
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    serve()
+
+
+if __name__ == "__main__":
+    main()

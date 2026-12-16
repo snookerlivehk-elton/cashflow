@@ -97,6 +97,25 @@ def cmd_rank(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    from .web import AppState, serve
+
+    scenes = [int(x) for x in args.scenes.split(",") if x.strip()]
+    state = AppState(
+        store_path=args.store,
+        scenes=scenes,
+        default_scene=args.scene if args.scene is not None else scenes[0],
+        window=args.window,
+        base_url=args.base_url,
+        enable_poller=args.poller,
+        min_interval=args.min_interval,
+        min_delta_i=args.min_delta_i,
+        min_delta_p=args.min_delta_p,
+    )
+    serve(host=args.host, port=args.port, state=state)
+    return 0
+
+
 def cmd_replay(args: argparse.Namespace) -> int:
     """Replay a JSONL of OddsSnapshot (or build from fixture helper path)."""
     path = Path(args.input)
@@ -172,6 +191,20 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--top", type=int, default=12)
     replay.add_argument("--json", action="store_true")
     replay.set_defaults(func=cmd_replay)
+
+    serve_p = sub.add_parser("serve", help="Single-page web UI (binds PORT)")
+    serve_p.add_argument("--host", default="0.0.0.0")
+    serve_p.add_argument("--port", type=int, default=None, help="default: $PORT or 8080")
+    serve_p.add_argument("--store", default="data/snapshots.jsonl")
+    serve_p.add_argument("--scenes", default="1,2,3,4,5,6,7,8,9,10,11")
+    serve_p.add_argument("--scene", type=int, default=None, help="default scene in UI")
+    serve_p.add_argument("--window", type=float, default=60.0)
+    serve_p.add_argument("--base-url", default="https://api.j18.hk")
+    serve_p.add_argument("--poller", action="store_true", help="background lifecycle poller")
+    serve_p.add_argument("--min-interval", type=float, default=2.0)
+    serve_p.add_argument("--min-delta-i", type=float, default=500.0)
+    serve_p.add_argument("--min-delta-p", type=float, default=1000.0)
+    serve_p.set_defaults(func=cmd_serve)
 
     return p
 

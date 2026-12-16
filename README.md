@@ -1,6 +1,6 @@
 # cashflow — 臨場大額資金流入排行 (MVP)
 
-Estimates late-money WIN inflow per horse from j18 `pool.WIN` + win odds (implied-share attribution), with lifecycle-aware polling. Output is a moneyflow007-style leaderboard with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed`).
+Estimates late-money WIN inflow per horse from j18 `pool.WIN` + win odds (implied-share attribution), with lifecycle-aware polling. Output is a moneyflow007-style leaderboard (CLI + minimal web UI) with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed`).
 
 > Estimates only — not official per-horse investment.
 
@@ -23,6 +23,57 @@ Fixtures under `tests/fixtures/` are copied from recorded j18 samples and synthe
 
 ```bash
 pytest -q
+```
+
+## Web UI (local)
+
+Single page: pick scene → late-money inflow table. Prefers JSONL store; **Live 刷新** polls j18 once then re-ranks.
+
+```bash
+# optional: seed snapshots via poller first, or leave empty and use Live 刷新
+cashflow serve --port 8080 --store data/snapshots.jsonl --scene 5
+# with background lifecycle poller:
+cashflow serve --port 8080 --poller --scenes 5,6,7
+# equivalent:
+PORT=8080 python -m cashflow.web
+```
+
+Open `http://127.0.0.1:8080/`.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /` | Single-page UI |
+| `GET /api/health` | Health check |
+| `GET /api/leaderboard?scene=&window=` | Rank from store |
+| `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
+
+## Railway deploy
+
+**Start command:** `python -m cashflow.web`
+
+Dockerfile included (`railway.toml` points at it). Bind address is `0.0.0.0`; port from `$PORT`.
+
+Suggested env vars:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | HTTP listen port (Railway sets this) |
+| `STORE_PATH` | `/data/snapshots.jsonl` (in image) / `data/snapshots.jsonl` locally | Snapshot JSONL |
+| `SCENE` | first of `SCENES` | Default scene in UI |
+| `SCENES` | `1,2,…,11` | Scene list + poller targets |
+| `WINDOW_SECONDS` | `60` | Rolling window for ranking |
+| `ENABLE_POLLER` | `0` | `1` = background lifecycle poller thread |
+| `MIN_INTERVAL` | `2` | Global throttle seconds |
+| `BASE_URL` | `https://api.j18.hk` | j18 API base |
+| `MIN_DELTA_I` | `500` | Min \|ΔI\| to list |
+| `MIN_DELTA_P` | `1000` | Flag small Δ pool |
+
+Attach a **volume** at `/data` if you set `STORE_PATH=/data/snapshots.jsonl`, otherwise snapshots vanish on restart.
+
+```bash
+# local Docker smoke
+docker build -t cashflow .
+docker run --rm -p 8080:8080 -e PORT=8080 -e ENABLE_POLLER=0 cashflow
 ```
 
 ## CLI
@@ -71,7 +122,10 @@ src/cashflow/
   lifecycle.py     # OPEN→…→SEALED→CLOSED
   attribution.py   # WIN implied share → ΔI
   leaderboard.py   # ranking + text/JSON
+  web.py           # single-page UI + $PORT server
   cli.py
+Dockerfile         # Railway-friendly image
+railway.toml
 ```
 
 ## Notes

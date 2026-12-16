@@ -15,6 +15,7 @@ dev = ["pytest>=7.0"]
 
 [project.scripts]
 cashflow = "cashflow.cli:main"
+cashflow-web = "cashflow.web:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
