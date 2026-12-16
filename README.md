@@ -40,9 +40,10 @@ PORT=8080 python -m cashflow.web
 
 Open `http://127.0.0.1:8080/`.
 
-**Auto-refresh (browser):** dropdown — 自動（依 lifecycle）/ 臨場 5·8·10s / 一般 20s / 慢 30s / Off.  
+**Auto-refresh (browser):** dropdown — 自動（依距開跑分鐘）/ 臨場 5·8·10s / 一般 20s / 慢 30s / Off.  
 Default mode from `REFRESH_MODE` or `?refresh=auto`.  
-Auto defaults: OPEN **20s**, LATE/NEAR **8s**, AT_POST **3s**, SEALED/CLOSED **paused** (no live hammer).  
+Auto follows the same minutes-to-post table as the poller (see below). Fallback without schedule: OPEN **20s**, LATE/NEAR **8s**, AT_POST **3s**.  
+**Off-day** (`running_status=0`): auto Live **off** (休市).  
 If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live refresh.  
 **Sealed:** when pool.WIN stagnates after at_post, UI shows 「已開賽／已封盤」 (no Fail) and **auto-jumps to the next open/臨場 race**.  
 **Ranking:** rolling ΔI + $/s + shortener boost + late weight; confidence is per-horse (`high`/`ok`/`drift`/…), not blanket AT_POST caution.
@@ -113,14 +114,21 @@ ssh -i ~/.ssh/<your-aliyun-key> -p "${ALIYUN_PORT:-22}" "${ALIYUN_USER}@${ALIYUN
 
 ### Live poller → JSONL snapshots
 
-Polls `delay/timely.txt`, `rank_position/list_v1`, and `calculate/v1/odds` with lifecycle cadences:
+Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences (scenes staggered on sparse buckets). Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). If helper parse fails, falls back to `time_bar` / lifecycle.
 
-| Lifecycle | Cadence |
+| Condition | Cadence |
 | --- | --- |
-| OPEN (status 0) | 15–30s |
-| LATE / NEAR (1–2 / time_bar) | 5–10s |
-| AT_POST (status ≥5, not yet sealed) | 2–5s |
-| SEALED / CLOSED | skip attribution (sealed = ΔWIN≈0 for ≥3 frames after at_post; **not** type=5 alone) |
+| `running_status=0` (off meeting) | timely only every **5–15 min**; no per-race odds/pools; UI auto Live off |
+| minutes_to_post **> 120** | **10 min** (stagger scenes) |
+| **120 ≥ m > 30** | **30 min** |
+| **30 ≥ m > 15** | **60 s** |
+| **15 ≥ m > 10** | **30 s** |
+| **10 ≥ m > 5** | **15 s** |
+| **5 ≥ m > 3** | **10 s** |
+| **3 ≥ m** until sealed | **5 s** |
+| SEALED / CLOSED | **60–120 s** confirm or skip; no attribution (sealed = ΔWIN≈0 for ≥3 frames after at_post; **not** type=5 alone) |
+
+Post time source: helper title e.g. `2026年12月16日 18:40 跑馬地…` per scene.
 
 ```bash
 cashflow poll --store data/snapshots.jsonl --scenes 5,6,7 --max-polls 20

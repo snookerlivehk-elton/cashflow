@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -9,6 +10,12 @@ from zoneinfo import ZoneInfo
 from .models import OddsSnapshot
 
 HKT = ZoneInfo("Asia/Hong_Kong")
+
+# e.g. "2026年12月16日 18:40 跑馬地 草地 第一場 2200米"
+_HELPER_TITLE_RE = re.compile(
+    r"(?P<year>\d{4})年(?P<month>\d{1,2})月(?P<day>\d{1,2})日"
+    r"\s+(?P<hour>\d{1,2}):(?P<minute>\d{2})"
+)
 
 
 def _now_iso() -> str:
@@ -190,3 +197,47 @@ def snapshot_from_flat(
 
 def utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).isoformat(timespec="milliseconds")
+
+
+def parse_helper_title(title: str | None) -> datetime | None:
+    """Parse post time from helper race title (HKT). Returns None on failure."""
+    if not title or not isinstance(title, str):
+        return None
+    m = _HELPER_TITLE_RE.search(title.strip())
+    if not m:
+        return None
+    try:
+        return datetime(
+            int(m.group("year")),
+            int(m.group("month")),
+            int(m.group("day")),
+            int(m.group("hour")),
+            int(m.group("minute")),
+            tzinfo=HKT,
+        )
+    except ValueError:
+        return None
+
+
+def parse_helper_schedule(payload: dict[str, Any]) -> dict[int, datetime]:
+    """Map scene_num → post datetime from calculate/v1/tool/helper payload."""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    if not isinstance(data, dict):
+        return {}
+    # v2-style: data.data is the race map
+    races = data.get("data") if isinstance(data.get("data"), dict) else data
+    if not isinstance(races, dict):
+        return {}
+
+    out: dict[int, datetime] = {}
+    for key, race in races.items():
+        if not isinstance(race, dict):
+            continue
+        try:
+            scene_num = int(key)
+        except (TypeError, ValueError):
+            continue
+        post = parse_helper_title(race.get("title"))
+        if post is not None:
+            out[scene_num] = post
+    return out

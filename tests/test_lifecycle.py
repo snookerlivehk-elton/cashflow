@@ -92,6 +92,48 @@ def test_cadence_buckets():
     assert 15 <= cadence_seconds(Lifecycle.OPEN) <= 30
 
 
+def test_minutes_to_post_cadence_buckets():
+    from cashflow.lifecycle import cadence_for_minutes_to_post
+
+    assert cadence_for_minutes_to_post(150) == 600
+    assert cadence_for_minutes_to_post(120.1) == 600
+    assert cadence_for_minutes_to_post(120) == 1800
+    assert cadence_for_minutes_to_post(90) == 1800
+    assert cadence_for_minutes_to_post(30.1) == 1800
+    assert cadence_for_minutes_to_post(30) == 60
+    assert cadence_for_minutes_to_post(20) == 60
+    assert cadence_for_minutes_to_post(15.1) == 60
+    assert cadence_for_minutes_to_post(15) == 30
+    assert cadence_for_minutes_to_post(12) == 30
+    assert cadence_for_minutes_to_post(10.1) == 30
+    assert cadence_for_minutes_to_post(10) == 15
+    assert cadence_for_minutes_to_post(7) == 15
+    assert cadence_for_minutes_to_post(5.1) == 15
+    assert cadence_for_minutes_to_post(5) == 10
+    assert cadence_for_minutes_to_post(4) == 10
+    assert cadence_for_minutes_to_post(3.1) == 10
+    assert cadence_for_minutes_to_post(3) == 5
+    assert cadence_for_minutes_to_post(0) == 5
+    assert cadence_for_minutes_to_post(-2) == 5
+    # sealed / closed override minutes
+    assert cadence_for_minutes_to_post(1, lifecycle=Lifecycle.SEALED) == 90
+    assert cadence_for_minutes_to_post(1, lifecycle=Lifecycle.CLOSED) == 210
+
+
+def test_estimate_minutes_from_time_bar():
+    from cashflow.lifecycle import (
+        cadence_for_minutes_to_post,
+        estimate_minutes_from_time_bar,
+    )
+
+    assert estimate_minutes_from_time_bar({"30": 1, "15": 0}) == 30
+    assert estimate_minutes_from_time_bar({"15": 1, "10": 1, "5": 1}) == 5
+    assert estimate_minutes_from_time_bar({"30": 0, "15": 0}) is None
+    # time_bar fallback when minutes unknown
+    assert cadence_for_minutes_to_post(None, time_bar={"15": 1, "10": 0}) == 30
+    assert cadence_for_minutes_to_post(None, time_bar={"3": 1}) == 5
+
+
 def test_ui_refresh_defaults():
     from cashflow.lifecycle import ui_refresh_seconds
 
@@ -101,6 +143,9 @@ def test_ui_refresh_defaults():
     assert ui_refresh_seconds(Lifecycle.AT_POST) == 3
     assert ui_refresh_seconds(Lifecycle.SEALED) == 0
     assert ui_refresh_seconds(Lifecycle.CLOSED) == 0
+    assert ui_refresh_seconds(Lifecycle.OPEN, meeting_active=False) == 0
+    assert ui_refresh_seconds(Lifecycle.OPEN, minutes_to_post=150) == 600
+    assert ui_refresh_seconds(Lifecycle.OPEN, minutes_to_post=4) == 10
 
 
 def test_stagnant_counter():
