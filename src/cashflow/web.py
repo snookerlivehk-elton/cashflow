@@ -242,25 +242,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <section class="view" id="view-live">
     <div id="banner" class="banner"></div>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
-    <div class="bar">
-      <label>視窗（秒）
-        <select id="window">
-          <option value="60" selected>60</option>
-          <option value="120">120</option>
-          <option value="180">180</option>
-          <option value="0">相鄰幀</option>
-        </select>
-      </label>
-      <label>自動刷新
-        <select id="refreshMode">
-          <option value="auto">自動</option>
-          <option value="8">8s</option>
-          <option value="20">20s</option>
-          <option value="off">Off</option>
-        </select>
-      </label>
-      <button type="button" class="action" id="reload">重新載入</button>
-    </div>
+    <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
     <div id="board"><p class="empty">載入中…</p></div>
@@ -316,6 +298,29 @@ PAGE_HTML = """<!DOCTYPE html>
       <h2>最近事件</h2>
       <div id="opsEvents"><p class="empty">載入中…</p></div>
     </section>
+    <section class="panel" id="opsOverrides">
+      <h2>進階覆寫</h2>
+      <p class="hint">臨場預設純顯示；此處可暫改視窗／刷新節奏（除錯用，不影響後端 poller）</p>
+      <div class="bar">
+        <label>視窗（秒）
+          <select id="window">
+            <option value="60" selected>60</option>
+            <option value="120">120</option>
+            <option value="180">180</option>
+            <option value="0">相鄰幀</option>
+          </select>
+        </label>
+        <label>自動刷新
+          <select id="refreshMode">
+            <option value="auto">自動</option>
+            <option value="8">8s</option>
+            <option value="20">20s</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <button type="button" class="action" id="reload">重新載入臨場</button>
+      </div>
+    </section>
     <button type="button" class="action secondary" id="opsReload">刷新運維</button>
   </section>
 
@@ -341,6 +346,8 @@ const state = {
   cfg: null,
   scene: null,
   scenesStatus: [],
+  windowSec: 60,
+  refreshMode: 'auto',
   lastJumpedFrom: null,
   curve: null,
   replayIndex: null,
@@ -436,26 +443,72 @@ function renderSceneNav(targetId, scenes, selected, onPick, statusRows) {
   };
 }
 
+function syncOverrideControls() {
+  const winEl = $('window');
+  const modeEl = $('refreshMode');
+  if (winEl && [...winEl.options].some((o) => o.value === String(state.windowSec))) {
+    winEl.value = String(state.windowSec);
+  }
+  if (modeEl && [...modeEl.options].some((o) => o.value === state.refreshMode)) {
+    modeEl.value = state.refreshMode;
+  }
+}
+
+function paintLiveTune() {
+  const el = $('liveTune');
+  if (!el) return;
+  const winLabel = Number(state.windowSec) === 0 ? '相鄰幀' : (state.windowSec + 's');
+  const mode = state.refreshMode;
+  const armed = effectiveIntervalSec();
+  let refreshLabel = 'Off';
+  if (mode === 'off') refreshLabel = 'Off';
+  else if (state.meetingActive === false) refreshLabel = 'Off（休市）';
+  else if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
+    refreshLabel = '暫停（' + (state.lifecycle === 'SEALED' ? '封盤' : lifeZh(state.lifecycle)) + '）';
+  } else if (mode === 'auto') refreshLabel = '自動 ' + armed + 's';
+  else refreshLabel = armed + 's';
+  el.innerHTML =
+    '<span>視窗 <strong>' + winLabel + '</strong></span>' +
+    '<span>刷新 <strong>' + refreshLabel + '</strong></span>';
+}
+
 async function boot() {
   const cfg = await (await fetch('/api/config')).json();
   state.cfg = cfg;
   state.pollerRunning = !!cfg.poller_running;
   state.meetingActive = cfg.meeting_active !== false;
   state.scene = Number(qsParam('scene') || cfg.default_scene || (cfg.scenes || [1])[0]);
-  if (cfg.default_window != null) $('window').value = String(cfg.default_window);
+  state.windowSec = cfg.default_window != null ? Number(cfg.default_window) : 60;
   const qWin = qsParam('window');
-  if (qWin != null) $('window').value = qWin;
-  const qRefresh = qsParam('refresh') || cfg.default_refresh_mode || 'auto';
-  if ([...$('refreshMode').options].some((o) => o.value === qRefresh)) {
-    $('refreshMode').value = qRefresh;
+  if (qWin != null && qWin !== '') state.windowSec = Number(qWin);
+  if (!Number.isFinite(state.windowSec)) state.windowSec = 60;
+  state.refreshMode = qsParam('refresh') || cfg.default_refresh_mode || 'auto';
+  if (![...$('refreshMode').options].some((o) => o.value === state.refreshMode)) {
+    state.refreshMode = 'auto';
   }
+  syncOverrideControls();
+  paintLiveTune();
   $('pageNav').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-page]');
     if (btn) setPage(btn.getAttribute('data-page'));
   });
-  $('window').addEventListener('change', () => { load(false).then(armTimer); });
-  $('refreshMode').addEventListener('change', () => { armTimer(); });
-  $('reload').addEventListener('click', () => load(false));
+  $('window').addEventListener('change', () => {
+    state.windowSec = Number($('window').value);
+    const defW = state.cfg && state.cfg.default_window != null
+      ? Number(state.cfg.default_window) : 60;
+    setQs({ window: state.windowSec === defW ? null : state.windowSec });
+    paintLiveTune();
+    if (state.page === 'live') load(false).then(armTimer);
+  });
+  $('refreshMode').addEventListener('change', () => {
+    state.refreshMode = $('refreshMode').value;
+    setQs({ refresh: state.refreshMode === 'auto' ? null : state.refreshMode });
+    armTimer();
+  });
+  $('reload').addEventListener('click', () => {
+    if (state.page !== 'live') setPage('live');
+    load(false).then(armTimer);
+  });
   $('opsReload').addEventListener('click', () => loadOps());
   $('replayMode').addEventListener('change', () => {
     const on = $('replayMode').checked;
@@ -516,7 +569,7 @@ async function refreshSceneStatus() {
 }
 
 function effectiveIntervalSec() {
-  const mode = $('refreshMode').value;
+  const mode = state.refreshMode;
   if (mode === 'off') return 0;
   if (state.meetingActive === false) return 0;
   const life = state.lifecycle;
@@ -531,9 +584,13 @@ function effectiveIntervalSec() {
 
 function armTimer() {
   if (state.timer) { clearInterval(state.timer); state.timer = null; }
-  if (state.page !== 'live') return;
+  if (state.page !== 'live') {
+    paintLiveTune();
+    return;
+  }
   const sec = effectiveIntervalSec();
   state.armedSec = sec;
+  paintLiveTune();
   if (sec <= 0) return;
   state.timer = setInterval(() => { tick(); }, sec * 1000);
 }
@@ -789,9 +846,9 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
 
 async function load(live) {
   const scene = state.scene;
-  const windowSec = $('window').value;
+  const windowSec = state.windowSec;
   state.busy = true;
-  $('reload').disabled = true;
+  if ($('reload')) $('reload').disabled = true;
   try {
     await refreshSceneStatus();
     let data;
@@ -848,7 +905,7 @@ async function load(live) {
     }
   } finally {
     state.busy = false;
-    $('reload').disabled = false;
+    if ($('reload')) $('reload').disabled = false;
   }
 }
 
@@ -860,6 +917,7 @@ function render(data) {
   state.meetingActive = data.meeting_active !== false;
   state.allowLive = data.allow_live_refresh !== false && state.meetingActive;
   if (data.poller_running != null) state.pollerRunning = !!data.poller_running;
+  paintLiveTune();
 
   if (state.meetingActive === false) {
     showBanner(data.message || '休市／非賽馬日 — 自動刷新已暫停。可到「歷史」查看過去賽馬日。', 'offday');
@@ -1023,6 +1081,7 @@ async function loadHistScene() {
 }
 
 async function loadOps() {
+  syncOverrideControls();
   try {
     const data = await (await fetch('/api/ops')).json();
     const sum = data.summary || {};
@@ -1030,6 +1089,10 @@ async function loadOps() {
     const cards = [
       ['會議', data.off_day ? '休市' : (data.meeting_active ? '進行中' : '休市')],
       ['Poller', data.poller_running ? 'on' : 'off'],
+      ['瀏覽器視窗', Number(state.windowSec) === 0 ? '相鄰幀' : (state.windowSec + 's')],
+      ['瀏覽器刷新', state.refreshMode === 'auto'
+        ? ('自動 ' + (state.armedSec != null ? state.armedSec + 's' : '—'))
+        : state.refreshMode],
       ['最近輪詢', sum.last_poll_at ? shortTime(sum.last_poll_at) : '—'],
       ['失敗計數', String(sum.polls_fail || 0)],
       ['事件數', String(sum.event_count || 0)],

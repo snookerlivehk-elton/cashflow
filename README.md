@@ -42,11 +42,12 @@ PORT=8080 python -m cashflow.web
 
 Open `http://127.0.0.1:8080/`.
 
-**Auto-refresh (browser):** 自動 / 8s / 20s / Off (`REFRESH_MODE` or `?refresh=`).  
-Auto follows the same minutes-to-post table as the poller.  
+**臨場 is display-only:** no 視窗／自動刷新／重新載入 controls on the main board.  
+Window + refresh show as read-only status; cadence follows server lifecycle (`REFRESH_MODE` / `?refresh=` / `?window=` still work).  
+Advanced overrides (window / refresh / reload) live under **運維 → 進階覆寫**.  
 **Off-day** (`running_status=0`): clear 休市 banner; auto Live **off**.  
 **Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
-Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA); poller / snapshot / gap noise lives under **運維**.
+Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
 | Route | Purpose |
 | --- | --- |
