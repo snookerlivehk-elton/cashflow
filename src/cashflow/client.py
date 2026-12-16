@@ -55,3 +55,8 @@ class J18Client:
 
     def fetch_timely(self) -> dict[str, Any]:
         return self._get_json("/delay/timely.txt")
+
+    def fetch_helper(self, *, all_races: bool = True) -> dict[str, Any]:
+        """Race-day helper (titles include post times). Prefer all=1 for schedule."""
+        q = "all=1" if all_races else "all=0"
+        return self._get_json(f"/calculate/v1/tool/helper?{q}")

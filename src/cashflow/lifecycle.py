@@ -12,6 +12,18 @@ Rules from docs/complete-dev-plan.md (2026-12-16 Happy Valley night R5):
 
 Do NOT treat type/status==5 alone as sealed — large pool updates continue after at_post.
 time_bar.start==1 is NOT a start signal by itself.
+
+Minutes-to-post poll table (preferred when helper post times are known):
+
+  running_status=0     → timely only every 5–15 min (no per-race odds)
+  m > 120              → 10 min
+  120 >= m > 30        → 30 min
+  30  >= m > 15        → 60 s
+  15  >= m > 10        → 30 s
+  10  >= m > 5         → 15 s
+  5   >= m > 3         → 10 s
+  3   >= m until seal  → 5 s
+  SEALED / CLOSED      → 60–120 s confirm / skip
 """
 
 from __future__ import annotations
@@ -22,8 +34,9 @@ from .models import Lifecycle, OddsSnapshot
 
 NEAR_BAR_KEYS = ("5", "4", "3", "2", "1", "0")
 LATE_BAR_KEYS = ("15", "10")
+TIME_BAR_MINUTE_KEYS = (0, 1, 2, 3, 4, 5, 10, 15, 30)
 
-# Cadence ranges in seconds (min, max) — poller picks mid-ish values
+# Cadence ranges in seconds (min, max) — fallback when minutes_to_post unknown
 CADENCE_SEC: dict[Lifecycle, tuple[float, float]] = {
     Lifecycle.OPEN: (15.0, 30.0),
     Lifecycle.LATE: (5.0, 10.0),
@@ -33,6 +46,13 @@ CADENCE_SEC: dict[Lifecycle, tuple[float, float]] = {
     Lifecycle.CLOSED: (120.0, 300.0),
     Lifecycle.SKIP: (30.0, 60.0),
 }
+
+# Off-meeting timely-only recheck (seconds)
+OFF_MEETING_CADENCE_SEC: tuple[float, float] = (300.0, 900.0)  # 5–15 min
+OFF_MEETING_SLEEP_SEC = 600.0  # midpoint
+
+# Sparse schedule buckets that should stagger across scenes
+SPARSE_STAGGER_MIN_SEC = 600.0  # 10 min / 30 min
 
 DEFAULT_STAGNANT_FRAMES = 3
 DEFAULT_WIN_EPS = 1.0  # treat |ΔWIN| < eps as stagnant
@@ -120,7 +140,7 @@ def next_stagnant_frames(
 
 
 def cadence_seconds(lifecycle: Lifecycle | str) -> float:
-    """Preferred sleep between polls for this lifecycle bucket."""
+    """Preferred sleep between polls for this lifecycle bucket (fallback)."""
     if isinstance(lifecycle, str):
         lifecycle = Lifecycle(lifecycle)
     lo, hi = CADENCE_SEC[lifecycle]
@@ -130,7 +150,62 @@ def cadence_seconds(lifecycle: Lifecycle | str) -> float:
     return (lo + hi) / 2.0
 
 
-# UI auto-refresh defaults (monitor-aligned midpoints)
+def estimate_minutes_from_time_bar(time_bar: dict[str, int] | None) -> float | None:
+    """Upper-bound minutes-to-post from rank time_bar flags; None if all off (>30)."""
+    if not time_bar:
+        return None
+    active: list[int] = []
+    for key in TIME_BAR_MINUTE_KEYS:
+        if int(time_bar.get(str(key), 0) or 0) == 1:
+            active.append(key)
+    if not active:
+        return None
+    return float(min(active))
+
+
+def cadence_for_minutes_to_post(
+    minutes: float | None,
+    *,
+    lifecycle: Lifecycle | str | None = None,
+    time_bar: dict[str, int] | None = None,
+) -> float:
+    """Poll interval (seconds) from minutes-to-post table; lifecycle/time_bar fallback."""
+    life: Lifecycle | None = None
+    if lifecycle is not None:
+        if isinstance(lifecycle, str):
+            try:
+                life = Lifecycle(lifecycle)
+            except ValueError:
+                life = None
+        else:
+            life = lifecycle
+
+    if life in (Lifecycle.SEALED, Lifecycle.CLOSED):
+        return cadence_seconds(life)
+
+    m = minutes
+    if m is None:
+        m = estimate_minutes_from_time_bar(time_bar)
+
+    if m is None:
+        return cadence_seconds(life or Lifecycle.OPEN)
+
+    if m > 120:
+        return 600.0  # 10 min
+    if m > 30:
+        return 1800.0  # 30 min
+    if m > 15:
+        return 60.0
+    if m > 10:
+        return 30.0
+    if m > 5:
+        return 15.0
+    if m > 3:
+        return 10.0
+    return 5.0  # 3 >= m until sealed (incl. past post)
+
+
+# UI auto-refresh defaults (lifecycle fallback when minutes unknown)
 UI_REFRESH_SEC: dict[Lifecycle, float] = {
     Lifecycle.OPEN: 20.0,
     Lifecycle.LATE: 8.0,
@@ -142,16 +217,42 @@ UI_REFRESH_SEC: dict[Lifecycle, float] = {
 }
 
 
-def ui_refresh_seconds(lifecycle: Lifecycle | str | None) -> float:
-    """Suggested browser refresh interval; 0 = pause (sealed/closed)."""
+def ui_refresh_seconds(
+    lifecycle: Lifecycle | str | None,
+    *,
+    minutes_to_post: float | None = None,
+    time_bar: dict[str, int] | None = None,
+    meeting_active: bool = True,
+) -> float:
+    """Suggested browser refresh interval; 0 = pause (off-day / sealed / closed)."""
+    if not meeting_active:
+        return 0.0
+
+    life: Lifecycle | None = None
     if lifecycle is None:
-        return UI_REFRESH_SEC[Lifecycle.OPEN]
-    if isinstance(lifecycle, str):
+        life = None
+    elif isinstance(lifecycle, str):
         try:
-            lifecycle = Lifecycle(lifecycle)
+            life = Lifecycle(lifecycle)
         except ValueError:
-            return UI_REFRESH_SEC[Lifecycle.SKIP]
-    return UI_REFRESH_SEC[lifecycle]
+            life = Lifecycle.SKIP
+    else:
+        life = lifecycle
+
+    if life in (Lifecycle.SEALED, Lifecycle.CLOSED):
+        return 0.0
+
+    m = minutes_to_post
+    if m is None:
+        m = estimate_minutes_from_time_bar(time_bar)
+
+    if m is not None:
+        # Same table as poller (UI uses the interval directly)
+        return cadence_for_minutes_to_post(m, lifecycle=life)
+
+    if life is None:
+        return UI_REFRESH_SEC[Lifecycle.OPEN]
+    return UI_REFRESH_SEC[life]
 
 
 def should_attribute(lifecycle: Lifecycle | str) -> bool:

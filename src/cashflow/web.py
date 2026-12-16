@@ -152,6 +152,7 @@ const state = {
   lifecycle: null,
   suggestedSec: 20,
   allowLive: true,
+  meetingActive: true,
   timer: null,
   armedSec: null,
   busy: false,
@@ -205,6 +206,7 @@ function pct(n) {
 function effectiveIntervalSec() {
   const mode = $('refreshMode').value;
   if (mode === 'off') return 0;
+  if (state.meetingActive === false) return 0;
   const life = state.lifecycle;
   if (life === 'SEALED' || life === 'CLOSED') return 0;
   if (mode === 'auto') {
@@ -376,10 +378,13 @@ function render(data) {
   state.suggestedSec = data.suggested_refresh_sec != null
     ? data.suggested_refresh_sec
     : state.suggestedSec;
-  state.allowLive = data.allow_live_refresh !== false;
+  state.meetingActive = data.meeting_active !== false;
+  state.allowLive = data.allow_live_refresh !== false && state.meetingActive;
   if (data.poller_running != null) state.pollerRunning = !!data.poller_running;
 
-  if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
+  if (state.meetingActive === false) {
+    showBanner(data.message || '非賽馬日／休市（已暫停 Live）', 'info');
+  } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
     showBanner(data.message || '已開賽／已封盤（彩池已靜止，已暫停 Live）', 'sealed');
   } else if (data.race_state === 'finished' || data.lifecycle === 'CLOSED') {
     showBanner(data.message || '已完賽', 'sealed');
@@ -395,6 +400,7 @@ function render(data) {
   const armed = effectiveIntervalSec();
   let refreshLabel = 'Off';
   if (mode === 'off') refreshLabel = 'Off';
+  else if (state.meetingActive === false) refreshLabel = 'Off (休市)';
   else if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED')
     refreshLabel = 'paused (' + (state.lifecycle || '') + ')';
   else if (mode === 'auto')
@@ -468,7 +474,14 @@ def _parse_scenes(raw: str | None) -> list[int]:
     return [int(x) for x in raw.split(",") if x.strip()]
 
 
-def _enrich_refresh_meta(payload: dict[str, Any], snaps: list) -> dict[str, Any]:
+def _enrich_refresh_meta(
+    payload: dict[str, Any],
+    snaps: list,
+    *,
+    minutes_to_post: float | None = None,
+    meeting_active: bool = True,
+    running_status: int | None = None,
+) -> dict[str, Any]:
     life = payload.get("lifecycle") or (snaps[-1].lifecycle if snaps else "SKIP")
     if snaps and looks_sealed(snaps) and life != "CLOSED":
         life = "SEALED"
@@ -479,14 +492,52 @@ def _enrich_refresh_meta(payload: dict[str, Any], snaps: list) -> dict[str, Any]
     payload["race_state"] = payload.get("race_state") or state
     if message and not payload.get("message"):
         payload["message"] = message
-    suggested = ui_refresh_seconds(life)
+
+    time_bar = snaps[-1].time_bar if snaps else None
+    payload["meeting_active"] = meeting_active
+    if running_status is not None:
+        payload["running_status"] = running_status
+    if minutes_to_post is not None:
+        payload["minutes_to_post"] = round(float(minutes_to_post), 2)
+
+    suggested = ui_refresh_seconds(
+        life,
+        minutes_to_post=minutes_to_post,
+        time_bar=time_bar,
+        meeting_active=meeting_active,
+    )
     payload["suggested_refresh_sec"] = suggested
-    # Do not live-hammer sealed / finished races
+    # Off-day / sealed / finished: no live hammer; auto Live off
     payload["allow_live_refresh"] = (
-        life not in {"SEALED", "CLOSED"}
+        meeting_active
+        and life not in {"SEALED", "CLOSED"}
         and state == "open"
         and suggested > 0
     )
+    return payload
+
+
+def _meeting_context(app: "AppState", scene: int) -> dict[str, Any]:
+    """Use poller cache (updated by poll_once / refresh_scene); no live fetch here."""
+    poller = app.poller
+    return {
+        "meeting_active": poller.meeting_active,
+        "running_status": poller.running_status,
+        "minutes_to_post": poller.minutes_to_post(scene),
+    }
+
+
+def _leaderboard_for(app: "AppState", *, scene: int, window: float) -> dict[str, Any]:
+    meeting = _meeting_context(app, scene)
+    payload = leaderboard_payload(
+        app.store,
+        scene=scene,
+        window=window,
+        min_delta_i=app.min_delta_i,
+        min_delta_p=app.min_delta_p,
+        **meeting,
+    )
+    payload["poller_running"] = app.poller_running
     return payload
 
 
@@ -498,8 +549,16 @@ def leaderboard_payload(
     min_delta_i: float = 100.0,
     min_delta_p: float = 100.0,
     top: int = 12,
+    minutes_to_post: float | None = None,
+    meeting_active: bool = True,
+    running_status: int | None = None,
 ) -> dict[str, Any]:
     snaps = store.load_scene(scene)
+    enrich_kw = {
+        "minutes_to_post": minutes_to_post,
+        "meeting_active": meeting_active,
+        "running_status": running_status,
+    }
     if len(snaps) < 2:
         return _enrich_refresh_meta(
             {
@@ -515,6 +574,7 @@ def leaderboard_payload(
                 "error": None,
             },
             snaps,
+            **enrich_kw,
         )
 
     board = None
@@ -563,11 +623,12 @@ def leaderboard_payload(
                 "snapshot_count": len(snaps),
             },
             snaps,
+            **enrich_kw,
         )
 
     out = board.to_dict()
     out["snapshot_count"] = len(snaps)
-    return _enrich_refresh_meta(out, snaps)
+    return _enrich_refresh_meta(out, snaps, **enrich_kw)
 
 
 def scenes_status_payload(state: "AppState") -> dict[str, Any]:
@@ -664,8 +725,8 @@ class AppState:
                     self.poller.poll_once()
                 except Exception:  # noqa: BLE001
                     log.exception("background poll failed")
-                # cadence: reuse poller sleep via short wait; poll_once already throttles
-                self._stop.wait(2.0)
+                # Honor minutes-to-post / off-meeting sleep from poller
+                self._stop.wait(self.poller.next_sleep_seconds())
             self.poller_running = False
             log.info("background poller stopped")
 
@@ -715,7 +776,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "poller_running": state.poller_running,
                         "store": str(state.store.path),
                         "refresh_presets": {
-                            "auto": "lifecycle: OPEN 20s / LATE·NEAR 8s / AT_POST 3s / SEALED·CLOSED off",
+                            "auto": "minutes-to-post: >2h 10m / 2h–30m 30m / … / ≤3m 5s; off-day Live off",
                             "5": "臨場 5s",
                             "8": "臨場 8s",
                             "10": "臨場 10s",
@@ -723,6 +784,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                             "30": "慢 30s",
                             "off": "Off",
                         },
+                        "meeting_active": state.poller.meeting_active,
+                        "running_status": state.poller.running_status,
                     },
                 )
                 return
@@ -733,15 +796,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 except (TypeError, ValueError):
                     self._json(400, {"error": "invalid scene/window"})
                     return
-                payload = leaderboard_payload(
-                    state.store,
-                    scene=scene,
-                    window=window,
-                    min_delta_i=state.min_delta_i,
-                    min_delta_p=state.min_delta_p,
-                )
-                payload["poller_running"] = state.poller_running
-                self._json(200, payload)
+                self._json(200, _leaderboard_for(state, scene=scene, window=window))
                 return
             if path == "/api/scenes":
                 self._json(200, scenes_status_payload(state))
@@ -768,14 +823,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 existing[-1].lifecycle in {"SEALED", "CLOSED"}
                 or looks_sealed(existing)
             ):
-                payload = leaderboard_payload(
-                    state.store,
-                    scene=scene,
-                    window=window,
-                    min_delta_i=state.min_delta_i,
-                    min_delta_p=state.min_delta_p,
-                )
-                payload["poller_running"] = state.poller_running
+                payload = _leaderboard_for(state, scene=scene, window=window)
                 payload["refreshed"] = None
                 payload["skipped_live"] = True
                 self._json(200, payload)
@@ -789,28 +837,14 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 fetch_note = str(exc)
                 snaps_now = state.store.load_scene(scene)
                 if snaps_now and looks_sealed(snaps_now):
-                    payload = leaderboard_payload(
-                        state.store,
-                        scene=scene,
-                        window=window,
-                        min_delta_i=state.min_delta_i,
-                        min_delta_p=state.min_delta_p,
-                    )
-                    payload["poller_running"] = state.poller_running
+                    payload = _leaderboard_for(state, scene=scene, window=window)
                     payload["fetch_note"] = fetch_note
                     payload["skipped_live"] = True
                     self._json(200, payload)
                     return
                 # Soft error: still return last store board if any
                 if len(snaps_now) >= 1:
-                    payload = leaderboard_payload(
-                        state.store,
-                        scene=scene,
-                        window=window,
-                        min_delta_i=state.min_delta_i,
-                        min_delta_p=state.min_delta_p,
-                    )
-                    payload["poller_running"] = state.poller_running
+                    payload = _leaderboard_for(state, scene=scene, window=window)
                     payload["fetch_note"] = fetch_note
                     payload["message"] = payload.get("message") or (
                         "即時更新失敗，顯示最後快照"
@@ -820,14 +854,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._json(502, {"error": f"live refresh failed: {exc}"})
                 return
 
-            payload = leaderboard_payload(
-                state.store,
-                scene=scene,
-                window=window,
-                min_delta_i=state.min_delta_i,
-                min_delta_p=state.min_delta_p,
-            )
-            payload["poller_running"] = state.poller_running
+            payload = _leaderboard_for(state, scene=scene, window=window)
             payload["refreshed"] = snap.to_dict() if snap else None
             if fetch_note:
                 payload["fetch_note"] = fetch_note

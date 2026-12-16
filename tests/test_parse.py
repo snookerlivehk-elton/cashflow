@@ -1,4 +1,13 @@
-from cashflow.parse import parse_odds_response, parse_rank_lifecycle, parse_timely
+from datetime import datetime
+
+from cashflow.parse import (
+    HKT,
+    parse_helper_schedule,
+    parse_helper_title,
+    parse_odds_response,
+    parse_rank_lifecycle,
+    parse_timely,
+)
 
 
 def test_parse_raw_odds_fixture(load_fixture):
@@ -27,3 +36,27 @@ def test_parse_timely_nested(load_fixture):
     assert timely["focus_scene"] == 4
     assert timely["focus_type"] == 5
     assert timely["result_scene"] == 3
+
+
+def test_parse_helper_title_happy_valley():
+    post = parse_helper_title("2026年12月16日 18:40 跑馬地 草地 第一場 2200米")
+    assert post == datetime(2026, 12, 16, 18, 40, tzinfo=HKT)
+
+
+def test_parse_helper_title_sha_tin():
+    post = parse_helper_title("2026年12月13日 12:25 沙田 草地 第一場 1200米")
+    assert post == datetime(2026, 12, 13, 12, 25, tzinfo=HKT)
+
+
+def test_parse_helper_title_invalid():
+    assert parse_helper_title(None) is None
+    assert parse_helper_title("") is None
+    assert parse_helper_title("no date here") is None
+
+
+def test_parse_helper_schedule(load_fixture):
+    raw = load_fixture("j18-helper-titles.json")
+    sched = parse_helper_schedule(raw)
+    assert sched[1] == datetime(2026, 12, 16, 18, 40, tzinfo=HKT)
+    assert sched[2].hour == 19 and sched[2].minute == 15
+    assert sched[5].hour == 20 and sched[5].minute == 40

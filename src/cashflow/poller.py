@@ -1,16 +1,20 @@
-"""Lifecycle-aware poller: timely → rank → odds → snapshot store."""
+"""Lifecycle-aware poller: timely → schedule → rank → odds → snapshot store."""
 
 from __future__ import annotations
 
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Callable
 
 from .client import J18Client
 from .lifecycle import (
     DEFAULT_STAGNANT_FRAMES,
+    OFF_MEETING_SLEEP_SEC,
+    SPARSE_STAGGER_MIN_SEC,
     annotate_snapshot_lifecycle,
+    cadence_for_minutes_to_post,
     cadence_seconds,
     classify_lifecycle,
     next_stagnant_frames,
@@ -19,7 +23,14 @@ from .lifecycle import (
     LifecycleInputs,
 )
 from .models import Lifecycle, OddsSnapshot
-from .parse import parse_odds_response, parse_rank_lifecycle, parse_timely, _now_iso
+from .parse import (
+    HKT,
+    parse_helper_schedule,
+    parse_odds_response,
+    parse_rank_lifecycle,
+    parse_timely,
+    _now_iso,
+)
 from .store import JsonlSnapshotStore
 
 log = logging.getLogger(__name__)
@@ -43,6 +54,7 @@ class PollerConfig:
     global_min_interval: float = 2.0
     stagnant_threshold: int = DEFAULT_STAGNANT_FRAMES
     dry_run: bool = False
+    off_meeting_sleep_sec: float = OFF_MEETING_SLEEP_SEC
 
 
 class Poller:
@@ -54,17 +66,88 @@ class Poller:
         *,
         sleep_fn: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.client = client
         self.store = store
         self.config = config or PollerConfig()
         self.sleep_fn = sleep_fn
         self.clock = clock
-        self.runtime: dict[int, SceneRuntime] = {
-            n: SceneRuntime(scene_num=n) for n in self.config.scenes
-        }
+        self.wall_clock = wall_clock or (lambda: datetime.now(tz=HKT))
+        self.runtime: dict[int, SceneRuntime] = {}
+        self._init_runtime(stagger=False)
         self._last_global_poll = 0.0
         self.polls_done = 0
+        self.date_id: int | None = None
+        self.running_status: int | None = None
+        self.meeting_active: bool = True
+        self.schedule: dict[int, datetime] = {}
+
+    def _init_runtime(self, *, stagger: bool) -> None:
+        now = self.clock()
+        scenes = list(self.config.scenes)
+        n = max(len(scenes), 1)
+        self.runtime = {}
+        for i, scene_num in enumerate(scenes):
+            last_poll = 0.0
+            if stagger:
+                # Spread first sparse polls across a 10-minute window
+                fraction = i / n
+                last_poll = now - (1.0 - fraction) * SPARSE_STAGGER_MIN_SEC
+            self.runtime[scene_num] = SceneRuntime(
+                scene_num=scene_num,
+                last_poll_at=last_poll,
+            )
+
+    def _reset_for_date(self, date_id: int | None) -> None:
+        """Reset ever_at_post / stagnant / schedule when meeting date_id changes."""
+        if date_id is None or date_id == self.date_id:
+            return
+        log.info("date_id changed %s → %s; resetting scene runtime", self.date_id, date_id)
+        self.date_id = date_id
+        self.schedule = {}
+        self._init_runtime(stagger=True)
+
+    def _ensure_schedule(self) -> None:
+        if self.schedule:
+            return
+        try:
+            helper = self.client.fetch_helper(all_races=True)
+            self.schedule = parse_helper_schedule(helper)
+            log.info("loaded helper schedule for %s scenes", len(self.schedule))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("helper schedule fetch failed: %s", exc)
+            self.schedule = {}
+
+    def minutes_to_post(self, scene_num: int, *, now: datetime | None = None) -> float | None:
+        post = self.schedule.get(scene_num)
+        if post is None:
+            return None
+        wall = now or self.wall_clock()
+        if wall.tzinfo is None:
+            wall = wall.replace(tzinfo=HKT)
+        return (post - wall).total_seconds() / 60.0
+
+    def next_sleep_seconds(self) -> float:
+        """How long the outer loop should wait before the next poll_once."""
+        if not self.meeting_active:
+            return float(self.config.off_meeting_sleep_sec)
+
+        hottest = float("inf")
+        for scene_num, rt in self.runtime.items():
+            try:
+                life = Lifecycle(rt.lifecycle)
+            except ValueError:
+                life = Lifecycle.OPEN
+            if life == Lifecycle.CLOSED:
+                continue
+            mins = self.minutes_to_post(scene_num)
+            cad = cadence_for_minutes_to_post(mins, lifecycle=life)
+            hottest = min(hottest, cad)
+        if hottest == float("inf"):
+            return cadence_seconds(Lifecycle.OPEN)
+        # Cap outer sleep so we still notice meeting / focus changes
+        return min(hottest, float(self.config.off_meeting_sleep_sec))
 
     def _throttle(self) -> None:
         elapsed = self.clock() - self._last_global_poll
@@ -72,22 +155,57 @@ class Poller:
         if wait > 0:
             self.sleep_fn(wait)
 
+    def _scene_cadence(
+        self,
+        scene_num: int,
+        life: Lifecycle,
+        *,
+        time_bar: dict[str, int] | None = None,
+    ) -> float:
+        return cadence_for_minutes_to_post(
+            self.minutes_to_post(scene_num),
+            lifecycle=life,
+            time_bar=time_bar,
+        )
+
     def poll_once(self) -> list[OddsSnapshot]:
         self._throttle()
         timely_raw = self.client.fetch_timely()
         timely = parse_timely(timely_raw)
         self._last_global_poll = self.clock()
 
+        running = timely.get("running_status")
+        try:
+            self.running_status = int(running) if running is not None else None
+        except (TypeError, ValueError):
+            self.running_status = None
+
+        date_id = timely.get("date_id")
+        try:
+            date_id_i = int(date_id) if date_id is not None else None
+        except (TypeError, ValueError):
+            date_id_i = None
+        self._reset_for_date(date_id_i)
+
         focus = timely.get("focus_scene")
         focus_type = timely.get("focus_type")
         result_scene = timely.get("result_scene")
         written: list[OddsSnapshot] = []
 
-        # Decide which scenes to hit this round
-        candidates: list[tuple[int, float]] = []
+        # Off meeting: timely only; no per-race odds/pools
+        if self.running_status == 0:
+            self.meeting_active = False
+            log.info("running_status=0; off-meeting sleep (timely only)")
+            self.polls_done += 1
+            return written
+
+        self.meeting_active = True
+        self._ensure_schedule()
+
+        candidates_dense: list[tuple[int, float]] = []
+        candidates_sparse: list[tuple[int, float]] = []
         now = self.clock()
         for scene_num, rt in self.runtime.items():
-            # Cheap pre-classify using last known status + timely focus
             life = classify_lifecycle(
                 LifecycleInputs(
                     scene_num=scene_num,
@@ -102,7 +220,6 @@ class Poller:
                     stagnant_threshold=self.config.stagnant_threshold,
                 )
             )
-            # Prefer last known lifecycle if we have it
             if rt.lifecycle not in (Lifecycle.SKIP.value,):
                 try:
                     life = Lifecycle(rt.lifecycle)
@@ -111,24 +228,43 @@ class Poller:
 
             if life == Lifecycle.CLOSED:
                 continue
+
+            cad = self._scene_cadence(scene_num, life)
             if life == Lifecycle.SEALED:
-                # occasional confirmation only — skip most rounds
-                if now - rt.last_poll_at < cadence_seconds(life):
+                if now - rt.last_poll_at < cad:
                     continue
 
-            due = (now - rt.last_poll_at) >= cadence_seconds(life)
-            if due or (focus == scene_num and life in {
-                Lifecycle.LATE, Lifecycle.NEAR, Lifecycle.AT_POST, Lifecycle.OPEN
-            }):
-                candidates.append((scene_num, cadence_seconds(life)))
+            due = (now - rt.last_poll_at) >= cad
+            focus_hot = focus == scene_num and life in {
+                Lifecycle.LATE,
+                Lifecycle.NEAR,
+                Lifecycle.AT_POST,
+                Lifecycle.OPEN,
+            }
+            if not (due or focus_hot):
+                continue
+
+            item = (scene_num, cad)
+            if cad >= SPARSE_STAGGER_MIN_SEC and life not in {
+                Lifecycle.LATE,
+                Lifecycle.NEAR,
+                Lifecycle.AT_POST,
+            }:
+                candidates_sparse.append(item)
+            else:
+                candidates_dense.append(item)
 
         # Always include focus scene when running
         if isinstance(focus, int) and focus in self.runtime:
-            if focus not in [c[0] for c in candidates]:
-                candidates.append((focus, cadence_seconds(Lifecycle.NEAR)))
+            if focus not in [c[0] for c in candidates_dense + candidates_sparse]:
+                candidates_dense.append(
+                    (focus, self._scene_cadence(focus, Lifecycle.NEAR))
+                )
 
-        # Sort: fastest cadence first (at_post / near)
-        candidates.sort(key=lambda x: x[1])
+        candidates_dense.sort(key=lambda x: x[1])
+        candidates_sparse.sort(key=lambda x: (self.runtime[x[0]].last_poll_at, x[1]))
+        # Stagger: at most one sparse (10/30 min) scene per cycle
+        candidates = candidates_dense + candidates_sparse[:1]
 
         for scene_num, _ in candidates:
             snap = self._poll_scene(
@@ -154,6 +290,25 @@ class Poller:
         except Exception as exc:  # noqa: BLE001
             log.warning("timely fetch failed during refresh: %s", exc)
             timely = {}
+
+        running = timely.get("running_status")
+        try:
+            self.running_status = int(running) if running is not None else None
+        except (TypeError, ValueError):
+            self.running_status = None
+        self.meeting_active = self.running_status != 0
+
+        date_id = timely.get("date_id")
+        try:
+            date_id_i = int(date_id) if date_id is not None else None
+        except (TypeError, ValueError):
+            date_id_i = None
+        self._reset_for_date(date_id_i)
+        if scene_num not in self.runtime:
+            self.runtime[scene_num] = SceneRuntime(scene_num=scene_num)
+        if self.meeting_active:
+            self._ensure_schedule()
+
         focus = timely.get("focus_scene")
         focus_type = timely.get("focus_type")
         result_scene = timely.get("result_scene")
@@ -188,6 +343,7 @@ class Poller:
         if status is not None and status >= 5:
             rt.ever_at_post = True
 
+        time_bar = rank.get("time_bar") or {}
         pre = classify_lifecycle(
             LifecycleInputs(
                 scene_num=scene_num,
@@ -195,7 +351,7 @@ class Poller:
                 focus_scene=focus_scene,
                 focus_type=focus_type,
                 result_scene=result_scene,
-                time_bar=rank.get("time_bar") or {},
+                time_bar=time_bar,
                 stagnant_win_frames=rt.stagnant_win_frames,
                 ever_at_post=rt.ever_at_post,
                 stagnant_threshold=self.config.stagnant_threshold,
@@ -223,7 +379,7 @@ class Poller:
             scene_num=scene_num,
             fetched_at=_now_iso(),
             scene_status=status if isinstance(status, int) else None,
-            time_bar=rank.get("time_bar") or {},
+            time_bar=time_bar,
             focus_type=focus_type if focus_scene == scene_num else None,
         )
         rt.stagnant_win_frames = next_stagnant_frames(
@@ -259,12 +415,13 @@ class Poller:
 
         if self.config.dry_run:
             log.info(
-                "dry-run snapshot scene=%s life=%s WIN=%.0f stagnant=%s attr=%s",
+                "dry-run snapshot scene=%s life=%s WIN=%.0f stagnant=%s attr=%s mtp=%s",
                 scene_num,
                 snap.lifecycle,
                 snap.pool_win,
                 snap.stagnant_win_frames,
                 should_attribute(snap.lifecycle),
+                self.minutes_to_post(scene_num),
             )
         else:
             self.store.append(snap)
@@ -289,16 +446,4 @@ class Poller:
             if self.config.max_polls is not None and self.polls_done >= self.config.max_polls:
                 log.info("reached max_polls=%s", self.config.max_polls)
                 return
-            # Sleep based on the hottest active lifecycle
-            hottest = Lifecycle.OPEN
-            for rt in self.runtime.values():
-                try:
-                    life = Lifecycle(rt.lifecycle)
-                except ValueError:
-                    continue
-                if life in (Lifecycle.AT_POST, Lifecycle.NEAR, Lifecycle.LATE):
-                    hottest = life
-                    break
-                if life == Lifecycle.OPEN:
-                    hottest = Lifecycle.OPEN
-            self.sleep_fn(cadence_seconds(hottest))
+            self.sleep_fn(self.next_sleep_seconds())
