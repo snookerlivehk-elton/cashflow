@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .attribution import attribute_win_delta
 from .client import J18Client
+from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene
 from .curves import (
     DEFAULT_LATE_WINDOW_SEC,
@@ -141,6 +142,24 @@ PAGE_HTML = """<!DOCTYPE html>
     margin-right: 0.3rem; vertical-align: -0.05rem;
   }
   #replayBoard { margin-top: 0.75rem; }
+  .cp-panel {
+    margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line);
+  }
+  .cp-panel h2 {
+    font-size: 1.05rem; font-weight: 600; margin: 0 0 0.35rem;
+  }
+  .cp-panel .hint { color: var(--muted); font-size: 0.8rem; margin: 0 0 0.75rem; }
+  .cp-tabs {
+    display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.75rem;
+  }
+  .cp-tabs button {
+    background: var(--panel); color: var(--muted); border: 1px solid var(--line);
+    font-weight: 500; padding: 0.35rem 0.55rem; font-size: 0.8rem;
+  }
+  .cp-tabs button.active {
+    background: var(--accent); color: #04140c; border-color: transparent; font-weight: 700;
+  }
+  .cp-meta { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.55rem; }
   footer { margin-top: 1rem; font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
 </style>
 </head>
@@ -192,6 +211,13 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="legend" id="curveLegend"></div>
     <div id="replayBoard"></div>
   </section>
+  <section class="cp-panel" id="checkpointPanel">
+    <h2>檢查點排行榜</h2>
+    <p class="hint">T-30…T-1／SEALED · 最近樣本（不標 missed）· 與曲線同開跑軸、獨立小 JSON</p>
+    <div class="cp-tabs" id="cpTabs"></div>
+    <div class="cp-meta" id="cpMeta"></div>
+    <div id="cpBoard"><p class="empty">載入中…</p></div>
+  </section>
   <footer id="disclaimer"></footer>
 </main>
 <script>
@@ -210,6 +236,8 @@ const state = {
   lastJumpedFrom: null,
   curve: null,
   replayIndex: null,
+  checkpoints: null,
+  cpLabel: null,
 };
 
 function qsParam(name) {
@@ -262,6 +290,12 @@ async function boot() {
   });
   $('replayScrub').addEventListener('input', () => {
     scrubReplay(Number($('replayScrub').value));
+  });
+  $('cpTabs').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-label]');
+    if (!btn) return;
+    state.cpLabel = btn.getAttribute('data-label');
+    renderCheckpoints();
   });
   await load(false);
   armTimer();
@@ -513,6 +547,77 @@ async function scrubReplay(index) {
   }
 }
 
+async function loadCheckpoints() {
+  const scene = $('scene').value;
+  try {
+    const res = await fetch('/api/checkpoints?scene=' + encodeURIComponent(scene));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    state.checkpoints = data.board || null;
+    if (state.checkpoints && state.checkpoints.frames && state.checkpoints.frames.length) {
+      const labels = state.checkpoints.frames.map((f) => f.label);
+      if (!state.cpLabel || !labels.includes(state.cpLabel)) {
+        state.cpLabel = labels.includes('SEALED') ? 'SEALED' : labels[labels.length - 1];
+      }
+    } else {
+      state.cpLabel = null;
+    }
+    renderCheckpoints();
+  } catch (e) {
+    state.checkpoints = null;
+    $('cpTabs').innerHTML = '';
+    $('cpMeta').textContent = '';
+    $('cpBoard').innerHTML = '<p class="empty">尚無檢查點資料</p>';
+  }
+}
+
+function renderCheckpoints() {
+  const board = state.checkpoints;
+  const tabs = $('cpTabs');
+  const meta = $('cpMeta');
+  const box = $('cpBoard');
+  if (!board || !board.frames || !board.frames.length) {
+    tabs.innerHTML = '';
+    meta.textContent = '';
+    box.innerHTML = '<p class="empty">需要 ≥2 幀快照才可建立檢查點</p>';
+    return;
+  }
+  tabs.innerHTML = board.frames.map((f) => {
+    const active = f.label === state.cpLabel ? ' active' : '';
+    return '<button type="button" class="' + active.trim() + '" data-label="'
+      + f.label + '">' + f.label + '</button>';
+  }).join('');
+  const frame = board.frames.find((f) => f.label === state.cpLabel) || board.frames[board.frames.length - 1];
+  const off = frame.offset_sec != null
+    ? ('偏移 ' + (frame.offset_sec >= 0 ? '+' : '') + Number(frame.offset_sec).toFixed(0) + 's')
+    : '';
+  const tol = frame.tolerance_sec != null ? ('容差 ±' + frame.tolerance_sec + 's') : '';
+  const qual = frame.within_tolerance === false ? '（超出容差仍取最近）' : '';
+  meta.textContent = [
+    '實際時間 ' + shortTime(frame.t),
+    '目標 ' + shortTime(frame.target_t),
+    frame.sample_method || '',
+    off,
+    tol + qual,
+    'ΔP ' + fmt(frame.delta_pool),
+  ].filter(Boolean).join(' · ');
+  const rows = frame.leaderboard || [];
+  if (!rows.length) {
+    box.innerHTML = '<p class="empty">此檢查點尚無正流入</p>';
+    return;
+  }
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>累積流入</th><th>佔ΔP</th><th>賠率</th><th>信心</th></tr></thead><tbody>';
+  rows.forEach((e) => {
+    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
+      + fmt(e.delta_investment_est) + '</td><td>' + pct(e.share_of_delta_pool)
+      + '</td><td>' + (e.odds != null ? e.odds : '—')
+      + '</td><td class="conf-' + (e.confidence || '') + '">' + (e.confidence || '—')
+      + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  box.innerHTML = html;
+}
+
 async function load(live) {
   const scene = $('scene').value;
   const windowSec = $('window').value;
@@ -550,6 +655,7 @@ async function load(live) {
     }
     render(data);
     await loadCurve();
+    await loadCheckpoints();
     if (data.race_state === 'sealed' || data.race_state === 'finished'
         || data.lifecycle === 'SEALED' || data.lifecycle === 'CLOSED') {
       // Offer replay when sealed; auto-enable checkbox hint via scrub enable
@@ -889,6 +995,10 @@ def _default_curve_dir(store_path: str) -> str:
     return str(Path(store_path).resolve().parent / "curves")
 
 
+def _default_checkpoint_dir(store_path: str) -> str:
+    return str(Path(store_path).resolve().parent / "checkpoints")
+
+
 class AppState:
     def __init__(
         self,
@@ -904,6 +1014,7 @@ class AppState:
         min_delta_p: float = 100.0,
         default_refresh_mode: str = "auto",
         curve_dir: str | None = None,
+        checkpoint_dir: str | None = None,
         late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
         curve_max_points: int = DEFAULT_MAX_POINTS,
         curve_top_n: int = DEFAULT_TOP_HORSES,
@@ -911,6 +1022,9 @@ class AppState:
     ) -> None:
         self.store = JsonlSnapshotStore(store_path)
         self.curves = CurveSeriesStore(curve_dir or _default_curve_dir(store_path))
+        self.checkpoints = CheckpointBoardStore(
+            checkpoint_dir or _default_checkpoint_dir(store_path)
+        )
         self.scenes = scenes
         self.default_scene = default_scene
         self.window = window
@@ -939,6 +1053,14 @@ class AppState:
             self.start_poller()
 
     def curve_payload(self, scene: int) -> dict[str, Any]:
+        # Persist checkpoints before optional raw prune (same seal path as curves)
+        ensure_checkpoints_for_scene(
+            self.store,
+            self.checkpoints,
+            scene,
+            late_window_sec=self.late_window_sec,
+            min_abs_delta_i=min(self.min_delta_i, 1.0),
+        )
         series = ensure_curve_for_scene(
             self.store,
             self.curves,
@@ -957,6 +1079,22 @@ class AppState:
             }
         return {"scene_num": scene, "series": series.to_dict()}
 
+    def checkpoint_payload(self, scene: int) -> dict[str, Any]:
+        board = ensure_checkpoints_for_scene(
+            self.store,
+            self.checkpoints,
+            scene,
+            late_window_sec=self.late_window_sec,
+            min_abs_delta_i=min(self.min_delta_i, 1.0),
+        )
+        if board is None:
+            return {
+                "scene_num": scene,
+                "board": None,
+                "message": "need ≥2 snapshots (or persisted checkpoints)",
+            }
+        return {"scene_num": scene, "board": board.to_dict()}
+
     def replay_payload(
         self, scene: int, *, index: int | None = None, at: str | None = None
     ) -> dict[str, Any]:
@@ -974,6 +1112,20 @@ class AppState:
         out = series_at(series, at=at, index=index)
         out["scene_num"] = scene
         out["sealed"] = series.sealed
+        # Attach matching checkpoint frames for sealed replay UI
+        cp = ensure_checkpoints_for_scene(
+            self.store,
+            self.checkpoints,
+            scene,
+            late_window_sec=self.late_window_sec,
+            min_abs_delta_i=min(self.min_delta_i, 1.0),
+        )
+        if cp is not None:
+            out["checkpoints"] = {
+                "labels": [f.label for f in cp.frames],
+                "frames": [f.to_dict() for f in cp.frames],
+                "post_time": cp.post_time,
+            }
         return out
 
     def start_poller(self) -> None:
@@ -1040,6 +1192,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "poller_running": state.poller_running,
                         "store": str(state.store.path),
                         "curve_dir": str(state.curves.directory),
+                        "checkpoint_dir": str(state.checkpoints.directory),
                         "late_window_sec": state.late_window_sec,
                         "refresh_presets": {
                             "auto": "minutes-to-post: >2h 10m / 2h–30m 30m / … / ≤3m 5s; off-day Live off",
@@ -1071,6 +1224,14 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(400, {"error": "invalid scene"})
                     return
                 self._json(200, state.curve_payload(scene))
+                return
+            if path == "/api/checkpoints":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene"})
+                    return
+                self._json(200, state.checkpoint_payload(scene))
                 return
             if path == "/api/replay":
                 try:
@@ -1174,6 +1335,8 @@ def build_state_from_env() -> AppState:
         min_delta_p=float(os.environ.get("MIN_DELTA_P", "100")),
         default_refresh_mode=refresh_mode,
         curve_dir=os.environ.get("CURVE_DIR") or _default_curve_dir(store_path),
+        checkpoint_dir=os.environ.get("CHECKPOINT_DIR")
+        or _default_checkpoint_dir(store_path),
         late_window_sec=float(
             os.environ.get("LATE_WINDOW_SEC", str(DEFAULT_LATE_WINDOW_SEC))
         ),

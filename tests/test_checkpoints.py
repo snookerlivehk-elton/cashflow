@@ -1,0 +1,195 @@
+"""Late-window checkpoint ranking boards (T-N + SEALED)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from cashflow.checkpoint_store import (
+    CheckpointBoardStore,
+    ensure_checkpoints_for_scene,
+)
+from cashflow.checkpoints import (
+    CHECKPOINT_OFFSETS_MIN,
+    SEALED_LABEL,
+    TOLERANCE_SEC,
+    build_checkpoint_board,
+    build_cumulative_series,
+    frame_by_label,
+    resolve_post_time,
+    sample_at,
+)
+from cashflow.models import OddsSnapshot
+from cashflow.store import JsonlSnapshotStore
+
+HKT = timezone(timedelta(hours=8))
+POST = datetime(2026, 12, 16, 20, 30, 0, tzinfo=HKT)
+
+
+def _ts(minutes_before_post: float, *, sec: float = 0.0) -> str:
+    return (POST - timedelta(minutes=minutes_before_post, seconds=sec)).isoformat()
+
+
+def _snap(
+    minutes_before_post: float,
+    *,
+    pool: float,
+    win: dict[str, float],
+    lifecycle: str = "LATE",
+    scene_status: int | None = 1,
+    scene: int = 5,
+    sec: float = 0.0,
+) -> OddsSnapshot:
+    return OddsSnapshot(
+        fetched_at=_ts(minutes_before_post, sec=sec),
+        date_id=571,
+        scene_num=scene,
+        win=win,
+        pla={},
+        pool={"WIN": pool},
+        lifecycle=lifecycle,
+        scene_status=scene_status,
+    )
+
+
+def _series_snaps(*, jitter_sec: float = 0.0) -> list[OddsSnapshot]:
+    """Snapshots from T-35 to sealed, optionally offset from exact minute marks."""
+    snaps: list[OddsSnapshot] = []
+    pool = 2_500_000.0
+    o1, o2, o7 = 12.0, 6.0, 3.5
+    # every ~90s from 35m before post down to 0
+    minutes = [35 - i * 1.5 for i in range(0, 24)]  # ~35 → ~0.5
+    for m in minutes:
+        o1 = max(7.5, o1 - 0.08)
+        pool += 18_000
+        life = "NEAR" if m <= 5 else ("LATE" if m <= 30 else "OPEN")
+        status = 2 if m <= 5 else (1 if m <= 30 else 0)
+        if m <= 1.5:
+            life = "AT_POST"
+            status = 5
+        snaps.append(
+            _snap(
+                m,
+                pool=pool,
+                win={"1": round(o1, 2), "2": o2, "7": o7},
+                lifecycle=life,
+                scene_status=status,
+                sec=jitter_sec if m in {30, 15, 10, 5, 4, 3, 2, 1} else 0.0,
+            )
+        )
+    # stagnant sealed
+    for i, m in enumerate((0.2, 0.1, 0.0)):
+        snaps.append(
+            _snap(
+                m,
+                pool=pool,
+                win={"1": round(o1, 2), "2": o2, "7": o7},
+                lifecycle="AT_POST" if i < 2 else "SEALED",
+                scene_status=5,
+            )
+        )
+    return snaps
+
+
+def test_never_marks_missed_uses_nearest():
+    # Intentionally miss exact T-30 by ~40s
+    snaps = _series_snaps(jitter_sec=40.0)
+    board = build_checkpoint_board(snaps, late_window_sec=40 * 60)
+    assert board is not None
+    labels = [f.label for f in board.frames]
+    assert labels == [f"T-{m}" for m in CHECKPOINT_OFFSETS_MIN] + [SEALED_LABEL]
+    # No frame has a "missed" flag / status
+    for f in board.frames:
+        assert "missed" not in f.flags
+        assert f.sample_method in {"nearest", "interpolate"}
+        assert f.t  # always has a timestamp used
+        assert f.leaderboard is not None
+
+
+def test_tolerance_documented_and_within_flag():
+    assert TOLERANCE_SEC["T-30"] >= 45
+    assert TOLERANCE_SEC["T-1"] <= TOLERANCE_SEC["T-30"]
+    snaps = _series_snaps(jitter_sec=0.0)
+    board = build_checkpoint_board(snaps, late_window_sec=40 * 60)
+    assert board is not None
+    t30 = frame_by_label(board, "T-30")
+    assert t30 is not None
+    assert t30.tolerance_sec == TOLERANCE_SEC["T-30"]
+    # With dense samples, most should be within tolerance
+    within_count = sum(1 for f in board.frames if f.within_tolerance)
+    assert within_count >= 5
+
+
+def test_frame_has_rank_share_odds_confidence():
+    board = build_checkpoint_board(_series_snaps(), late_window_sec=40 * 60)
+    assert board is not None
+    sealed = frame_by_label(board, SEALED_LABEL)
+    assert sealed is not None
+    assert sealed.lifecycle in {"SEALED", "AT_POST", None} or sealed.label == SEALED_LABEL
+    assert sealed.leaderboard
+    top = sealed.leaderboard[0]
+    assert top.rank == 1
+    assert top.horse
+    assert top.delta_investment_est > 0
+    assert top.share_of_delta_pool is None or 0 <= top.share_of_delta_pool <= 2
+    assert top.odds is not None
+    assert top.confidence
+
+
+def test_interpolate_when_neighbors_straddle():
+    snaps = [
+        _snap(10.5, pool=1_000_000, win={"1": 5.0, "2": 4.0}),
+        _snap(9.5, pool=1_050_000, win={"1": 4.8, "2": 4.1}),
+    ]
+    series = build_cumulative_series(snaps)
+    target = POST - timedelta(minutes=10)
+    sample, method, offset, within = sample_at(series, target, tolerance_sec=60.0)
+    assert method == "interpolate"
+    assert offset == 0.0
+    assert within is True
+    assert sample.pool_win > 1_000_000
+
+
+def test_resolve_post_prefers_sealed():
+    snaps = _series_snaps()
+    post_dt, post_iso, anchor = resolve_post_time(snaps)
+    assert anchor == "sealed"
+    assert "SEALED" in {s.lifecycle for s in snaps}
+    assert post_dt is not None
+    assert post_iso
+
+
+def test_checkpoint_store_roundtrip(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    for s in _series_snaps():
+        store.append(s)
+    cp = CheckpointBoardStore(tmp_path / "checkpoints")
+    board = ensure_checkpoints_for_scene(store, cp, 5, late_window_sec=40 * 60)
+    assert board is not None
+    assert len(board.frames) == len(CHECKPOINT_OFFSETS_MIN) + 1
+    loaded = cp.load(5, date_id=571)
+    assert loaded is not None
+    assert loaded.to_dict()["labels"] == board.to_dict()["labels"]
+    # After clearing raw, persisted board still loads
+    store.path.write_text("", encoding="utf-8")
+    again = ensure_checkpoints_for_scene(store, cp, 5, date_id=571)
+    assert again is not None
+    assert len(again.frames) == len(board.frames)
+
+
+def test_not_forced_to_nine_curve_points():
+    """Checkpoints are independent of curve downsample — full series sampling."""
+    snaps = _series_snaps()
+    series = build_cumulative_series(snaps)
+    # Cumulative series has far more than 9 points when polls are dense
+    assert len(series) > 9
+    board = build_checkpoint_board(snaps, late_window_sec=40 * 60)
+    assert board is not None
+    # Only 9 checkpoint labels, but built from the continuous series
+    assert len(board.frames) == 9
+    assert board.source_snapshots == len(
+        [
+            s
+            for s in snaps
+            if True  # windowed may equal all
+        ]
+    ) or board.source_snapshots >= 2

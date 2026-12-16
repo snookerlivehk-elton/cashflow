@@ -111,6 +111,8 @@ def test_http_endpoints(tmp_path):
         assert "curveCanvas" in html
         assert "replayMode" in html
         assert "/api/curves" in html
+        assert "checkpointPanel" in html
+        assert "/api/checkpoints" in html
 
         conn.request("GET", "/api/config")
         cfg = json.loads(conn.getresponse().read())
@@ -118,6 +120,7 @@ def test_http_endpoints(tmp_path):
         assert 5 in cfg["scenes"]
         assert cfg["default_refresh_mode"] == "auto"
         assert "auto" in cfg["refresh_presets"]
+        assert "checkpoint_dir" in cfg
 
         conn.request("GET", "/api/leaderboard?scene=5&window=60")
         board = json.loads(conn.getresponse().read())
@@ -143,10 +146,23 @@ def test_http_endpoints(tmp_path):
         assert curves["series"]["points"]
         assert "horses" in curves["series"]
 
+        conn.request("GET", "/api/checkpoints?scene=5")
+        cps = json.loads(conn.getresponse().read())
+        assert cps["scene_num"] == 5
+        assert cps.get("board")
+        assert len(cps["board"]["frames"]) == 9
+        assert cps["board"]["frames"][0]["label"] == "T-30"
+        assert cps["board"]["frames"][-1]["label"] == "SEALED"
+        for fr in cps["board"]["frames"]:
+            assert "missed" not in (fr.get("flags") or [])
+            assert fr.get("sample_method") in {"nearest", "interpolate"}
+            assert fr.get("t")
+
         conn.request("GET", "/api/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
         assert replay["index"] == 0
         assert "cum" in replay
+        assert "checkpoints" in replay
     finally:
         httpd.shutdown()
         state.stop_poller()

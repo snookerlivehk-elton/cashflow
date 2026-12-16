@@ -10,6 +10,8 @@ from pathlib import Path
 
 from .attribution import attribute_win_delta
 from .client import J18Client
+from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
+from .checkpoints import frame_by_label
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene, prune_raw_snapshots
 from .curves import DEFAULT_LATE_WINDOW_SEC
 from .leaderboard import (
@@ -161,7 +163,16 @@ def cmd_curves(args: argparse.Namespace) -> int:
     """Build / show late-window cumulative inflow curves from store."""
     store = JsonlSnapshotStore(args.store)
     curve_dir = args.curve_dir or str(Path(args.store).resolve().parent / "curves")
+    cp_dir = str(Path(args.store).resolve().parent / "checkpoints")
     curves = CurveSeriesStore(curve_dir)
+    # Save checkpoint boards before optional raw prune
+    ensure_checkpoints_for_scene(
+        store,
+        CheckpointBoardStore(cp_dir),
+        args.scene,
+        date_id=args.date_id,
+        late_window_sec=args.late_window,
+    )
     series = ensure_curve_for_scene(
         store,
         curves,
@@ -188,11 +199,55 @@ def cmd_curves(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_checkpoints(args: argparse.Namespace) -> int:
+    """Build / show T-N + SEALED checkpoint ranking boards."""
+    store = JsonlSnapshotStore(args.store)
+    cp_dir = args.checkpoint_dir or str(
+        Path(args.store).resolve().parent / "checkpoints"
+    )
+    cps = CheckpointBoardStore(cp_dir)
+    board = ensure_checkpoints_for_scene(
+        store,
+        cps,
+        args.scene,
+        date_id=args.date_id,
+        late_window_sec=args.late_window,
+    )
+    if board is None:
+        print("no checkpoint board", file=sys.stderr)
+        return 1
+    if args.json:
+        if args.label:
+            frame = frame_by_label(board, args.label)
+            if frame is None:
+                print(f"label not found: {args.label}", file=sys.stderr)
+                return 1
+            print(json.dumps(frame.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            print(json.dumps(board.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+    print(
+        f"scene={board.scene_num} post={board.post_time} anchor={board.anchor} "
+        f"sealed={board.sealed} frames={len(board.frames)}"
+    )
+    for f in board.frames:
+        top = f.leaderboard[0].horse if f.leaderboard else "—"
+        print(
+            f"  {f.label:>7}  t={f.t}  method={f.sample_method}  "
+            f"offset={f.offset_sec:+.0f}s  top={top}  ΔP={f.delta_pool:,.0f}"
+        )
+    return 0
+
+
 def cmd_prune(args: argparse.Namespace) -> int:
-    """Persist curve then drop raw JSONL rows for sealed scenes."""
+    """Persist curve + checkpoints then drop raw JSONL rows for sealed scenes."""
     store = JsonlSnapshotStore(args.store)
     curve_dir = args.curve_dir or str(Path(args.store).resolve().parent / "curves")
+    cp_dir = args.checkpoint_dir or str(
+        Path(args.store).resolve().parent / "checkpoints"
+    )
     curves = CurveSeriesStore(curve_dir)
+    cps = CheckpointBoardStore(cp_dir)
     scenes = [int(x) for x in args.scenes.split(",") if x.strip()]
     removed_total = 0
     for scene in scenes:
@@ -211,11 +266,21 @@ def cmd_prune(args: argparse.Namespace) -> int:
             late_window_sec=args.late_window,
             prune_raw_when_sealed=False,
         )
+        ensure_checkpoints_for_scene(
+            store,
+            cps,
+            scene,
+            date_id=args.date_id,
+            late_window_sec=args.late_window,
+        )
         removed = prune_raw_snapshots(
             store, drop_scenes=[scene], date_id=args.date_id
         )
         removed_total += removed
-        print(f"scene {scene}: pruned {removed} raw rows; curve kept in {curve_dir}")
+        print(
+            f"scene {scene}: pruned {removed} raw rows; "
+            f"curve→{curve_dir} checkpoints→{cp_dir}"
+        )
     print(f"total removed={removed_total}")
     return 0
 
@@ -299,12 +364,35 @@ def build_parser() -> argparse.ArgumentParser:
     curves_p.add_argument("--json", action="store_true")
     curves_p.set_defaults(func=cmd_curves)
 
+    cp_p = sub.add_parser(
+        "checkpoints",
+        help="Build/show T-30…T-1 + SEALED checkpoint ranking boards",
+    )
+    cp_p.add_argument("--store", default="data/snapshots.jsonl")
+    cp_p.add_argument("--checkpoint-dir", default=None)
+    cp_p.add_argument("--scene", type=int, required=True)
+    cp_p.add_argument("--date-id", type=int, default=None)
+    cp_p.add_argument(
+        "--late-window",
+        type=float,
+        default=DEFAULT_LATE_WINDOW_SEC,
+        help="seconds before post to include (default 45m)",
+    )
+    cp_p.add_argument(
+        "--label",
+        default=None,
+        help="print one frame only (e.g. T-5, SEALED); with --json",
+    )
+    cp_p.add_argument("--json", action="store_true")
+    cp_p.set_defaults(func=cmd_checkpoints)
+
     prune_p = sub.add_parser(
         "prune-raw",
-        help="Save curve series then discard raw JSONL for sealed scenes",
+        help="Save curve + checkpoints then discard raw JSONL for sealed scenes",
     )
     prune_p.add_argument("--store", default="data/snapshots.jsonl")
     prune_p.add_argument("--curve-dir", default=None)
+    prune_p.add_argument("--checkpoint-dir", default=None)
     prune_p.add_argument("--scenes", required=True, help="comma-separated scene nums")
     prune_p.add_argument("--date-id", type=int, default=None)
     prune_p.add_argument("--late-window", type=float, default=DEFAULT_LATE_WINDOW_SEC)
