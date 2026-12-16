@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import timedelta
 
 from .attribution import accumulate_deltas, attribute_win_delta
-from .lifecycle import should_attribute
 from .models import (
     Leaderboard,
     LeaderboardEntry,
@@ -94,9 +93,14 @@ def deltas_from_snapshots(
     *,
     skip_sealed: bool = True,
 ) -> list[WinAttributionDelta]:
+    """Pair adjacent snapshots into ΔI frames.
+
+    When skip_sealed=True, only SEALED/CLOSED frames are dropped (SKIP/OPEN/… still
+    rank — older code used should_attribute() and wrongly skipped SKIP).
+    """
     out: list[WinAttributionDelta] = []
     for t1, t2 in pair_snapshots(snapshots):
-        if skip_sealed and not should_attribute(t2.lifecycle):
+        if skip_sealed and t2.lifecycle in {"SEALED", "CLOSED"}:
             continue
         d = attribute_win_delta(t1, t2)
         if d is not None:

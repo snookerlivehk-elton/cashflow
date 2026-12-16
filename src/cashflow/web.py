@@ -266,9 +266,10 @@ function updateMetaRefreshHint() {
 }
 
 function render(data) {
-  const board = data.leaderboard || data;
-  const rows = board.leaderboard || [];
-  state.lifecycle = board.lifecycle || data.lifecycle || null;
+  // API payload is flat: { lifecycle, delta_pool, window, leaderboard: [...] }
+  // Do NOT use `data.leaderboard || data` — leaderboard is an array.
+  const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
+  state.lifecycle = data.lifecycle || null;
   state.suggestedSec = data.suggested_refresh_sec != null
     ? data.suggested_refresh_sec
     : state.suggestedSec;
@@ -286,21 +287,24 @@ function render(data) {
   else
     refreshLabel = armed + 's';
 
+  const winKind = (data.window && data.window.kind) || '—';
   $('meta').innerHTML =
-    '<span>lifecycle <strong>' + (board.lifecycle || '—') + '</strong></span>' +
-    '<span>Δ pool.WIN <strong>' + fmt(board.delta_pool) + '</strong></span>' +
-    '<span>window <strong>' + ((board.window && board.window.kind) || '—') + '</strong></span>' +
+    '<span>lifecycle <strong>' + (data.lifecycle || '—') + '</strong></span>' +
+    '<span>Δ pool.WIN <strong>' + fmt(data.delta_pool) + '</strong></span>' +
+    '<span>window <strong>' + winKind + '</strong></span>' +
     (data.snapshot_count != null ? '<span>snapshots <strong>' + data.snapshot_count + '</strong></span>' : '') +
     (data.poller_running != null ? '<span>poller <strong>' + (data.poller_running ? 'on' : 'off') + '</strong></span>' : '') +
     '<span>auto <strong>' + refreshLabel + '</strong></span>';
-  const flags = board.flags || [];
+  const flags = data.flags || [];
   $('flags').innerHTML = flags.length
     ? flags.map((f) => '<span>' + f + '</span>').join('')
     : '';
-  $('disclaimer').textContent = board.disclaimer
+  $('disclaimer').textContent = data.disclaimer
     || 'estimated from pool + odds; not official per-horse investment';
   if (!rows.length) {
-    $('board').innerHTML = '<p class="empty">尚無上榜資料（需要 ≥2 幀快照，或門檻過濾後為空）</p>';
+    const why = (flags.length ? ' flags=' + flags.join(',') : '');
+    $('board').innerHTML = '<p class="empty">尚無上榜資料（需要 ≥2 幀快照，或門檻過濾後為空）'
+      + why + '</p>';
     return;
   }
   let html = '<table><thead><tr>'
@@ -359,8 +363,8 @@ def leaderboard_payload(
     *,
     scene: int,
     window: float = 60.0,
-    min_delta_i: float = 500.0,
-    min_delta_p: float = 1000.0,
+    min_delta_i: float = 100.0,
+    min_delta_p: float = 100.0,
     top: int = 12,
 ) -> dict[str, Any]:
     snaps = store.load_scene(scene)
@@ -381,6 +385,7 @@ def leaderboard_payload(
             snaps,
         )
 
+    board = None
     if window and window > 0:
         board = build_rolling_leaderboard(
             snaps,
@@ -389,7 +394,8 @@ def leaderboard_payload(
             min_delta_p=min_delta_p,
             top_n=top,
         )
-    else:
+    if board is None:
+        # Adjacent fallback (also when rolling window had no usable deltas)
         deltas = deltas_from_snapshots(snaps, skip_sealed=True)
         if not deltas:
             d = attribute_win_delta(snaps[-2], snaps[-1])
@@ -406,13 +412,19 @@ def leaderboard_payload(
         )
 
     if board is None:
+        # Still surface lifecycle / pool delta so the UI is not blank meta
+        delta_pool = snaps[-1].pool_win - snaps[-2].pool_win
         return _enrich_refresh_meta(
             {
                 "scene_num": scene,
                 "lifecycle": snaps[-1].lifecycle,
-                "window": {"kind": "empty"},
+                "window": {
+                    "t1": snaps[-2].fetched_at,
+                    "t2": snaps[-1].fetched_at,
+                    "kind": "empty",
+                },
                 "pool": "WIN",
-                "delta_pool": 0.0,
+                "delta_pool": delta_pool,
                 "leaderboard": [],
                 "flags": ["no_attributable_delta"],
                 "disclaimer": "estimated from pool + odds; not official per-horse investment",
@@ -437,8 +449,8 @@ class AppState:
         base_url: str,
         enable_poller: bool,
         min_interval: float,
-        min_delta_i: float = 500.0,
-        min_delta_p: float = 1000.0,
+        min_delta_i: float = 100.0,
+        min_delta_p: float = 100.0,
         default_refresh_mode: str = "auto",
     ) -> None:
         self.store = JsonlSnapshotStore(store_path)
@@ -606,8 +618,8 @@ def build_state_from_env() -> AppState:
         base_url=os.environ.get("BASE_URL", "https://api.j18.hk"),
         enable_poller=_env_bool("ENABLE_POLLER", False),
         min_interval=float(os.environ.get("MIN_INTERVAL", "2")),
-        min_delta_i=float(os.environ.get("MIN_DELTA_I", "500")),
-        min_delta_p=float(os.environ.get("MIN_DELTA_P", "1000")),
+        min_delta_i=float(os.environ.get("MIN_DELTA_I", "100")),
+        min_delta_p=float(os.environ.get("MIN_DELTA_P", "100")),
         default_refresh_mode=refresh_mode,
     )
 

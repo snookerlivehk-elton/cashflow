@@ -58,6 +58,21 @@ def test_leaderboard_payload_from_store(tmp_path):
     assert payload["snapshot_count"] == 2
     assert payload["leaderboard"]
     assert payload["leaderboard"][0]["horse"] in {"1", "2", "7"}
+    assert payload["lifecycle"] == "LATE"
+    assert payload["delta_pool"] > 0
+
+
+def test_render_contract_leaderboard_is_array(tmp_path):
+    """UI must treat payload.leaderboard as a list, not as the whole board object."""
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    _seed(store)
+    payload = leaderboard_payload(store, scene=5, window=60, min_delta_i=100)
+    assert isinstance(payload["leaderboard"], list)
+    assert "lifecycle" in payload and not isinstance(payload.get("lifecycle"), list)
+    # Simulate the old buggy client path — would hide meta/rows
+    wrong = payload["leaderboard"] or payload
+    assert isinstance(wrong, list)
+    assert not getattr(wrong, "get", lambda *_: None)("lifecycle")
 
 
 def test_http_endpoints(tmp_path):

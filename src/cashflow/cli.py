@@ -203,8 +203,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--base-url", default="https://api.j18.hk")
     serve_p.add_argument("--poller", action="store_true", help="background lifecycle poller")
     serve_p.add_argument("--min-interval", type=float, default=2.0)
-    serve_p.add_argument("--min-delta-i", type=float, default=500.0)
-    serve_p.add_argument("--min-delta-p", type=float, default=1000.0)
+    serve_p.add_argument("--min-delta-i", type=float, default=100.0)
+    serve_p.add_argument("--min-delta-p", type=float, default=100.0)
     serve_p.add_argument(
         "--refresh-mode",
         default="auto",

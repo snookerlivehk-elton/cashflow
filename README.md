@@ -77,8 +77,8 @@ Suggested env vars:
 | `REFRESH_MODE` | `auto` | UI default: `auto` \| `5` \| `8` \| `10` \| `20` \| `30` \| `off` |
 | `MIN_INTERVAL` | `2` | Global throttle seconds |
 | `BASE_URL` | `https://api.j18.hk` | j18 API base |
-| `MIN_DELTA_I` | `500` | Min \|ΔI\| to list |
-| `MIN_DELTA_P` | `1000` | Flag small Δ pool |
+| `MIN_DELTA_I` | `100` | Min \|ΔI\| to list (trial-friendly) |
+| `MIN_DELTA_P` | `100` | Flag small Δ pool |
 
 Attach a **volume** at `/data` if you set `STORE_PATH=/data/snapshots.jsonl`, otherwise snapshots vanish on restart.
 
