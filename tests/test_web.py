@@ -108,6 +108,9 @@ def test_http_endpoints(tmp_path):
         assert "setInterval" in html
         assert "/api/scenes" in html
         assert "maybeJumpScene" in html
+        assert "curveCanvas" in html
+        assert "replayMode" in html
+        assert "/api/curves" in html
 
         conn.request("GET", "/api/config")
         cfg = json.loads(conn.getresponse().read())
@@ -132,6 +135,18 @@ def test_http_endpoints(tmp_path):
         assert by_num[5]["lifecycle"] == "LATE"
         assert by_num[5]["race_state"] == "open"
         assert by_num[6]["race_state"] == "unknown"
+
+        conn.request("GET", "/api/curves?scene=5")
+        curves = json.loads(conn.getresponse().read())
+        assert curves["scene_num"] == 5
+        assert curves.get("series")
+        assert curves["series"]["points"]
+        assert "horses" in curves["series"]
+
+        conn.request("GET", "/api/replay?scene=5&index=0")
+        replay = json.loads(conn.getresponse().read())
+        assert replay["index"] == 0
+        assert "cum" in replay
     finally:
         httpd.shutdown()
         state.stop_poller()
