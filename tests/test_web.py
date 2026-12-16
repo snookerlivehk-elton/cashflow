@@ -104,15 +104,24 @@ def test_http_endpoints(tmp_path):
         conn.request("GET", "/")
         html = conn.getresponse().read().decode()
         assert "臨場大額流入" in html
+        assert "pageNav" in html
+        assert "sceneNav" in html
+        assert 'data-page="history"' in html
+        assert 'data-page="ops"' in html
+        assert 'id="scene"' not in html  # no scene dropdown
         assert "refreshMode" in html
         assert "setInterval" in html
         assert "/api/scenes" in html
+        assert "/api/history" in html
+        assert "/api/ops" in html
         assert "maybeJumpScene" in html
         assert "curveCanvas" in html
         assert "replayMode" in html
         assert "/api/curves" in html
         assert "checkpointPanel" in html
         assert "/api/checkpoints" in html
+        assert "封盤" in html
+        assert "密封" not in html
 
         conn.request("GET", "/api/config")
         cfg = json.loads(conn.getresponse().read())
@@ -134,6 +143,7 @@ def test_http_endpoints(tmp_path):
         conn.request("GET", "/api/scenes")
         scenes = json.loads(conn.getresponse().read())
         assert "scenes" in scenes
+        assert "meeting_active" in scenes
         by_num = {s["scene_num"]: s for s in scenes["scenes"]}
         assert by_num[5]["lifecycle"] == "LATE"
         assert by_num[5]["race_state"] == "open"
@@ -145,6 +155,10 @@ def test_http_endpoints(tmp_path):
         assert curves.get("series")
         assert curves["series"]["points"]
         assert "horses" in curves["series"]
+
+        conn.request("GET", "/api/curves?scene=5&date_id=571")
+        curves_d = json.loads(conn.getresponse().read())
+        assert curves_d.get("series")
 
         conn.request("GET", "/api/checkpoints?scene=5")
         cps = json.loads(conn.getresponse().read())
@@ -163,6 +177,22 @@ def test_http_endpoints(tmp_path):
         assert replay["index"] == 0
         assert "cum" in replay
         assert "checkpoints" in replay
+
+        conn.request("GET", "/api/history")
+        history = json.loads(conn.getresponse().read())
+        assert 571 in history["date_ids"]
+        assert history["days"]
+        day = history["days"][0]
+        assert day["date_id"] == 571
+        assert any(s["scene_num"] == 5 for s in day["scenes"])
+
+        conn.request("GET", "/api/ops")
+        ops = json.loads(conn.getresponse().read())
+        assert "summary" in ops
+        assert "events" in ops
+        assert "gaps" in ops
+        assert "poller_running" in ops
+        assert ops["poller_running"] is False
     finally:
         httpd.shutdown()
         state.stop_poller()

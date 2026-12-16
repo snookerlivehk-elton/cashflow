@@ -265,5 +265,13 @@ def wrap_replay(payload: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def wrap_history(payload: dict[str, Any]) -> dict[str, Any]:
+    return {"api_version": API_VERSION, "ranking": ranking_meta(), **payload}
+
+
+def wrap_ops(payload: dict[str, Any]) -> dict[str, Any]:
+    return {"api_version": API_VERSION, **payload}
+
+
 def parse_query(raw_query: str) -> dict[str, list[str]]:
     return parse_qs(raw_query, keep_blank_values=False)

@@ -29,7 +29,7 @@ pytest -q
 
 ## Web UI (local)
 
-Single page: pick scene → late-money inflow table. Prefers JSONL store; **Live 刷新** polls j18 once then re-ranks.
+Three surfaces under one SPA: **臨場** (primary live board) · **歷史** (~10 race days) · **運維** (missed polls / errors). Scene strip navigates all races (no dropdown). Prefers JSONL store; background poller fills it when enabled.
 
 ```bash
 # optional: seed snapshots via poller first, or leave empty and use Live 刷新
@@ -42,22 +42,22 @@ PORT=8080 python -m cashflow.web
 
 Open `http://127.0.0.1:8080/`.
 
-**Auto-refresh (browser):** dropdown — 自動（依距開跑分鐘）/ 臨場 5·8·10s / 一般 20s / 慢 30s / Off.  
-Default mode from `REFRESH_MODE` or `?refresh=auto`.  
-Auto follows the same minutes-to-post table as the poller (see below). Fallback without schedule: OPEN **20s**, LATE/NEAR **8s**, AT_POST **3s**.  
-**Off-day** (`running_status=0`): auto Live **off** (休市).  
-If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live refresh.  
-**Sealed:** when pool.WIN stagnates after at_post, UI shows 「已開賽／已封盤」 (no Fail) and **auto-jumps to the next open/臨場 race**.  
-**Ranking:** rolling ΔI + $/s + shortener boost + late weight; confidence is per-horse (`high`/`ok`/`drift`/…), not blanket AT_POST caution.
+**Auto-refresh (browser):** 自動 / 8s / 20s / Off (`REFRESH_MODE` or `?refresh=`).  
+Auto follows the same minutes-to-post table as the poller.  
+**Off-day** (`running_status=0`): clear 休市 banner; auto Live **off**.  
+**Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
+Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA); poller / snapshot / gap noise lives under **運維**.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /` | Single-page UI (leaderboard + curves + checkpoint tabs + replay) |
+| `GET /` | SPA: 臨場 / 歷史 / 運維 |
 | `GET /api/health` | Health check |
 | `GET /api/leaderboard?scene=&window=` | Rank from store |
-| `GET /api/curves?scene=` | Late-window cumulative ΔI series (downsampled) |
-| `GET /api/checkpoints?scene=` | T-30…T-1 + SEALED ranking frames (nearest samples) |
-| `GET /api/replay?scene=&index=` | Post-race scrub slice of the curve (+ checkpoint labels) |
+| `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
+| `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 frames |
+| `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
+| `GET /api/history` | Retained race days + per-scene curve/checkpoint flags |
+| `GET /api/ops` | Lean ops: event ring + snapshot gaps + retention |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 
 ### J18 pull API (`/api/v1`)
@@ -69,10 +69,12 @@ Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoin
 | `GET /api/v1/health` | Liveness (`auth_required` flag); no key needed |
 | `GET /api/v1/meeting` | Meeting + all scenes (lifecycle / 封盤 / minutes_to_post) |
 | `GET /api/v1/scenes` | Per-scene lifecycle list |
+| `GET /api/v1/history` | Retained ~10 race days + scene inventory |
+| `GET /api/v1/ops` | Ops events + dense-window snapshot gaps |
 | `GET /api/v1/leaderboard?scene=&window=` | Late-money board (combined + WIN/PLA breakdown) |
-| `GET /api/v1/curves?scene=` | Lean late-window cum WIN/PLA series |
-| `GET /api/v1/checkpoints?scene=&label=` | T-30…T-1 + SEALED frames (`label` optional filter) |
-| `GET /api/v1/replay?scene=&index=` | Curve scrub slice |
+| `GET /api/v1/curves?scene=&date_id=` | Lean late-window cum WIN/PLA series |
+| `GET /api/v1/checkpoints?scene=&label=&date_id=` | T-30…T-1 + SEALED frames (`label` optional filter) |
+| `GET /api/v1/replay?scene=&index=&date_id=` | Curve scrub slice |
 
 **Auth:** set env `CASHFLOW_API_KEY`. When set, v1 routes (except `/api/v1/health`) require `X-API-Key: <key>`, `Authorization: Bearer <key>`, or `?api_key=<key>`. Empty/unset → open. Legacy `/api/*` UI routes stay open so the browser UI keeps working.
 

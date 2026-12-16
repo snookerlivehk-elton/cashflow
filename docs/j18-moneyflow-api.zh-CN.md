@@ -35,10 +35,12 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
 | GET | `/api/v1/health` | `{ok, api_version, auth_required}` — 免 key |
 | GET | `/api/v1/meeting` | 当日会议 + 全部场次 |
 | GET | `/api/v1/scenes` | 仅场次列表 |
+| GET | `/api/v1/history` | 保留约 10 个赛马日 + 每场曲线/检查点有无 |
+| GET | `/api/v1/ops` | 运维事件环 + 临场间隔缺口（代理/协调覆盘用） |
 | GET | `/api/v1/leaderboard?scene=&window=` | 临场榜（`window` 默认用服务端配置） |
-| GET | `/api/v1/curves?scene=` | 降采样累计 WIN/PLA 曲线 |
-| GET | `/api/v1/checkpoints?scene=&label=` | T-30…SEALED；`label` 可筛单帧 |
-| GET | `/api/v1/replay?scene=&index=` | 曲线回放切片 |
+| GET | `/api/v1/curves?scene=&date_id=` | 降采样累计 WIN/PLA 曲线（历史可带 `date_id`） |
+| GET | `/api/v1/checkpoints?scene=&label=&date_id=` | T-30…SEALED；`label` 可筛单帧 |
+| GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
 
 ## 响应示例
 

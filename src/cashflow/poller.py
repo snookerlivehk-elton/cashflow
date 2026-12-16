@@ -23,6 +23,7 @@ from .lifecycle import (
     LifecycleInputs,
 )
 from .models import Lifecycle, OddsSnapshot
+from .ops import OpsEventLog
 from .parse import (
     HKT,
     parse_helper_schedule,
@@ -70,6 +71,7 @@ class Poller:
         sleep_fn: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], datetime] | None = None,
+        ops: OpsEventLog | None = None,
     ) -> None:
         self.client = client
         self.store = store
@@ -77,6 +79,7 @@ class Poller:
         self.sleep_fn = sleep_fn
         self.clock = clock
         self.wall_clock = wall_clock or (lambda: datetime.now(tz=HKT))
+        self.ops = ops or OpsEventLog()
         self.runtime: dict[int, SceneRuntime] = {}
         self._init_runtime(stagger=False)
         self._last_global_poll = 0.0
@@ -84,6 +87,7 @@ class Poller:
         self.date_id: int | None = None
         self.running_status: int | None = None
         self.meeting_active: bool = True
+        self._was_off_meeting: bool = False
         self.schedule: dict[int, datetime] = {}
 
     def _init_runtime(self, *, stagger: bool) -> None:
@@ -125,8 +129,15 @@ class Poller:
             )
             if report.dropped_date_ids:
                 log.info("retention applied: %s", report.to_dict())
+                self.ops.record(
+                    "retention",
+                    f"pruned date_ids={report.dropped_date_ids}",
+                    dropped=report.dropped_date_ids,
+                    kept=report.kept_date_ids,
+                )
         except Exception as exc:  # noqa: BLE001
             log.warning("retention prune failed: %s", exc)
+            self.ops.record("retention_fail", str(exc))
 
     def _ensure_schedule(self) -> None:
         if self.schedule:
@@ -137,6 +148,7 @@ class Poller:
             log.info("loaded helper schedule for %s scenes", len(self.schedule))
         except Exception as exc:  # noqa: BLE001
             log.warning("helper schedule fetch failed: %s", exc)
+            self.ops.record("helper_fail", str(exc))
             self.schedule = {}
 
     def minutes_to_post(self, scene_num: int, *, now: datetime | None = None) -> float | None:
@@ -216,9 +228,26 @@ class Poller:
         if self.running_status == 0:
             self.meeting_active = False
             log.info("running_status=0; off-meeting sleep (timely only)")
+            if not self._was_off_meeting:
+                self.ops.record(
+                    "off_meeting",
+                    "休市／非賽馬日（timely only）",
+                    date_id=date_id_i,
+                    running_status=0,
+                )
+            self._was_off_meeting = True
             self.polls_done += 1
+            self.ops.mark_poll(ok=True)
             return written
 
+        if self._was_off_meeting:
+            self.ops.record(
+                "meeting_resume",
+                "賽馬日開始／恢復輪詢",
+                date_id=date_id_i,
+                running_status=self.running_status,
+            )
+        self._was_off_meeting = False
         self.meeting_active = True
         self._ensure_schedule()
 
@@ -297,6 +326,7 @@ class Poller:
                 written.append(snap)
 
         self.polls_done += 1
+        self.ops.mark_poll(ok=True)
         return written
 
     def refresh_scene(self, scene_num: int) -> OddsSnapshot | None:
@@ -309,6 +339,7 @@ class Poller:
             self._last_global_poll = self.clock()
         except Exception as exc:  # noqa: BLE001
             log.warning("timely fetch failed during refresh: %s", exc)
+            self.ops.record("timely_fail", str(exc), scene_num=scene_num)
             timely = {}
 
         running = timely.get("running_status")
@@ -357,6 +388,12 @@ class Poller:
             self._last_global_poll = self.clock()
         except Exception as exc:  # noqa: BLE001 — keep poller alive
             log.warning("rank fetch failed scene=%s: %s", scene_num, exc)
+            self.ops.record(
+                "rank_fail",
+                str(exc),
+                scene_num=scene_num,
+                date_id=self.date_id,
+            )
             rank = {"scene_status": None, "time_bar": {}}
 
         status = rank.get("scene_status")
@@ -392,6 +429,12 @@ class Poller:
             self._last_global_poll = self.clock()
         except Exception as exc:  # noqa: BLE001
             log.warning("odds fetch failed scene=%s: %s", scene_num, exc)
+            self.ops.record(
+                "odds_fail",
+                str(exc),
+                scene_num=scene_num,
+                date_id=self.date_id,
+            )
             return None
 
         snap = parse_odds_response(
@@ -461,6 +504,8 @@ class Poller:
                 backoff = self.config.global_min_interval
             except Exception as exc:  # noqa: BLE001
                 log.exception("poll cycle failed: %s", exc)
+                self.ops.record("poll_cycle_fail", str(exc), date_id=self.date_id)
+                self.ops.mark_poll(ok=False)
                 self.sleep_fn(backoff)
                 backoff = min(backoff * 2, 60.0)
             if self.config.max_polls is not None and self.polls_done >= self.config.max_polls:
