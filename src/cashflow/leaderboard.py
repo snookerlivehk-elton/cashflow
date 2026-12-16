@@ -1,10 +1,14 @@
-"""Late-money inflow leaderboard (moneyflow007-style ranking)."""
+"""Late-money inflow leaderboard (ΔWIN + ΔPLA ranking)."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 
-from .attribution import accumulate_deltas, attribute_win_delta
+from .attribution import (
+    accumulate_deltas,
+    attribute_pla_delta,
+    attribute_win_delta,
+)
 from .models import (
     Leaderboard,
     LeaderboardEntry,
@@ -12,10 +16,12 @@ from .models import (
     WinAttributionDelta,
     parse_fetched_at,
 )
-from .ranking import score_horse
+from .ranking import PLA_SCORE_WEIGHT, combined_amount, score_horse
 from .ranking import window_seconds as span_seconds
 
-DISCLAIMER = "estimated from pool + odds; not official per-horse investment"
+DISCLAIMER = (
+    "estimated from WIN+PLA pool + odds; not official per-horse investment"
+)
 
 DEFAULT_MIN_DELTA_P = 1_000.0
 DEFAULT_MIN_ABS_DELTA_I = 500.0
@@ -50,56 +56,89 @@ def race_state_for(lifecycle: str | None, snapshots: list[OddsSnapshot]) -> tupl
     return "open", None
 
 
+def _merge_flags(*flag_lists: list[str]) -> list[str]:
+    out: list[str] = []
+    for flags in flag_lists:
+        for f in flags:
+            if f not in out:
+                out.append(f)
+    return out
+
+
 def build_leaderboard_from_delta(
     delta: WinAttributionDelta,
     *,
+    pla_delta: WinAttributionDelta | None = None,
     min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
     min_delta_p: float = DEFAULT_MIN_DELTA_P,
     top_n: int = 12,
     include_negative: bool = False,
+    pla_weight: float = PLA_SCORE_WEIGHT,
 ) -> Leaderboard:
+    """Rank from adjacent WIN (+ optional PLA) attribution frames."""
     flags = [f for f in delta.flags if f != "at_post"]
-    # Keep at_post as board-level context only
     if "at_post" in delta.flags:
         flags.append("at_post")
+    if pla_delta is not None:
+        flags = _merge_flags(flags, pla_delta.flags)
 
-    if abs(delta.delta_pool) < min_delta_p:
+    delta_pool_win = delta.delta_pool
+    delta_pool_pla = pla_delta.delta_pool if pla_delta is not None else 0.0
+    delta_pool = delta_pool_win + pla_weight * delta_pool_pla
+
+    if abs(delta_pool) < min_delta_p and abs(delta_pool_win) < min_delta_p:
         flags.append("small_delta_pool")
 
     duration = span_seconds(delta.t1, delta.t2, fallback=5.0)
+    win_by = {h.horse: h for h in delta.horses}
+    pla_by = {h.horse: h for h in (pla_delta.horses if pla_delta else [])}
+    horses = sorted(set(win_by) | set(pla_by), key=lambda x: int(x) if x.isdigit() else x)
+
     scored = []
-    for h in delta.horses:
-        if abs(h.delta_investment_est) < min_abs_delta_i:
+    for horse in horses:
+        dw = win_by[horse].delta_investment_est if horse in win_by else 0.0
+        dp = pla_by[horse].delta_investment_est if horse in pla_by else 0.0
+        combined = combined_amount(dw, dp, pla_weight=pla_weight)
+        if abs(combined) < min_abs_delta_i:
             continue
-        if not include_negative and h.delta_investment_est <= 0:
+        if not include_negative and combined <= 0:
             continue
+        wh = win_by.get(horse)
+        share = (
+            (combined / delta_pool) if abs(delta_pool) >= 1e-9 else None
+        )
         sig = score_horse(
-            delta_i=h.delta_investment_est,
-            share=h.share_of_delta_pool,
-            odds_t1=h.odds_t1,
-            odds_t2=h.odds_t2,
+            delta_i=combined,
+            share=share,
+            odds_t1=wh.odds_t1 if wh else None,
+            odds_t2=wh.odds_t2 if wh else None,
             lifecycle=delta.lifecycle,
             duration_sec=duration,
             board_flags=flags,
         )
-        scored.append((h, sig))
+        # Product sort key is the combined amount (not shorten heuristics)
+        scored.append((horse, combined, dw, dp, share, sig, wh))
 
-    scored.sort(key=lambda x: x[1].score, reverse=True)
+    scored.sort(key=lambda x: x[1], reverse=True)
     board: list[LeaderboardEntry] = []
-    for i, (h, sig) in enumerate(scored[:top_n], start=1):
+    for i, (horse, combined, dw, dp, share, sig, wh) in enumerate(
+        scored[:top_n], start=1
+    ):
         board.append(
             LeaderboardEntry(
                 rank=i,
-                horse=h.horse,
-                delta_investment_est=h.delta_investment_est,
-                share_of_delta_pool=h.share_of_delta_pool,
-                odds_t1=h.odds_t1,
-                odds_t2=h.odds_t2,
+                horse=horse,
+                delta_investment_est=combined,
+                share_of_delta_pool=share,
+                odds_t1=wh.odds_t1 if wh else None,
+                odds_t2=wh.odds_t2 if wh else None,
                 confidence=sig.confidence,
-                rate_per_sec=sig.rate_per_sec,
+                rate_per_sec=combined / max(duration, 1.0),
                 odds_change_pct=sig.odds_change_pct,
                 shortened=sig.shortened,
-                score=sig.score,
+                score=combined,
+                delta_win=dw,
+                delta_pla=dp,
             )
         )
 
@@ -107,11 +146,13 @@ def build_leaderboard_from_delta(
         scene_num=delta.scene_num,
         lifecycle=delta.lifecycle,
         window={"t1": delta.t1, "t2": delta.t2, "kind": "adjacent"},
-        pool=delta.pool,
-        delta_pool=delta.delta_pool,
+        pool="WIN+PLA",
+        delta_pool=delta_pool,
         leaderboard=board,
         flags=flags,
         disclaimer=DISCLAIMER,
+        delta_pool_win=delta_pool_win,
+        delta_pool_pla=delta_pool_pla,
     )
 
 
@@ -126,16 +167,15 @@ def deltas_from_snapshots(
     snapshots: list[OddsSnapshot],
     *,
     skip_sealed: bool = True,
+    pool: str = "WIN",
 ) -> list[WinAttributionDelta]:
-    """Pair adjacent snapshots into ΔI frames.
-
-    When skip_sealed=True, only SEALED/CLOSED frames are dropped.
-    """
+    """Pair adjacent snapshots into ΔI frames for WIN or PLA."""
     out: list[WinAttributionDelta] = []
+    attr = attribute_win_delta if pool.upper() == "WIN" else attribute_pla_delta
     for t1, t2 in pair_snapshots(snapshots):
         if skip_sealed and t2.lifecycle in {"SEALED", "CLOSED"}:
             continue
-        d = attribute_win_delta(t1, t2)
+        d = attr(t1, t2)
         if d is not None:
             out.append(d)
     return out
@@ -148,13 +188,13 @@ def build_rolling_leaderboard(
     min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
     min_delta_p: float = DEFAULT_MIN_DELTA_P,
     top_n: int = 12,
+    pla_weight: float = PLA_SCORE_WEIGHT,
 ) -> Leaderboard | None:
-    """Accumulate ΔI over the last `window_seconds`, score like moneyflow007."""
+    """Accumulate ΔWIN+ΔPLA over the last `window_seconds`; sort by combined amount."""
     if len(snapshots) < 2:
         return None
 
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
-    # Promote sealed detection onto the view lifecycle
     life = snaps[-1].lifecycle
     if looks_sealed(snaps) and life not in {"CLOSED"}:
         life = "SEALED"
@@ -165,7 +205,6 @@ def build_rolling_leaderboard(
     if len(windowed) < 2:
         windowed = snaps[-2:]
 
-    # Include AT_POST frames; only skip sealed/closed for attribution pairs
     rank_snaps = [
         s
         for s in windowed
@@ -174,20 +213,23 @@ def build_rolling_leaderboard(
     if len(rank_snaps) < 2:
         rank_snaps = windowed
 
-    deltas = deltas_from_snapshots(rank_snaps, skip_sealed=True)
-    if not deltas:
+    win_deltas = deltas_from_snapshots(rank_snaps, skip_sealed=True, pool="WIN")
+    pla_deltas = deltas_from_snapshots(rank_snaps, skip_sealed=True, pool="PLA")
+    if not win_deltas and not pla_deltas:
         return None
 
-    # Keep at_post frames in the sum (drop only bad data)
-    totals = accumulate_deltas(deltas, drop_flagged=True)
+    win_totals = accumulate_deltas(win_deltas, drop_flagged=True) if win_deltas else {}
+    pla_totals = accumulate_deltas(pla_deltas, drop_flagged=True) if pla_deltas else {}
     t1, t2 = windowed[0], windowed[-1]
-    delta_pool = t2.pool_win - t1.pool_win
+    delta_pool_win = t2.pool_win - t1.pool_win
+    delta_pool_pla = t2.pool_pla - t1.pool_pla
+    delta_pool = delta_pool_win + pla_weight * delta_pool_pla
     duration = span_seconds(
         t1.fetched_at, t2.fetched_at, fallback=float(window_seconds)
     )
 
     flags: list[str] = []
-    for d in deltas:
+    for d in list(win_deltas) + list(pla_deltas):
         for f in d.flags:
             if f == "at_post":
                 if "at_post" not in flags:
@@ -196,16 +238,23 @@ def build_rolling_leaderboard(
             if f not in flags:
                 flags.append(f)
 
-    if abs(delta_pool) < min_delta_p:
+    if abs(delta_pool) < min_delta_p and abs(delta_pool_win) < min_delta_p:
         flags.append("small_delta_pool")
 
+    horses = sorted(
+        set(win_totals) | set(pla_totals),
+        key=lambda x: int(x) if x.isdigit() else x,
+    )
     scored = []
-    for horse, di in totals.items():
-        if abs(di) < min_abs_delta_i or di <= 0:
+    for horse in horses:
+        dw = win_totals.get(horse, 0.0)
+        dp = pla_totals.get(horse, 0.0)
+        combined = combined_amount(dw, dp, pla_weight=pla_weight)
+        if abs(combined) < min_abs_delta_i or combined <= 0:
             continue
-        share = (di / delta_pool) if abs(delta_pool) >= 1e-9 else None
+        share = (combined / delta_pool) if abs(delta_pool) >= 1e-9 else None
         sig = score_horse(
-            delta_i=di,
+            delta_i=combined,
             share=share,
             odds_t1=t1.win.get(horse),
             odds_t2=t2.win.get(horse),
@@ -213,25 +262,29 @@ def build_rolling_leaderboard(
             duration_sec=duration,
             board_flags=flags,
         )
-        scored.append((horse, di, share, sig))
+        scored.append((horse, combined, dw, dp, share, sig))
 
-    scored.sort(key=lambda x: x[3].score, reverse=True)
+    scored.sort(key=lambda x: x[1], reverse=True)
 
     board: list[LeaderboardEntry] = []
-    for i, (horse, di, share, sig) in enumerate(scored[:top_n], start=1):
+    for i, (horse, combined, dw, dp, share, sig) in enumerate(
+        scored[:top_n], start=1
+    ):
         board.append(
             LeaderboardEntry(
                 rank=i,
                 horse=horse,
-                delta_investment_est=di,
+                delta_investment_est=combined,
                 share_of_delta_pool=share,
                 odds_t1=t1.win.get(horse),
                 odds_t2=t2.win.get(horse),
                 confidence=sig.confidence,
-                rate_per_sec=sig.rate_per_sec,
+                rate_per_sec=combined / max(duration, 1.0),
                 odds_change_pct=sig.odds_change_pct,
                 shortened=sig.shortened,
-                score=sig.score,
+                score=combined,
+                delta_win=dw,
+                delta_pla=dp,
             )
         )
 
@@ -244,13 +297,15 @@ def build_rolling_leaderboard(
             "t2": t2.fetched_at,
             "kind": f"rolling_{int(window_seconds)}s",
         },
-        pool="WIN",
+        pool="WIN+PLA",
         delta_pool=delta_pool,
         leaderboard=board,
         flags=flags,
         disclaimer=DISCLAIMER,
         race_state=state,
         message=message,
+        delta_pool_win=delta_pool_win,
+        delta_pool_pla=delta_pool_pla,
     )
 
 
@@ -258,27 +313,32 @@ def format_leaderboard_text(board: Leaderboard) -> str:
     lines = [
         f"臨場大額流入  scene={board.scene_num}  lifecycle={board.lifecycle}",
         f"window={board.window.get('kind')}  {board.window.get('t1')} → {board.window.get('t2')}",
-        f"Δ pool.WIN = {board.delta_pool:,.0f}",
+        f"Δ pool = {board.delta_pool:,.0f}  "
+        f"(WIN {(board.delta_pool_win if board.delta_pool_win is not None else board.delta_pool):,.0f}"
+        f" + PLA {(board.delta_pool_pla if board.delta_pool_pla is not None else 0):,.0f})",
     ]
     if board.message:
         lines.append(board.message)
     if board.flags:
         lines.append("flags: " + ", ".join(board.flags))
-    lines.append("-" * 60)
+    lines.append("-" * 72)
     lines.append(
-        f"{'#':>3}  {'馬':>4}  {'估計流入':>14}  {'$/s':>10}  {'佔ΔP':>8}  {'賠率':>12}  conf"
+        f"{'#':>3}  {'馬':>4}  {'合計':>12}  {'ΔWIN':>12}  {'ΔPLA':>12}  "
+        f"{'$/s':>10}  {'賠率':>12}  conf"
     )
     for e in board.leaderboard:
-        share = "—" if e.share_of_delta_pool is None else f"{e.share_of_delta_pool:.1%}"
         odds = "—"
         if e.odds_t1 is not None and e.odds_t2 is not None:
             odds = f"{e.odds_t1:g}→{e.odds_t2:g}"
         rate = "—" if e.rate_per_sec is None else f"{e.rate_per_sec:,.0f}"
+        dw = "—" if e.delta_win is None else f"{e.delta_win:,.0f}"
+        dp = "—" if e.delta_pla is None else f"{e.delta_pla:,.0f}"
         lines.append(
-            f"{e.rank:>3}  {e.horse:>4}  {e.delta_investment_est:>14,.0f}  {rate:>10}  {share:>8}  {odds:>12}  {e.confidence}"
+            f"{e.rank:>3}  {e.horse:>4}  {e.delta_investment_est:>12,.0f}  "
+            f"{dw:>12}  {dp:>12}  {rate:>10}  {odds:>12}  {e.confidence}"
         )
     if not board.leaderboard:
         lines.append("(no horses above threshold)")
-    lines.append("-" * 60)
+    lines.append("-" * 72)
     lines.append(board.disclaimer)
     return "\n".join(lines)

@@ -1,7 +1,8 @@
-"""Late-window per-horse cumulative inflow curves (lean, bounded).
+"""Late-window per-horse cumulative inflow curves (WIN + PLA, lean, bounded).
 
-Persists downsampled chart series only — not a full history warehouse.
-Reuse attribution deltas from adjacent snapshots; denser sampling near post.
+Persists downsampled chart series — not a full history warehouse.
+WIN and PLA cum series are kept separately for UI comparison; horse
+selection uses combined ΔWIN+ΔPLA ranking amounts.
 """
 
 from __future__ import annotations
@@ -10,9 +11,10 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
-from .attribution import attribute_win_delta
+from .attribution import attribute_pla_delta, attribute_win_delta
 from .leaderboard import looks_sealed
 from .models import OddsSnapshot, parse_fetched_at
+from .ranking import PLA_SCORE_WEIGHT, combined_amount
 
 # Default: last 45 minutes before last/post frame
 DEFAULT_LATE_WINDOW_SEC = 45 * 60
@@ -20,7 +22,6 @@ DEFAULT_MAX_POINTS = 160
 DEFAULT_TOP_HORSES = 6
 
 # Min gap between kept points by distance-to-end (seconds before end → min gap)
-# Denser near post; coarser farther out.
 _DENSITY_TIERS: tuple[tuple[float, float], ...] = (
     (5 * 60, 3.0),  # last 5 min: ~every 3s
     (15 * 60, 12.0),  # 5–15 min: ~12s
@@ -32,28 +33,41 @@ _DENSITY_TIERS: tuple[tuple[float, float], ...] = (
 @dataclass
 class CurvePoint:
     t: str
-    cum: dict[str, float]
-    odds: dict[str, float] = field(default_factory=dict)
+    cum: dict[str, float]  # WIN cumulative (compat alias)
+    odds: dict[str, float] = field(default_factory=dict)  # WIN odds
     lifecycle: str | None = None
+    cum_pla: dict[str, float] = field(default_factory=dict)
+    odds_pla: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "t": self.t,
             "cum": {k: round(v, 2) for k, v in self.cum.items()},
+            "cum_win": {k: round(v, 2) for k, v in self.cum.items()},
+            "cum_pla": {k: round(v, 2) for k, v in self.cum_pla.items()},
         }
         if self.odds:
             out["odds"] = {k: float(v) for k, v in self.odds.items()}
+        if self.odds_pla:
+            out["odds_pla"] = {k: float(v) for k, v in self.odds_pla.items()}
         if self.lifecycle:
             out["lifecycle"] = self.lifecycle
         return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CurvePoint:
+        cum = data.get("cum_win") or data.get("cum") or {}
         return cls(
             t=str(data["t"]),
-            cum={str(k): float(v) for k, v in (data.get("cum") or {}).items()},
+            cum={str(k): float(v) for k, v in cum.items()},
             odds={str(k): float(v) for k, v in (data.get("odds") or {}).items()},
             lifecycle=data.get("lifecycle"),
+            cum_pla={
+                str(k): float(v) for k, v in (data.get("cum_pla") or {}).items()
+            },
+            odds_pla={
+                str(k): float(v) for k, v in (data.get("odds_pla") or {}).items()
+            },
         )
 
 
@@ -81,8 +95,9 @@ class CurveSeries:
             "source_snapshots": self.source_snapshots,
             "late_window_sec": self.late_window_sec,
             "point_count": len(self.points),
+            "pools": ["WIN", "PLA"],
             "disclaimer": (
-                "estimated cumulative ΔI from pool + odds; "
+                "estimated cumulative ΔWIN / ΔPLA from pool + odds; "
                 "late-window downsampled series — not official per-horse investment"
             ),
         }
@@ -135,12 +150,23 @@ def downsample_points(
     if kept[-1].t != points[-1].t:
         kept.append(points[-1])
 
-    # If still over budget, thin evenly while preserving ends
     if len(kept) > max_points and max_points >= 2:
         step = (len(kept) - 1) / (max_points - 1)
         idxs = sorted({0, len(kept) - 1} | {int(round(i * step)) for i in range(max_points)})
         kept = [kept[i] for i in idxs if 0 <= i < len(kept)]
     return kept
+
+
+def _apply_delta(
+    cum: dict[str, float],
+    delta,
+) -> None:
+    if delta is None:
+        return
+    if "field_changed" in delta.flags or "odds_lag" in delta.flags:
+        return
+    for h in delta.horses:
+        cum[h.horse] = cum.get(h.horse, 0.0) + h.delta_investment_est
 
 
 def build_late_curve(
@@ -149,8 +175,9 @@ def build_late_curve(
     late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
     max_points: int = DEFAULT_MAX_POINTS,
     top_n: int = DEFAULT_TOP_HORSES,
+    pla_weight: float = PLA_SCORE_WEIGHT,
 ) -> CurveSeries | None:
-    """Build cumulative ΔI series for the late window from store snapshots."""
+    """Build cumulative ΔWIN / ΔPLA series for the late window from store snapshots."""
     if len(snapshots) < 2:
         return None
 
@@ -162,10 +189,9 @@ def build_late_curve(
     if len(windowed) < 2:
         windowed = snaps[-min(len(snaps), max(2, max_points)) :]
 
-    # Running cumulative from attribution deltas (skip sealed/closed pairs)
-    cum: dict[str, float] = {}
+    cum_win: dict[str, float] = {}
+    cum_pla: dict[str, float] = {}
     raw_points: list[CurvePoint] = []
-    # Seed at first frame with zero cum + odds
     first = windowed[0]
     raw_points.append(
         CurvePoint(
@@ -173,43 +199,56 @@ def build_late_curve(
             cum={},
             odds=dict(first.win),
             lifecycle=first.lifecycle,
+            cum_pla={},
+            odds_pla=dict(first.pla),
         )
     )
 
     for t1, t2 in zip(windowed, windowed[1:]):
         if t2.lifecycle in {"SEALED", "CLOSED"}:
-            # Freeze: still record end odds/lifecycle without adding ΔI
             raw_points.append(
                 CurvePoint(
                     t=t2.fetched_at,
-                    cum=dict(cum),
+                    cum=dict(cum_win),
                     odds=dict(t2.win),
                     lifecycle=t2.lifecycle,
+                    cum_pla=dict(cum_pla),
+                    odds_pla=dict(t2.pla),
                 )
             )
             continue
-        d = attribute_win_delta(t1, t2)
-        if d is None:
+        d_win = attribute_win_delta(t1, t2)
+        d_pla = attribute_pla_delta(t1, t2)
+        if d_win is None and d_pla is None:
             continue
-        if "field_changed" in d.flags or "odds_lag" in d.flags:
-            # Still advance time marker without adding unreliable ΔI
-            raw_points.append(
-                CurvePoint(
-                    t=t2.fetched_at,
-                    cum=dict(cum),
-                    odds=dict(t2.win),
-                    lifecycle=t2.lifecycle,
+        _apply_delta(cum_win, d_win)
+        _apply_delta(cum_pla, d_pla)
+        # Still emit a marker when only flagged frames advanced time
+        if d_win is not None and (
+            "field_changed" in d_win.flags or "odds_lag" in d_win.flags
+        ):
+            if d_pla is None or (
+                "field_changed" in d_pla.flags or "odds_lag" in d_pla.flags
+            ):
+                raw_points.append(
+                    CurvePoint(
+                        t=t2.fetched_at,
+                        cum=dict(cum_win),
+                        odds=dict(t2.win),
+                        lifecycle=t2.lifecycle,
+                        cum_pla=dict(cum_pla),
+                        odds_pla=dict(t2.pla),
+                    )
                 )
-            )
-            continue
-        for h in d.horses:
-            cum[h.horse] = cum.get(h.horse, 0.0) + h.delta_investment_est
+                continue
         raw_points.append(
             CurvePoint(
                 t=t2.fetched_at,
-                cum=dict(cum),
+                cum=dict(cum_win),
                 odds=dict(t2.win),
                 lifecycle=t2.lifecycle,
+                cum_pla=dict(cum_pla),
+                odds_pla=dict(t2.pla),
             )
         )
 
@@ -220,25 +259,20 @@ def build_late_curve(
         raw_points, end_t=end_snap.fetched_at, max_points=max_points
     )
 
-    # Top horses by final positive cumulative inflow
-    final = points[-1].cum
+    final_win = points[-1].cum
+    final_pla = points[-1].cum_pla
+    horses_set = set(final_win) | set(final_pla)
     ranked = sorted(
-        ((h, v) for h, v in final.items() if v > 0),
+        (
+            (h, combined_amount(final_win.get(h, 0.0), final_pla.get(h, 0.0), pla_weight=pla_weight))
+            for h in horses_set
+        ),
         key=lambda x: x[1],
         reverse=True,
     )
-    horses = [h for h, _ in ranked[:top_n]]
-    if not horses and final:
-        # Fall back to largest |cum| so chart is never empty when data exists
-        horses = [
-            h
-            for h, _ in sorted(final.items(), key=lambda x: abs(x[1]), reverse=True)[
-                :top_n
-            ]
-        ]
-
-    # Trim cum/odds on points to tracked horses (+ keep full cum for replay scrub)
-    # Keep full cum dicts — they're small (≤14 horses). horses list drives chart series.
+    horses = [h for h, v in ranked if v > 0][:top_n]
+    if not horses and ranked:
+        horses = [h for h, _ in ranked[:top_n]]
 
     sealed = looks_sealed(snaps) or end_snap.lifecycle in {"SEALED", "CLOSED"}
     return CurveSeries(
@@ -273,23 +307,41 @@ def series_at(
     else:
         i = len(series.points) - 1
     p = series.points[i]
-    ranked = sorted(p.cum.items(), key=lambda x: x[1], reverse=True)
+    horses = set(p.cum) | set(p.cum_pla)
+    ranked = sorted(
+        (
+            (
+                h,
+                combined_amount(p.cum.get(h, 0.0), p.cum_pla.get(h, 0.0)),
+                p.cum.get(h, 0.0),
+                p.cum_pla.get(h, 0.0),
+            )
+            for h in horses
+        ),
+        key=lambda x: x[1],
+        reverse=True,
+    )
     return {
         "index": i,
         "point_count": len(series.points),
         "t": p.t,
         "lifecycle": p.lifecycle,
         "cum": {k: round(v, 2) for k, v in p.cum.items()},
+        "cum_win": {k: round(v, 2) for k, v in p.cum.items()},
+        "cum_pla": {k: round(v, 2) for k, v in p.cum_pla.items()},
         "odds": dict(p.odds),
+        "odds_pla": dict(p.odds_pla),
         "leaderboard": [
             {
                 "rank": r,
                 "horse": h,
-                "delta_investment_est": round(v, 2),
+                "delta_investment_est": round(combined, 2),
+                "delta_win": round(dw, 2),
+                "delta_pla": round(dp, 2),
                 "odds": p.odds.get(h),
             }
-            for r, (h, v) in enumerate(ranked[:12], start=1)
-            if v > 0
+            for r, (h, combined, dw, dp) in enumerate(ranked[:12], start=1)
+            if combined > 0
         ],
         "horses": series.horses,
     }

@@ -17,10 +17,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from .attribution import attribute_win_delta
+from .attribution import attribute_pla_delta, attribute_win_delta
 from .leaderboard import looks_sealed
 from .models import OddsSnapshot, parse_fetched_at
-from .ranking import score_horse
+from .ranking import PLA_SCORE_WEIGHT, combined_amount, score_horse
 
 # Minute offsets before post (negative of minutes-to-post)
 CHECKPOINT_OFFSETS_MIN: tuple[int, ...] = (30, 15, 10, 5, 4, 3, 2, 1)
@@ -47,17 +47,25 @@ DEFAULT_MIN_ABS_DELTA_I = 1.0  # checkpoints keep more horses than live board
 class CheckpointHorse:
     rank: int
     horse: str
-    delta_investment_est: float
+    delta_investment_est: float  # combined ΔWIN + w·ΔPLA
     share_of_delta_pool: float | None
     odds: float | None
     confidence: str
-    odds_t0: float | None = None  # odds at late-window start (optional)
+    odds_t0: float | None = None  # WIN odds at late-window start (optional)
+    delta_win: float | None = None
+    delta_pla: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "rank": self.rank,
             "horse": self.horse,
             "delta_investment_est": round(self.delta_investment_est, 2),
+            "delta_win": (
+                None if self.delta_win is None else round(self.delta_win, 2)
+            ),
+            "delta_pla": (
+                None if self.delta_pla is None else round(self.delta_pla, 2)
+            ),
             "share_of_delta_pool": (
                 None
                 if self.share_of_delta_pool is None
@@ -118,6 +126,16 @@ class CheckpointFrame:
                     confidence=str(row.get("confidence") or "ok"),
                     odds_t0=(
                         None if row.get("odds_t0") is None else float(row["odds_t0"])
+                    ),
+                    delta_win=(
+                        None
+                        if row.get("delta_win") is None
+                        else float(row["delta_win"])
+                    ),
+                    delta_pla=(
+                        None
+                        if row.get("delta_pla") is None
+                        else float(row["delta_pla"])
                     ),
                 )
             )
@@ -189,12 +207,15 @@ class _CumPoint:
 
     t: str
     dt: datetime
-    cum: dict[str, float]
-    odds: dict[str, float]
+    cum: dict[str, float]  # combined amounts for ranking
+    odds: dict[str, float]  # WIN odds
     lifecycle: str | None
     pool_win: float
     snap_index: int
     flags: list[str]
+    cum_win: dict[str, float] = field(default_factory=dict)
+    cum_pla: dict[str, float] = field(default_factory=dict)
+    pool_pla: float = 0.0
 
 
 def _label_for_offset(minutes: int) -> str:
@@ -220,13 +241,33 @@ def resolve_post_time(snapshots: list[OddsSnapshot]) -> tuple[datetime, str, str
     return parse_fetched_at(last.fetched_at), last.fetched_at, "last_snapshot"
 
 
-def build_cumulative_series(snapshots: list[OddsSnapshot]) -> list[_CumPoint]:
-    """Full-resolution cumulative ΔI along snapshots (no density downsample)."""
+def _combined_cum(
+    cum_win: dict[str, float],
+    cum_pla: dict[str, float],
+    *,
+    pla_weight: float = PLA_SCORE_WEIGHT,
+) -> dict[str, float]:
+    horses = set(cum_win) | set(cum_pla)
+    return {
+        h: combined_amount(
+            cum_win.get(h, 0.0), cum_pla.get(h, 0.0), pla_weight=pla_weight
+        )
+        for h in horses
+    }
+
+
+def build_cumulative_series(
+    snapshots: list[OddsSnapshot],
+    *,
+    pla_weight: float = PLA_SCORE_WEIGHT,
+) -> list[_CumPoint]:
+    """Full-resolution cumulative ΔWIN/ΔPLA along snapshots (no density downsample)."""
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
     if not snaps:
         return []
 
-    cum: dict[str, float] = {}
+    cum_win: dict[str, float] = {}
+    cum_pla: dict[str, float] = {}
     points: list[_CumPoint] = [
         _CumPoint(
             t=snaps[0].fetched_at,
@@ -237,54 +278,62 @@ def build_cumulative_series(snapshots: list[OddsSnapshot]) -> list[_CumPoint]:
             pool_win=snaps[0].pool_win,
             snap_index=0,
             flags=[],
+            cum_win={},
+            cum_pla={},
+            pool_pla=snaps[0].pool_pla,
         )
     ]
 
     for i, (t1, t2) in enumerate(zip(snaps, snaps[1:]), start=1):
-        flags: list[str] = []
         if t2.lifecycle in {"SEALED", "CLOSED"}:
             points.append(
                 _CumPoint(
                     t=t2.fetched_at,
                     dt=parse_fetched_at(t2.fetched_at),
-                    cum=dict(cum),
+                    cum=_combined_cum(cum_win, cum_pla, pla_weight=pla_weight),
                     odds=dict(t2.win),
                     lifecycle=t2.lifecycle,
                     pool_win=t2.pool_win,
                     snap_index=i,
                     flags=["sealed"] if t2.lifecycle == "SEALED" else ["closed"],
+                    cum_win=dict(cum_win),
+                    cum_pla=dict(cum_pla),
+                    pool_pla=t2.pool_pla,
                 )
             )
             continue
-        d = attribute_win_delta(t1, t2)
-        if d is None:
-            points.append(
-                _CumPoint(
-                    t=t2.fetched_at,
-                    dt=parse_fetched_at(t2.fetched_at),
-                    cum=dict(cum),
-                    odds=dict(t2.win),
-                    lifecycle=t2.lifecycle,
-                    pool_win=t2.pool_win,
-                    snap_index=i,
-                    flags=[],
-                )
-            )
-            continue
-        flags = list(d.flags)
-        if "field_changed" not in d.flags and "odds_lag" not in d.flags:
-            for h in d.horses:
-                cum[h.horse] = cum.get(h.horse, 0.0) + h.delta_investment_est
+        d_win = attribute_win_delta(t1, t2)
+        d_pla = attribute_pla_delta(t1, t2)
+        flags: list[str] = []
+        if d_win is not None:
+            flags.extend(d_win.flags)
+            if "field_changed" not in d_win.flags and "odds_lag" not in d_win.flags:
+                for h in d_win.horses:
+                    cum_win[h.horse] = (
+                        cum_win.get(h.horse, 0.0) + h.delta_investment_est
+                    )
+        if d_pla is not None:
+            for f in d_pla.flags:
+                if f not in flags:
+                    flags.append(f)
+            if "field_changed" not in d_pla.flags and "odds_lag" not in d_pla.flags:
+                for h in d_pla.horses:
+                    cum_pla[h.horse] = (
+                        cum_pla.get(h.horse, 0.0) + h.delta_investment_est
+                    )
         points.append(
             _CumPoint(
                 t=t2.fetched_at,
                 dt=parse_fetched_at(t2.fetched_at),
-                cum=dict(cum),
+                cum=_combined_cum(cum_win, cum_pla, pla_weight=pla_weight),
                 odds=dict(t2.win),
                 lifecycle=t2.lifecycle,
                 pool_win=t2.pool_win,
                 snap_index=i,
                 flags=flags,
+                cum_win=dict(cum_win),
+                cum_pla=dict(cum_pla),
+                pool_pla=t2.pool_pla,
             )
         )
     return points
@@ -331,15 +380,20 @@ def sample_at(
         if left.dt <= target <= right.dt and left.dt != right.dt:
             span = (right.dt - left.dt).total_seconds()
             w = (target - left.dt).total_seconds() / span
+            cum_win = _interp_dicts(left.cum_win, right.cum_win, w)
+            cum_pla = _interp_dicts(left.cum_pla, right.cum_pla, w)
             fused = _CumPoint(
                 t=target.isoformat(),
                 dt=target,
-                cum=_interp_dicts(left.cum, right.cum, w),
+                cum=_combined_cum(cum_win, cum_pla),
                 odds=_interp_dicts(left.odds, right.odds, w),
                 lifecycle=right.lifecycle if w >= 0.5 else left.lifecycle,
                 pool_win=_lerp(left.pool_win, right.pool_win, w),
                 snap_index=right.snap_index if w >= 0.5 else left.snap_index,
                 flags=list(dict.fromkeys(left.flags + right.flags)),
+                cum_win=cum_win,
+                cum_pla=cum_pla,
+                pool_pla=_lerp(left.pool_pla, right.pool_pla, w),
             )
             return fused, "interpolate", 0.0, True
     if best_i < len(points) - 1:
@@ -348,15 +402,20 @@ def sample_at(
         if left.dt <= target <= right.dt and left.dt != right.dt:
             span = (right.dt - left.dt).total_seconds()
             w = (target - left.dt).total_seconds() / span
+            cum_win = _interp_dicts(left.cum_win, right.cum_win, w)
+            cum_pla = _interp_dicts(left.cum_pla, right.cum_pla, w)
             fused = _CumPoint(
                 t=target.isoformat(),
                 dt=target,
-                cum=_interp_dicts(left.cum, right.cum, w),
+                cum=_combined_cum(cum_win, cum_pla),
                 odds=_interp_dicts(left.odds, right.odds, w),
                 lifecycle=right.lifecycle if w >= 0.5 else left.lifecycle,
                 pool_win=_lerp(left.pool_win, right.pool_win, w),
                 snap_index=right.snap_index if w >= 0.5 else left.snap_index,
                 flags=list(dict.fromkeys(left.flags + right.flags)),
+                cum_win=cum_win,
+                cum_pla=cum_pla,
+                pool_pla=_lerp(left.pool_pla, right.pool_pla, w),
             )
             return fused, "interpolate", 0.0, True
 
@@ -378,15 +437,23 @@ def _rank_frame(
     start_odds: dict[str, float],
     top_n: int,
     min_abs_delta_i: float,
+    start_pool_pla: float = 0.0,
 ) -> CheckpointFrame:
-    delta_pool = sample.pool_win - start_pool
-    duration = max(abs(offset_sec), 1.0)  # unused for score scale; use span via rate
-    # Duration from late-window start for rate — approximate via pool growth window
+    delta_pool_win = sample.pool_win - start_pool
+    delta_pool_pla = sample.pool_pla - start_pool_pla
+    delta_pool = delta_pool_win + PLA_SCORE_WEIGHT * delta_pool_pla
+    duration = max(abs(offset_sec), 1.0)
     board_flags = [f for f in sample.flags if f not in {"closed"}]
     scored: list[
-        tuple[str, float, float | None, Any, float | None, float | None]
+        tuple[str, float, float, float, float | None, Any, float | None, float | None]
     ] = []
-    for horse, di in sample.cum.items():
+    horses = set(sample.cum) | set(sample.cum_win) | set(sample.cum_pla)
+    for horse in horses:
+        dw = sample.cum_win.get(horse, 0.0)
+        dp = sample.cum_pla.get(horse, 0.0)
+        di = sample.cum.get(horse)
+        if di is None:
+            di = combined_amount(dw, dp)
         if abs(di) < min_abs_delta_i:
             continue
         if di <= 0:
@@ -403,11 +470,12 @@ def _rank_frame(
             duration_sec=max(duration, 60.0),
             board_flags=board_flags,
         )
-        scored.append((horse, di, share, sig, odds_now, odds_t0))
+        scored.append((horse, di, dw, dp, share, sig, odds_now, odds_t0))
 
-    scored.sort(key=lambda x: x[3].score, reverse=True)
+    # Sort by combined amount (ΔWIN+ΔPLA), not shorten heuristics
+    scored.sort(key=lambda x: x[1], reverse=True)
     leaderboard: list[CheckpointHorse] = []
-    for i, (horse, di, share, sig, odds_now, odds_t0) in enumerate(
+    for i, (horse, di, dw, dp, share, sig, odds_now, odds_t0) in enumerate(
         scored[:top_n], start=1
     ):
         leaderboard.append(
@@ -419,6 +487,8 @@ def _rank_frame(
                 odds=odds_now,
                 confidence=sig.confidence,
                 odds_t0=odds_t0,
+                delta_win=dw,
+                delta_pla=dp,
             )
         )
 
@@ -476,6 +546,7 @@ def build_checkpoint_board(
         return None
 
     start_pool = series[0].pool_win
+    start_pool_pla = series[0].pool_pla
     start_odds = dict(series[0].odds)
     late_start = series[0].t
 
@@ -500,10 +571,11 @@ def build_checkpoint_board(
                 start_odds=start_odds,
                 top_n=top_n,
                 min_abs_delta_i=min_abs_delta_i,
+                start_pool_pla=start_pool_pla,
             )
         )
 
-    # SEALED frame: first sealed/closed point, else last point
+    # 封盤 frame: first sealed/closed point, else last point
     sealed_pt = None
     for p in series:
         if p.lifecycle in {"SEALED", "CLOSED"} or "sealed" in p.flags:
@@ -515,7 +587,7 @@ def build_checkpoint_board(
         sealed_pt = series[-1]
 
     s_tol = float(tol.get(SEALED_LABEL, 30.0))
-    # Sample at sealed actual time (offset vs post_time for quality note)
+    # Sample at 封盤 actual time (offset vs post_time for quality note)
     sealed_offset = (sealed_pt.dt - post_dt).total_seconds()
     frames.append(
         _rank_frame(
@@ -531,6 +603,7 @@ def build_checkpoint_board(
             start_odds=start_odds,
             top_n=top_n,
             min_abs_delta_i=min_abs_delta_i,
+            start_pool_pla=start_pool_pla,
         )
     )
 

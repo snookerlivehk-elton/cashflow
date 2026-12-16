@@ -1,6 +1,6 @@
 # cashflow — 臨場大額資金流入排行 (MVP)
 
-Estimates late-money WIN inflow per horse from j18 `pool.WIN` + win odds (implied-share attribution), with lifecycle-aware polling. Output is a moneyflow007-style leaderboard (CLI + minimal web UI) with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed`).
+Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). Late rank score = **ΔWIN + ΔPLA** (HKD amounts); UI keeps WIN and PLA curves separate. Lifecycle-aware polling; leaderboard CLI + minimal web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
 
 > Estimates only — not official per-horse investment.
 
@@ -157,7 +157,7 @@ cashflow replay data/snapshots.jsonl --scene 5 --window 60
 
 ### Late-window cumulative curves (lean)
 
-Per scene/horse **cumulative ΔI** over the last ~45 minutes (denser near post), persisted as compact JSON under `data/curves/` — not a full raw warehouse. Charts and post-race scrub read this series.
+Per scene/horse **cumulative ΔWIN and ΔPLA** over the last ~45 minutes (denser near post), persisted as compact JSON under `data/curves/` — not a full raw warehouse. Charts draw WIN (solid) and PLA (dashed) separately; post-race scrub reads this series.
 
 ```bash
 cashflow curves --store data/snapshots.jsonl --scene 5
@@ -174,11 +174,18 @@ UI: enable **重播模式** after seal to scrub the time axis without auto-jumpi
 | `LATE_WINDOW_SEC` | `2700` (45m) | Late window length |
 | `CURVE_MAX_POINTS` | `160` | Cap after density downsample |
 | `CURVE_TOP_N` | `6` | Horses drawn on chart |
-| `PRUNE_RAW_WHEN_SEALED` | `0` | `1` = drop raw JSONL for scene when curve seals |
+| `PRUNE_RAW_WHEN_SEALED` | `0` | `1` = drop raw JSONL for scene when curve seals (prefer off; retention keeps ~10 race days of raw) |
+| `RETENTION_RACE_DAYS` | `10` | Keep newest N `date_id` race days of snapshots + curves + checkpoints; prune older |
 
-### Checkpoint ranking boards (T-N + SEALED)
+Within the retention window, **raw odds/pool snapshots** are kept for all scenes so T-30→封盤 curves can be rebuilt (not checkpoints-only). On `date_id` change the poller runs retention; web also runs it at startup. Manual:
 
-Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **SEALED** (pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points.
+```bash
+cashflow retain --store data/snapshots.jsonl --keep-days 10
+```
+
+### Checkpoint ranking boards (T-N + 封盤)
+
+Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **封盤** (internal label `SEALED`; pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points. Ranking uses combined ΔWIN+ΔPLA.
 
 Each frame: label, timestamp used, horse ranks with cumulative / attributed inflow, share of ΔP, odds, confidence.
 
@@ -192,30 +199,32 @@ Each frame: label, timestamp used, horse ranks with cumulative / attributed infl
 | T-4 | ±25 s |
 | T-3 | ±20 s |
 | T-2, T-1 | ±15 s |
-| SEALED | ±30 s |
+| 封盤 (`SEALED`) | ±30 s |
 
 ```bash
 cashflow checkpoints --store data/snapshots.jsonl --scene 5
 cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --json
 ```
 
-UI: **檢查點排行榜** tabs by label; sealed replay payloads also include these frames.
+UI: **檢查點排行榜** tabs by label (SEALED shown as **封盤**); 封盤 replay payloads also include these frames.
 
 ## Package layout
 
 ```
 src/cashflow/
   client.py            # j18 HTTP (urllib)
-  poller.py            # lifecycle-aware cadence
+  poller.py            # lifecycle-aware cadence + retention on date_id change
   store.py             # JSONL snapshot store
-  curves.py            # late-window cumulative ΔI + downsample
-  curve_store.py       # bounded curve JSON + raw prune
-  checkpoints.py       # T-N + SEALED ranking frames (nearest/interpolate)
+  retention.py         # ~10 race-day prune (snapshots + curves + checkpoints)
+  curves.py            # late-window cumulative ΔWIN/ΔPLA + downsample
+  curve_store.py       # bounded curve JSON + optional raw prune
+  checkpoints.py       # T-N + 封盤 ranking frames (nearest/interpolate)
   checkpoint_store.py  # compact checkpoint JSON
   parse.py             # odds / timely / rank parsers
   lifecycle.py         # OPEN→…→SEALED→CLOSED
-  attribution.py       # WIN implied share → ΔI
-  leaderboard.py       # ranking + text/JSON
+  attribution.py       # WIN/PLA implied share → ΔI
+  ranking.py           # PLA_SCORE_WEIGHT=1.0 (backup 0.5 comment only)
+  leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
   web.py               # single-page UI + $PORT server
   cli.py
 Dockerfile             # Railway-friendly image
@@ -224,6 +233,7 @@ railway.toml
 
 ## Notes
 
-- Step 1 attributes **WIN only** (`pool.WIN`); do not use `raceTotal*` as WIN delta.
+- Attributes **WIN and PLA** (`pool.WIN` / `pool.PLA` + odds); do not use `raceTotal*` as WIN delta.
+- Late rank = ΔWIN + ΔPLA (weight 1.0). Optional backup `PLA_SCORE_WEIGHT = 0.5` is a code constant/comment only — not a UI/env knob.
 - Unit tests never call the live API.
 - Informal j18 endpoints; throttle ≥2s globally; single process.
