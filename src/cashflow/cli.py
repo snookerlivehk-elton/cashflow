@@ -1,0 +1,187 @@
+"""CLI: poll | rank | replay — late-money inflow ranking."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+
+from .attribution import attribute_win_delta
+from .client import J18Client
+from .leaderboard import (
+    build_leaderboard_from_delta,
+    build_rolling_leaderboard,
+    deltas_from_snapshots,
+    format_leaderboard_text,
+)
+from .poller import Poller, PollerConfig
+from .store import JsonlSnapshotStore
+
+
+def _setup_logging(verbose: bool) -> None:
+    level = logging.DEBUG if verbose else logging.INFO
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+def cmd_poll(args: argparse.Namespace) -> int:
+    scenes = [int(x) for x in args.scenes.split(",") if x.strip()]
+    store = JsonlSnapshotStore(args.store)
+    client = J18Client(base_url=args.base_url)
+    config = PollerConfig(
+        scenes=scenes,
+        store_path=str(args.store),
+        max_polls=args.max_polls,
+        global_min_interval=args.min_interval,
+        dry_run=args.dry_run,
+    )
+    poller = Poller(client, store, config)
+    logging.getLogger(__name__).info(
+        "polling scenes=%s store=%s max_polls=%s",
+        scenes,
+        args.store,
+        args.max_polls,
+    )
+    poller.run_forever()
+    return 0
+
+
+def cmd_rank(args: argparse.Namespace) -> int:
+    store = JsonlSnapshotStore(args.store)
+    snaps = store.load_scene(args.scene, date_id=args.date_id)
+    if len(snaps) < 2:
+        print(
+            f"need ≥2 snapshots for scene {args.scene} in {args.store} "
+            f"(found {len(snaps)})",
+            file=sys.stderr,
+        )
+        return 1
+
+    if args.window and args.window > 0:
+        board = build_rolling_leaderboard(
+            snaps,
+            window_seconds=float(args.window),
+            min_abs_delta_i=args.min_delta_i,
+            min_delta_p=args.min_delta_p,
+            top_n=args.top,
+        )
+    else:
+        # Adjacent: last two attributable frames
+        deltas = deltas_from_snapshots(snaps, skip_sealed=not args.include_sealed)
+        if not deltas:
+            # fall back to raw last pair
+            d = attribute_win_delta(snaps[-2], snaps[-1])
+            deltas = [d] if d else []
+        if not deltas:
+            print("no attributable deltas", file=sys.stderr)
+            return 1
+        board = build_leaderboard_from_delta(
+            deltas[-1],
+            min_abs_delta_i=args.min_delta_i,
+            min_delta_p=args.min_delta_p,
+            top_n=args.top,
+        )
+
+    if board is None:
+        print("empty leaderboard", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(board.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(format_leaderboard_text(board))
+    return 0
+
+
+def cmd_replay(args: argparse.Namespace) -> int:
+    """Replay a JSONL of OddsSnapshot (or build from fixture helper path)."""
+    path = Path(args.input)
+    if not path.exists():
+        print(f"missing {path}", file=sys.stderr)
+        return 1
+    store = JsonlSnapshotStore(path)
+    snaps = store.load_scene(args.scene) if args.scene else list(store.iter_all())
+    if args.scene is None and snaps:
+        # group by scene — rank each
+        scenes = sorted({s.scene_num for s in snaps})
+    else:
+        scenes = [args.scene] if args.scene is not None else []
+
+    rc = 0
+    for scene in scenes:
+        scene_snaps = [s for s in snaps if s.scene_num == scene]
+        scene_snaps.sort(key=lambda s: s.fetched_at)
+        if len(scene_snaps) < 2:
+            continue
+        board = build_rolling_leaderboard(
+            scene_snaps,
+            window_seconds=float(args.window),
+            min_abs_delta_i=args.min_delta_i,
+            min_delta_p=args.min_delta_p,
+            top_n=args.top,
+        )
+        if board is None:
+            continue
+        if args.json:
+            print(json.dumps(board.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            print(format_leaderboard_text(board))
+            print()
+    return rc
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="cashflow",
+        description="臨場大額資金流入排行 (WIN implied-share MVP)",
+    )
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    poll = sub.add_parser("poll", help="Lifecycle-aware live poller → JSONL store")
+    poll.add_argument("--store", default="data/snapshots.jsonl")
+    poll.add_argument("--scenes", default="1,2,3,4,5,6,7,8,9,10,11")
+    poll.add_argument("--base-url", default="https://api.j18.hk")
+    poll.add_argument("--max-polls", type=int, default=None)
+    poll.add_argument("--min-interval", type=float, default=2.0)
+    poll.add_argument("--dry-run", action="store_true")
+    poll.set_defaults(func=cmd_poll)
+
+    rank = sub.add_parser("rank", help="Late-money inflow leaderboard from store")
+    rank.add_argument("--store", default="data/snapshots.jsonl")
+    rank.add_argument("--scene", type=int, required=True)
+    rank.add_argument("--date-id", type=int, default=None)
+    rank.add_argument("--window", type=float, default=60.0, help="rolling seconds; 0=last adjacent")
+    rank.add_argument("--min-delta-i", type=float, default=500.0)
+    rank.add_argument("--min-delta-p", type=float, default=1000.0)
+    rank.add_argument("--top", type=int, default=12)
+    rank.add_argument("--include-sealed", action="store_true")
+    rank.add_argument("--json", action="store_true")
+    rank.set_defaults(func=cmd_rank)
+
+    replay = sub.add_parser("replay", help="Rank from a snapshots JSONL file")
+    replay.add_argument("input", help="path to snapshots.jsonl")
+    replay.add_argument("--scene", type=int, default=None)
+    replay.add_argument("--window", type=float, default=60.0)
+    replay.add_argument("--min-delta-i", type=float, default=500.0)
+    replay.add_argument("--min-delta-p", type=float, default=1000.0)
+    replay.add_argument("--top", type=int, default=12)
+    replay.add_argument("--json", action="store_true")
+    replay.set_defaults(func=cmd_replay)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    _setup_logging(args.verbose)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

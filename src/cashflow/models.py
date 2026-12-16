@@ -1,0 +1,176 @@
+"""Core snapshot and leaderboard data models."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from enum import Enum
+from typing import Any
+
+
+class Lifecycle(str, Enum):
+    OPEN = "OPEN"
+    LATE = "LATE"
+    NEAR = "NEAR"
+    AT_POST = "AT_POST"
+    SEALED = "SEALED"
+    CLOSED = "CLOSED"
+    SKIP = "SKIP"
+
+
+@dataclass(frozen=True)
+class OddsSnapshot:
+    """Immutable odds + pool + lifecycle snapshot for one scene."""
+
+    fetched_at: str
+    date_id: int | None
+    scene_num: int
+    win: dict[str, float]
+    pla: dict[str, float]
+    pool: dict[str, float]
+    scene_status: int | None = None
+    focus_type: int | None = None
+    time_bar: dict[str, int] = field(default_factory=dict)
+    lifecycle: str = Lifecycle.SKIP.value
+    stagnant_win_frames: int = 0
+    raw_meta: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def pool_win(self) -> float:
+        return float(self.pool.get("WIN", 0.0))
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> OddsSnapshot:
+        return cls(
+            fetched_at=str(data["fetched_at"]),
+            date_id=data.get("date_id"),
+            scene_num=int(data["scene_num"]),
+            win={str(k): float(v) for k, v in (data.get("win") or {}).items()},
+            pla={str(k): float(v) for k, v in (data.get("pla") or {}).items()},
+            pool={str(k): float(v) for k, v in (data.get("pool") or {}).items()},
+            scene_status=data.get("scene_status"),
+            focus_type=data.get("focus_type"),
+            time_bar={str(k): int(v) for k, v in (data.get("time_bar") or {}).items()},
+            lifecycle=str(data.get("lifecycle") or Lifecycle.SKIP.value),
+            stagnant_win_frames=int(data.get("stagnant_win_frames") or 0),
+            raw_meta=dict(data.get("raw_meta") or {}),
+        )
+
+
+@dataclass
+class HorseDelta:
+    horse: str
+    delta_investment_est: float
+    share_of_delta_pool: float | None
+    odds_t1: float
+    odds_t2: float
+    investment_t1: float
+    investment_t2: float
+
+
+@dataclass
+class WinAttributionDelta:
+    scene_num: int
+    t1: str
+    t2: str
+    pool: str
+    delta_pool: float
+    lifecycle: str
+    horses: list[HorseDelta]
+    flags: list[str] = field(default_factory=list)
+    consistency_error: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "scene_num": self.scene_num,
+            "window": {"t1": self.t1, "t2": self.t2, "kind": "adjacent"},
+            "pool": self.pool,
+            "delta_pool": self.delta_pool,
+            "lifecycle": self.lifecycle,
+            "flags": list(self.flags),
+            "consistency_error": self.consistency_error,
+            "horses": [
+                {
+                    "horse": h.horse,
+                    "delta_investment_est": h.delta_investment_est,
+                    "share_of_delta_pool": h.share_of_delta_pool,
+                    "odds_t1": h.odds_t1,
+                    "odds_t2": h.odds_t2,
+                    "investment_t1": h.investment_t1,
+                    "investment_t2": h.investment_t2,
+                }
+                for h in self.horses
+            ],
+        }
+
+
+@dataclass
+class LeaderboardEntry:
+    rank: int
+    horse: str
+    delta_investment_est: float
+    share_of_delta_pool: float | None
+    odds_t1: float | None
+    odds_t2: float | None
+    confidence: str
+
+
+@dataclass
+class Leaderboard:
+    scene_num: int
+    lifecycle: str
+    window: dict[str, str]
+    pool: str
+    delta_pool: float
+    leaderboard: list[LeaderboardEntry]
+    flags: list[str]
+    disclaimer: str = (
+        "estimated from pool + odds; not official per-horse investment"
+    )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "scene_num": self.scene_num,
+            "lifecycle": self.lifecycle,
+            "window": self.window,
+            "pool": self.pool,
+            "delta_pool": self.delta_pool,
+            "leaderboard": [
+                {
+                    "rank": e.rank,
+                    "horse": e.horse,
+                    "delta_investment_est": round(e.delta_investment_est, 2),
+                    "share_of_delta_pool": (
+                        None
+                        if e.share_of_delta_pool is None
+                        else round(e.share_of_delta_pool, 4)
+                    ),
+                    "odds_t1": e.odds_t1,
+                    "odds_t2": e.odds_t2,
+                    "confidence": e.confidence,
+                }
+                for e in self.leaderboard
+            ],
+            "flags": list(self.flags),
+            "disclaimer": self.disclaimer,
+        }
+
+
+def parse_fetched_at(value: str) -> datetime:
+    """Parse ISO-ish timestamps used in snapshots / monitor polls."""
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    # Allow space separator
+    text = text.replace(" ", "T", 1) if "T" not in text and " " in text else text
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        # Fallback: strip timezone label like " HKT"
+        for suffix in (" HKT", " UTC"):
+            if text.endswith(suffix):
+                return datetime.fromisoformat(text[: -len(suffix)])
+        raise

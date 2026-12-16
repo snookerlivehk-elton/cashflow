@@ -1,0 +1,185 @@
+{
+  "source": "https://api.j18.hk/api/v2/rank_position/list_v1?scene_num=1",
+  "fetched_at_hkt": "2026-12-16 18:35:49 HKT",
+  "title": "周三 18:40 谷草 五班 2200 \"C\" 好地",
+  "refresh_date": "2026-12-16 18:36:02",
+  "scene_status": 2,
+  "date_id": 571,
+  "completeness": {
+    "horses": 12,
+    "discount_list": 12,
+    "qin_list": 66,
+    "qpl_list": 66,
+    "fct_list": 132
+  },
+  "horses_sample": [
+    {
+      "num": 1,
+      "name_ch": "機緣燦爛",
+      "odds_up_down": {
+        "win": {
+          "status": 2,
+          "num": 10
+        },
+        "pla": {
+          "status": 2,
+          "num": 28
+        }
+      },
+      "win_probability": "31",
+      "pla_probability": "10",
+      "discount_odds": [
+        "31",
+        "10"
+      ]
+    },
+    {
+      "num": 2,
+      "name_ch": "北極之錶",
+      "odds_up_down": {
+        "win": {
+          "status": 1,
+          "num": 30
+        },
+        "pla": {
+          "status": 1,
+          "num": 10
+        }
+      },
+      "win_probability": "3.7",
+      "pla_probability": "1.8",
+      "discount_odds": [
+        "3.6",
+        "1.8"
+      ]
+    },
+    {
+      "num": 3,
+      "name_ch": "齊歡最樂",
+      "odds_up_down": {
+        "win": {
+          "status": 2,
+          "num": 15
+        },
+        "pla": {
+          "status": 2,
+          "num": 8
+        }
+      },
+      "win_probability": "15",
+      "pla_probability": "4.2",
+      "discount_odds": [
+        "15",
+        "4.1"
+      ]
+    },
+    {
+      "num": 4,
+      "name_ch": "連連好運",
+      "odds_up_down": {
+        "win": {
+          "status": 2,
+          "num": 17
+        },
+        "pla": {
+          "status": 2,
+          "num": 9
+        }
+      },
+      "win_probability": "7.4",
+      "pla_probability": "2.5",
+      "discount_odds": [
+        "7.4",
+        "2.5"
+      ]
+    },
+    {
+      "num": 5,
+      "name_ch": "競駿勇士",
+      "odds_up_down": {
+        "win": {
+          "status": 1,
+          "num": 16
+        },
+        "pla": {
+          "status": 1,
+          "num": 22
+        }
+      },
+      "win_probability": "6.2",
+      "pla_probability": "2.1",
+      "discount_odds": [
+        "6.2",
+        "2.1"
+      ]
+    }
+  ],
+  "qin_sample": {
+    "1_2": {
+      "value": "121",
+      "type": 0
+    },
+    "1_3": {
+      "value": "308",
+      "type": 0
+    },
+    "1_4": {
+      "value": "238",
+      "type": 0
+    },
+    "1_5": {
+      "value": "182",
+      "type": 0
+    }
+  },
+  "qpl_sample": {
+    "1_2": {
+      "value": "41",
+      "type": 0
+    },
+    "1_3": {
+      "value": "89",
+      "type": 0
+    },
+    "1_4": {
+      "value": "72",
+      "type": 0
+    },
+    "1_5": {
+      "value": "60",
+      "type": 0
+    }
+  },
+  "fct_sample": {
+    "2_1": {
+      "value": "141",
+      "type": 0
+    },
+    "3_1": {
+      "value": "389",
+      "type": 0
+    },
+    "4_1": {
+      "value": "331",
+      "type": 0
+    },
+    "5_1": {
+      "value": "251",
+      "type": 0
+    }
+  },
+  "promote_hot_money": [],
+  "time_bar": {
+    "0": 0,
+    "1": 0,
+    "2": 0,
+    "3": 0,
+    "4": 1,
+    "5": 1,
+    "10": 1,
+    "15": 1,
+    "30": 1,
+    "start": 1
+  },
+  "absent_pool_fields": true
+}
