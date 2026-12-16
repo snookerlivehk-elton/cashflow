@@ -111,6 +111,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         min_interval=args.min_interval,
         min_delta_i=args.min_delta_i,
         min_delta_p=args.min_delta_p,
+        default_refresh_mode=args.refresh_mode,
     )
     serve(host=args.host, port=args.port, state=state)
     return 0
@@ -204,6 +205,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--min-interval", type=float, default=2.0)
     serve_p.add_argument("--min-delta-i", type=float, default=500.0)
     serve_p.add_argument("--min-delta-p", type=float, default=1000.0)
+    serve_p.add_argument(
+        "--refresh-mode",
+        default="auto",
+        help="UI auto-refresh: auto|5|8|10|20|30|off (also REFRESH_MODE / ?refresh=)",
+    )
     serve_p.set_defaults(func=cmd_serve)
 
     return p

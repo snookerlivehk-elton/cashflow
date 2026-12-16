@@ -130,6 +130,30 @@ def cadence_seconds(lifecycle: Lifecycle | str) -> float:
     return (lo + hi) / 2.0
 
 
+# UI auto-refresh defaults (monitor-aligned midpoints)
+UI_REFRESH_SEC: dict[Lifecycle, float] = {
+    Lifecycle.OPEN: 20.0,
+    Lifecycle.LATE: 8.0,
+    Lifecycle.NEAR: 8.0,
+    Lifecycle.AT_POST: 3.0,
+    Lifecycle.SEALED: 0.0,  # stop / do not hammer
+    Lifecycle.CLOSED: 0.0,
+    Lifecycle.SKIP: 30.0,
+}
+
+
+def ui_refresh_seconds(lifecycle: Lifecycle | str | None) -> float:
+    """Suggested browser refresh interval; 0 = pause (sealed/closed)."""
+    if lifecycle is None:
+        return UI_REFRESH_SEC[Lifecycle.OPEN]
+    if isinstance(lifecycle, str):
+        try:
+            lifecycle = Lifecycle(lifecycle)
+        except ValueError:
+            return UI_REFRESH_SEC[Lifecycle.SKIP]
+    return UI_REFRESH_SEC[lifecycle]
+
+
 def should_attribute(lifecycle: Lifecycle | str) -> bool:
     if isinstance(lifecycle, str):
         lifecycle = Lifecycle(lifecycle)

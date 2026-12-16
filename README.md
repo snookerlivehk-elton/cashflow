@@ -40,6 +40,11 @@ PORT=8080 python -m cashflow.web
 
 Open `http://127.0.0.1:8080/`.
 
+**Auto-refresh (browser):** dropdown — 自動（依 lifecycle）/ 臨場 5·8·10s / 一般 20s / 慢 30s / Off.  
+Default mode from `REFRESH_MODE` or `?refresh=auto`.  
+Auto defaults: OPEN **20s**, LATE/NEAR **8s**, AT_POST **3s**, SEALED/CLOSED **paused** (no live hammer).  
+If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live refresh.
+
 | Route | Purpose |
 | --- | --- |
 | `GET /` | Single-page UI |
@@ -63,6 +68,7 @@ Suggested env vars:
 | `SCENES` | `1,2,…,11` | Scene list + poller targets |
 | `WINDOW_SECONDS` | `60` | Rolling window for ranking |
 | `ENABLE_POLLER` | `0` | `1` = background lifecycle poller thread |
+| `REFRESH_MODE` | `auto` | UI default: `auto` \| `5` \| `8` \| `10` \| `20` \| `30` \| `off` |
 | `MIN_INTERVAL` | `2` | Global throttle seconds |
 | `BASE_URL` | `https://api.j18.hk` | j18 API base |
 | `MIN_DELTA_I` | `500` | Min \|ΔI\| to list |

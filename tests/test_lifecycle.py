@@ -92,6 +92,17 @@ def test_cadence_buckets():
     assert 15 <= cadence_seconds(Lifecycle.OPEN) <= 30
 
 
+def test_ui_refresh_defaults():
+    from cashflow.lifecycle import ui_refresh_seconds
+
+    assert ui_refresh_seconds(Lifecycle.OPEN) == 20
+    assert ui_refresh_seconds(Lifecycle.LATE) == 8
+    assert ui_refresh_seconds(Lifecycle.NEAR) == 8
+    assert ui_refresh_seconds(Lifecycle.AT_POST) == 3
+    assert ui_refresh_seconds(Lifecycle.SEALED) == 0
+    assert ui_refresh_seconds(Lifecycle.CLOSED) == 0
+
+
 def test_stagnant_counter():
     assert next_stagnant_frames(100.0, 100.0, 0) == 1
     assert next_stagnant_frames(100.0, 100.0, 2) == 3

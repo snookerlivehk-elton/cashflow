@@ -14,13 +14,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from .attribution import attribute_win_delta
 from .client import J18Client
 from .leaderboard import (
     build_leaderboard_from_delta,
     build_rolling_leaderboard,
     deltas_from_snapshots,
 )
-from .attribution import attribute_win_delta
+from .lifecycle import ui_refresh_seconds
 from .poller import Poller, PollerConfig
 from .store import JsonlSnapshotStore
 
@@ -111,6 +112,17 @@ PAGE_HTML = """<!DOCTYPE html>
         <option value="0">相鄰幀</option>
       </select>
     </label>
+    <label>自動刷新
+      <select id="refreshMode">
+        <option value="auto">自動（依 lifecycle）</option>
+        <option value="5">臨場 5s</option>
+        <option value="8">臨場 8s</option>
+        <option value="10">臨場 10s</option>
+        <option value="20">一般 20s</option>
+        <option value="30">慢 30s</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
     <button type="button" id="reload">重新載入</button>
     <button type="button" class="secondary" id="refresh">Live 刷新</button>
   </div>
@@ -121,8 +133,25 @@ PAGE_HTML = """<!DOCTYPE html>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+const state = {
+  pollerRunning: false,
+  lifecycle: null,
+  suggestedSec: 20,
+  allowLive: true,
+  timer: null,
+  armedSec: null,
+  busy: false,
+  cfg: null,
+};
+
+function qsParam(name) {
+  return new URLSearchParams(location.search).get(name);
+}
+
 async function boot() {
   const cfg = await (await fetch('/api/config')).json();
+  state.cfg = cfg;
+  state.pollerRunning = !!cfg.poller_running;
   const sel = $('scene');
   sel.innerHTML = '';
   (cfg.scenes || []).forEach((n) => {
@@ -132,12 +161,23 @@ async function boot() {
     sel.appendChild(o);
   });
   if (cfg.default_window != null) $('window').value = String(cfg.default_window);
-  sel.addEventListener('change', load);
-  $('window').addEventListener('change', load);
-  $('reload').addEventListener('click', load);
+  const qScene = qsParam('scene');
+  if (qScene) sel.value = qScene;
+  const qWin = qsParam('window');
+  if (qWin != null) $('window').value = qWin;
+  const qRefresh = qsParam('refresh') || cfg.default_refresh_mode || 'auto';
+  if ([...$('refreshMode').options].some((o) => o.value === qRefresh)) {
+    $('refreshMode').value = qRefresh;
+  }
+  sel.addEventListener('change', () => { load(false).then(armTimer); });
+  $('window').addEventListener('change', () => { load(false).then(armTimer); });
+  $('refreshMode').addEventListener('change', () => { armTimer(); });
+  $('reload').addEventListener('click', () => load(false));
   $('refresh').addEventListener('click', () => load(true));
   await load(false);
+  armTimer();
 }
+
 function fmt(n) {
   if (n == null || Number.isNaN(n)) return '—';
   return Number(n).toLocaleString('en-HK', { maximumFractionDigits: 0 });
@@ -146,45 +186,113 @@ function pct(n) {
   if (n == null) return '—';
   return (n * 100).toFixed(1) + '%';
 }
+
+function effectiveIntervalSec() {
+  const mode = $('refreshMode').value;
+  if (mode === 'off') return 0;
+  const life = state.lifecycle;
+  if (life === 'SEALED' || life === 'CLOSED') return 0;
+  if (mode === 'auto') {
+    const s = Number(state.suggestedSec);
+    return (s > 0) ? s : 0;
+  }
+  const n = Number(mode);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function armTimer() {
+  if (state.timer) {
+    clearInterval(state.timer);
+    state.timer = null;
+  }
+  const sec = effectiveIntervalSec();
+  state.armedSec = sec;
+  updateMetaRefreshHint();
+  if (sec <= 0) return;
+  state.timer = setInterval(() => { tick(); }, sec * 1000);
+}
+
+async function tick() {
+  if (state.busy) return;
+  if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
+    armTimer();
+    return;
+  }
+  // Prefer store reload when background poller already fills JSONL; else live once.
+  const useLive = !state.pollerRunning && state.allowLive !== false;
+  await load(useLive);
+  // Re-arm if auto mode interval changed with lifecycle
+  const next = effectiveIntervalSec();
+  if (next !== state.armedSec) armTimer();
+}
+
 async function load(live) {
   const scene = $('scene').value;
   const windowSec = $('window').value;
+  state.busy = true;
   $('reload').disabled = true;
   $('refresh').disabled = true;
   try {
-    let url = '/api/leaderboard?scene=' + encodeURIComponent(scene)
-      + '&window=' + encodeURIComponent(windowSec);
+    let data;
     if (live === true) {
-      url = '/api/refresh?scene=' + encodeURIComponent(scene)
+      const url = '/api/refresh?scene=' + encodeURIComponent(scene)
         + '&window=' + encodeURIComponent(windowSec);
       const res = await fetch(url, { method: 'POST' });
-      const data = await res.json();
+      data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
-      render(data);
     } else {
+      const url = '/api/leaderboard?scene=' + encodeURIComponent(scene)
+        + '&window=' + encodeURIComponent(windowSec);
       const res = await fetch(url);
-      const data = await res.json();
+      data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
-      render(data);
     }
+    render(data);
   } catch (e) {
     $('board').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     $('meta').innerHTML = '';
     $('flags').innerHTML = '';
   } finally {
+    state.busy = false;
     $('reload').disabled = false;
     $('refresh').disabled = false;
   }
 }
+
+function updateMetaRefreshHint() {
+  const el = $('meta');
+  if (!el) return;
+  // meta is rebuilt in render; hint folded into render
+}
+
 function render(data) {
   const board = data.leaderboard || data;
   const rows = board.leaderboard || [];
+  state.lifecycle = board.lifecycle || data.lifecycle || null;
+  state.suggestedSec = data.suggested_refresh_sec != null
+    ? data.suggested_refresh_sec
+    : state.suggestedSec;
+  state.allowLive = data.allow_live_refresh !== false;
+  if (data.poller_running != null) state.pollerRunning = !!data.poller_running;
+
+  const mode = $('refreshMode').value;
+  const armed = effectiveIntervalSec();
+  let refreshLabel = 'Off';
+  if (mode === 'off') refreshLabel = 'Off';
+  else if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED')
+    refreshLabel = 'paused (' + (state.lifecycle || '') + ')';
+  else if (mode === 'auto')
+    refreshLabel = 'auto ' + armed + 's';
+  else
+    refreshLabel = armed + 's';
+
   $('meta').innerHTML =
     '<span>lifecycle <strong>' + (board.lifecycle || '—') + '</strong></span>' +
     '<span>Δ pool.WIN <strong>' + fmt(board.delta_pool) + '</strong></span>' +
     '<span>window <strong>' + ((board.window && board.window.kind) || '—') + '</strong></span>' +
     (data.snapshot_count != null ? '<span>snapshots <strong>' + data.snapshot_count + '</strong></span>' : '') +
-    (data.poller_running != null ? '<span>poller <strong>' + (data.poller_running ? 'on' : 'off') + '</strong></span>' : '');
+    (data.poller_running != null ? '<span>poller <strong>' + (data.poller_running ? 'on' : 'off') + '</strong></span>' : '') +
+    '<span>auto <strong>' + refreshLabel + '</strong></span>';
   const flags = board.flags || [];
   $('flags').innerHTML = flags.length
     ? flags.map((f) => '<span>' + f + '</span>').join('')
@@ -234,6 +342,18 @@ def _parse_scenes(raw: str | None) -> list[int]:
     return [int(x) for x in raw.split(",") if x.strip()]
 
 
+def _enrich_refresh_meta(payload: dict[str, Any], snaps: list) -> dict[str, Any]:
+    life = payload.get("lifecycle") or (snaps[-1].lifecycle if snaps else "SKIP")
+    payload["lifecycle"] = life
+    if snaps:
+        payload["scene_status"] = snaps[-1].scene_status
+    suggested = ui_refresh_seconds(life)
+    payload["suggested_refresh_sec"] = suggested
+    # Do not live-hammer sealed / finished races
+    payload["allow_live_refresh"] = life not in {"SEALED", "CLOSED"} and suggested > 0
+    return payload
+
+
 def leaderboard_payload(
     store: JsonlSnapshotStore,
     *,
@@ -245,18 +365,21 @@ def leaderboard_payload(
 ) -> dict[str, Any]:
     snaps = store.load_scene(scene)
     if len(snaps) < 2:
-        return {
-            "scene_num": scene,
-            "lifecycle": snaps[-1].lifecycle if snaps else "SKIP",
-            "window": {"kind": "insufficient"},
-            "pool": "WIN",
-            "delta_pool": 0.0,
-            "leaderboard": [],
-            "flags": ["need_more_snapshots"],
-            "disclaimer": "estimated from pool + odds; not official per-horse investment",
-            "snapshot_count": len(snaps),
-            "error": None,
-        }
+        return _enrich_refresh_meta(
+            {
+                "scene_num": scene,
+                "lifecycle": snaps[-1].lifecycle if snaps else "SKIP",
+                "window": {"kind": "insufficient"},
+                "pool": "WIN",
+                "delta_pool": 0.0,
+                "leaderboard": [],
+                "flags": ["need_more_snapshots"],
+                "disclaimer": "estimated from pool + odds; not official per-horse investment",
+                "snapshot_count": len(snaps),
+                "error": None,
+            },
+            snaps,
+        )
 
     if window and window > 0:
         board = build_rolling_leaderboard(
@@ -283,21 +406,24 @@ def leaderboard_payload(
         )
 
     if board is None:
-        return {
-            "scene_num": scene,
-            "lifecycle": snaps[-1].lifecycle,
-            "window": {"kind": "empty"},
-            "pool": "WIN",
-            "delta_pool": 0.0,
-            "leaderboard": [],
-            "flags": ["no_attributable_delta"],
-            "disclaimer": "estimated from pool + odds; not official per-horse investment",
-            "snapshot_count": len(snaps),
-        }
+        return _enrich_refresh_meta(
+            {
+                "scene_num": scene,
+                "lifecycle": snaps[-1].lifecycle,
+                "window": {"kind": "empty"},
+                "pool": "WIN",
+                "delta_pool": 0.0,
+                "leaderboard": [],
+                "flags": ["no_attributable_delta"],
+                "disclaimer": "estimated from pool + odds; not official per-horse investment",
+                "snapshot_count": len(snaps),
+            },
+            snaps,
+        )
 
     out = board.to_dict()
     out["snapshot_count"] = len(snaps)
-    return out
+    return _enrich_refresh_meta(out, snaps)
 
 
 class AppState:
@@ -313,6 +439,7 @@ class AppState:
         min_interval: float,
         min_delta_i: float = 500.0,
         min_delta_p: float = 1000.0,
+        default_refresh_mode: str = "auto",
     ) -> None:
         self.store = JsonlSnapshotStore(store_path)
         self.scenes = scenes
@@ -321,6 +448,7 @@ class AppState:
         self.base_url = base_url
         self.min_delta_i = min_delta_i
         self.min_delta_p = min_delta_p
+        self.default_refresh_mode = default_refresh_mode
         self.client = J18Client(base_url=base_url)
         self.poller = Poller(
             self.client,
@@ -397,8 +525,18 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "scenes": state.scenes,
                         "default_scene": state.default_scene,
                         "default_window": state.window,
+                        "default_refresh_mode": state.default_refresh_mode,
                         "poller_running": state.poller_running,
                         "store": str(state.store.path),
+                        "refresh_presets": {
+                            "auto": "lifecycle: OPEN 20s / LATE·NEAR 8s / AT_POST 3s / SEALED·CLOSED off",
+                            "5": "臨場 5s",
+                            "8": "臨場 8s",
+                            "10": "臨場 10s",
+                            "20": "一般 20s",
+                            "30": "慢 30s",
+                            "off": "Off",
+                        },
                     },
                 )
                 return
@@ -459,6 +597,7 @@ def build_state_from_env() -> AppState:
     default_scene = int(os.environ.get("SCENE", scenes[0] if scenes else 1))
     if default_scene not in scenes:
         scenes = sorted(set(scenes) | {default_scene})
+    refresh_mode = os.environ.get("REFRESH_MODE", "auto").strip().lower() or "auto"
     return AppState(
         store_path=os.environ.get("STORE_PATH", "data/snapshots.jsonl"),
         scenes=scenes,
@@ -469,6 +608,7 @@ def build_state_from_env() -> AppState:
         min_interval=float(os.environ.get("MIN_INTERVAL", "2")),
         min_delta_i=float(os.environ.get("MIN_DELTA_I", "500")),
         min_delta_p=float(os.environ.get("MIN_DELTA_P", "1000")),
+        default_refresh_mode=refresh_mode,
     )
 
 

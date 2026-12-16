@@ -61,6 +61,7 @@ def test_http_endpoints(tmp_path):
         min_interval=0.0,
         min_delta_i=100,
         min_delta_p=1000,
+        default_refresh_mode="auto",
     )
     handler = make_handler(state)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -75,17 +76,23 @@ def test_http_endpoints(tmp_path):
         conn.request("GET", "/")
         html = conn.getresponse().read().decode()
         assert "臨場大額流入" in html
+        assert "refreshMode" in html
+        assert "setInterval" in html
 
         conn.request("GET", "/api/config")
         cfg = json.loads(conn.getresponse().read())
         assert cfg["default_scene"] == 5
         assert 5 in cfg["scenes"]
+        assert cfg["default_refresh_mode"] == "auto"
+        assert "auto" in cfg["refresh_presets"]
 
         conn.request("GET", "/api/leaderboard?scene=5&window=60")
         board = json.loads(conn.getresponse().read())
         assert board["snapshot_count"] == 2
         assert isinstance(board["leaderboard"], list)
         assert "disclaimer" in board
+        assert board["suggested_refresh_sec"] == 8  # LATE
+        assert board["allow_live_refresh"] is True
     finally:
         httpd.shutdown()
         state.stop_poller()
