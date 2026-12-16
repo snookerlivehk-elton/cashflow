@@ -17,8 +17,12 @@ dev = ["pytest>=7.0"]
 cashflow = "cashflow.cli:main"
 cashflow-web = "cashflow.web:main"
 
+[tool.setuptools]
+package-dir = {"" = "src"}
+
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["cashflow*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

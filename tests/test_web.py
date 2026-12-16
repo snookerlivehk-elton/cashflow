@@ -10,6 +10,19 @@ from cashflow.web import AppState, leaderboard_payload, make_handler
 from http.server import ThreadingHTTPServer
 
 
+def test_root_main_entrypoint_importable():
+    """Railway Railpack detects root main.py as start command."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "main.py"
+    spec = importlib.util.spec_from_file_location("cashflow_main_entry", path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert callable(mod.main)
+
+
 def _seed(store: JsonlSnapshotStore) -> None:
     store.append(
         OddsSnapshot(

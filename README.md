@@ -54,9 +54,15 @@ If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live ref
 
 ## Railway deploy
 
-**Start command:** `python -m cashflow.web`
+**Start command:** `python main.py` (also `python -m cashflow.web`)
 
-Dockerfile included (`railway.toml` points at it). Bind address is `0.0.0.0`; port from `$PORT`.
+**Important:** deploy the branch that contains this app (e.g. `cursor/late-money-inflow-mvp-51d8` or `main` after merge). Bare `main` with only a README will make Railpack fail at “prepare”.
+
+Builders:
+- **Dockerfile (preferred):** `railway.toml` / `railway.json` set `builder = "DOCKERFILE"`. In the service → Settings → Build, choose **Dockerfile** if the UI still shows Railpack.
+- **Railpack fallback:** root `main.py`, `Procfile`, `requirements.txt` (installs `.`), and deploy `startCommand` so prepare can detect a start command.
+
+Bind address is `0.0.0.0`; port from `$PORT`.
 
 Suggested env vars:
 

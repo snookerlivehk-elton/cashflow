@@ -1,0 +1,2 @@
+# Stdlib-only app; install local package from pyproject.toml (src/ layout).
+.
