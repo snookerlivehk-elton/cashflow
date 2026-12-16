@@ -8,7 +8,7 @@ import logging
 import sys
 from pathlib import Path
 
-from .attribution import attribute_win_delta
+from .attribution import attribute_pla_delta, attribute_win_delta
 from .client import J18Client
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .checkpoints import frame_by_label
@@ -22,6 +22,7 @@ from .leaderboard import (
     looks_sealed,
 )
 from .poller import Poller, PollerConfig
+from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore
 
 
@@ -75,17 +76,22 @@ def cmd_rank(args: argparse.Namespace) -> int:
             top_n=args.top,
         )
     else:
-        # Adjacent: last two attributable frames
-        deltas = deltas_from_snapshots(snaps, skip_sealed=not args.include_sealed)
-        if not deltas:
-            # fall back to raw last pair
+        # Adjacent: last two attributable frames (WIN + PLA)
+        skip = not args.include_sealed
+        win_deltas = deltas_from_snapshots(snaps, skip_sealed=skip, pool="WIN")
+        pla_deltas = deltas_from_snapshots(snaps, skip_sealed=skip, pool="PLA")
+        if not win_deltas:
             d = attribute_win_delta(snaps[-2], snaps[-1])
-            deltas = [d] if d else []
-        if not deltas:
+            win_deltas = [d] if d else []
+        if not pla_deltas:
+            d_pla = attribute_pla_delta(snaps[-2], snaps[-1])
+            pla_deltas = [d_pla] if d_pla else []
+        if not win_deltas:
             print("no attributable deltas", file=sys.stderr)
             return 1
         board = build_leaderboard_from_delta(
-            deltas[-1],
+            win_deltas[-1],
+            pla_delta=pla_deltas[-1] if pla_deltas else None,
             min_abs_delta_i=args.min_delta_i,
             min_delta_p=args.min_delta_p,
             top_n=args.top,
@@ -239,6 +245,32 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_retain(args: argparse.Namespace) -> int:
+    """Keep newest N race days of snapshots + curves/checkpoints; prune older."""
+    store = JsonlSnapshotStore(args.store)
+    curve_dir = args.curve_dir or str(Path(args.store).resolve().parent / "curves")
+    cp_dir = args.checkpoint_dir or str(
+        Path(args.store).resolve().parent / "checkpoints"
+    )
+    report = apply_retention(
+        store,
+        curve_dir=curve_dir,
+        checkpoint_dir=cp_dir,
+        keep_race_days=args.keep_days,
+    )
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"keep_days={report.keep_race_days} "
+            f"kept={report.kept_date_ids} dropped={report.dropped_date_ids} "
+            f"snapshots_removed={report.snapshots_removed} "
+            f"curves_removed={report.curve_files_removed} "
+            f"checkpoints_removed={report.checkpoint_files_removed}"
+        )
+    return 0
+
+
 def cmd_prune(args: argparse.Namespace) -> int:
     """Persist curve + checkpoints then drop raw JSONL rows for sealed scenes."""
     store = JsonlSnapshotStore(args.store)
@@ -288,7 +320,7 @@ def cmd_prune(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cashflow",
-        description="臨場大額資金流入排行 (WIN implied-share MVP)",
+        description="臨場大額資金流入排行 (ΔWIN+ΔPLA)",
     )
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -400,6 +432,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--force", action="store_true", help="prune even if not detected sealed"
     )
     prune_p.set_defaults(func=cmd_prune)
+
+    retain_p = sub.add_parser(
+        "retain",
+        help="Keep newest N race days of snapshots/curves/checkpoints; prune older",
+    )
+    retain_p.add_argument("--store", default="data/snapshots.jsonl")
+    retain_p.add_argument("--curve-dir", default=None)
+    retain_p.add_argument("--checkpoint-dir", default=None)
+    retain_p.add_argument(
+        "--keep-days",
+        type=int,
+        default=DEFAULT_RETENTION_RACE_DAYS,
+        help=f"newest race days to keep (default {DEFAULT_RETENTION_RACE_DAYS})",
+    )
+    retain_p.add_argument("--json", action="store_true")
+    retain_p.set_defaults(func=cmd_retain)
 
     return p
 

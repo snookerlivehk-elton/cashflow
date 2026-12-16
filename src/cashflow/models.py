@@ -39,6 +39,10 @@ class OddsSnapshot:
     def pool_win(self) -> float:
         return float(self.pool.get("WIN", 0.0))
 
+    @property
+    def pool_pla(self) -> float:
+        return float(self.pool.get("PLA", 0.0))
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -111,7 +115,7 @@ class WinAttributionDelta:
 class LeaderboardEntry:
     rank: int
     horse: str
-    delta_investment_est: float
+    delta_investment_est: float  # combined ranking amount (ΔWIN + w·ΔPLA)
     share_of_delta_pool: float | None
     odds_t1: float | None
     odds_t2: float | None
@@ -120,6 +124,8 @@ class LeaderboardEntry:
     odds_change_pct: float | None = None
     shortened: bool = False
     score: float | None = None
+    delta_win: float | None = None
+    delta_pla: float | None = None
 
 
 @dataclass
@@ -136,6 +142,8 @@ class Leaderboard:
     )
     race_state: str | None = None
     message: str | None = None
+    delta_pool_win: float | None = None
+    delta_pool_pla: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -149,6 +157,12 @@ class Leaderboard:
                     "rank": e.rank,
                     "horse": e.horse,
                     "delta_investment_est": round(e.delta_investment_est, 2),
+                    "delta_win": (
+                        None if e.delta_win is None else round(e.delta_win, 2)
+                    ),
+                    "delta_pla": (
+                        None if e.delta_pla is None else round(e.delta_pla, 2)
+                    ),
                     "share_of_delta_pool": (
                         None
                         if e.share_of_delta_pool is None
@@ -175,6 +189,10 @@ class Leaderboard:
             "flags": list(self.flags),
             "disclaimer": self.disclaimer,
         }
+        if self.delta_pool_win is not None:
+            out["delta_pool_win"] = round(self.delta_pool_win, 2)
+        if self.delta_pool_pla is not None:
+            out["delta_pool_pla"] = round(self.delta_pool_pla, 2)
         if self.race_state:
             out["race_state"] = self.race_state
         if self.message:

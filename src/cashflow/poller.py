@@ -55,6 +55,9 @@ class PollerConfig:
     stagnant_threshold: int = DEFAULT_STAGNANT_FRAMES
     dry_run: bool = False
     off_meeting_sleep_sec: float = OFF_MEETING_SLEEP_SEC
+    curve_dir: str | None = None
+    checkpoint_dir: str | None = None
+    retention_race_days: int = 10
 
 
 class Poller:
@@ -107,6 +110,23 @@ class Poller:
         self.date_id = date_id
         self.schedule = {}
         self._init_runtime(stagger=True)
+        self._apply_retention()
+
+    def _apply_retention(self) -> None:
+        """Drop race days older than retention window (keep raw within window)."""
+        try:
+            from .retention import apply_retention
+
+            report = apply_retention(
+                self.store,
+                curve_dir=self.config.curve_dir,
+                checkpoint_dir=self.config.checkpoint_dir,
+                keep_race_days=self.config.retention_race_days,
+            )
+            if report.dropped_date_ids:
+                log.info("retention applied: %s", report.to_dict())
+        except Exception as exc:  # noqa: BLE001
+            log.warning("retention prune failed: %s", exc)
 
     def _ensure_schedule(self) -> None:
         if self.schedule:

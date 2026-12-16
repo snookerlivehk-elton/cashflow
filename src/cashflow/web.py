@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from .attribution import attribute_win_delta
+from .attribution import attribute_pla_delta, attribute_win_delta
 from .client import J18Client
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene
@@ -34,6 +34,7 @@ from .leaderboard import (
 from .lifecycle import ui_refresh_seconds
 from .parse import parse_timely
 from .poller import Poller, PollerConfig
+from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore
 
 log = logging.getLogger(__name__)
@@ -166,7 +167,7 @@ PAGE_HTML = """<!DOCTYPE html>
 <body>
 <main>
   <h1>臨場大額流入</h1>
-  <p class="sub">WIN 隱含份額估計 · 滾動窗＋縮賠加權 · 非官方每馬投注額</p>
+  <p class="sub">ΔWIN＋ΔPLA 合計排名 · WIN／PLA 曲線分開比較 · 非官方每馬投注額</p>
   <div id="banner" class="banner"></div>
   <div class="bar">
     <label>場次
@@ -199,7 +200,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div id="board"><p class="empty">載入中…</p></div>
   <section class="curve-panel" id="curvePanel">
     <h2>臨場累積流入曲線</h2>
-    <p class="hint">晚窗降採樣累積 ΔI（近開跑較密）· 封盤後可重播</p>
+    <p class="hint">晚窗 ΔWIN（實線）／ΔPLA（虛線）分開顯示 · 近開跑較密 · 封盤後可重播</p>
     <div class="curve-tools">
       <label class="inline"><input type="checkbox" id="replayMode"/> 重播模式</label>
       <label class="inline">時間軸
@@ -213,7 +214,7 @@ PAGE_HTML = """<!DOCTYPE html>
   </section>
   <section class="cp-panel" id="checkpointPanel">
     <h2>檢查點排行榜</h2>
-    <p class="hint">T-30…T-1／SEALED · 最近樣本（不標 missed）· 與曲線同開跑軸、獨立小 JSON</p>
+    <p class="hint">T-30…T-1／封盤 · 最近樣本（不標 missed）· 與曲線同開跑軸、獨立小 JSON</p>
     <div class="cp-tabs" id="cpTabs"></div>
     <div class="cp-meta" id="cpMeta"></div>
     <div id="cpBoard"><p class="empty">載入中…</p></div>
@@ -420,6 +421,14 @@ function shortTime(iso) {
   return m ? m[1] : iso;
 }
 
+function cumWin(p, h) {
+  if (p.cum_win && p.cum_win[h] != null) return p.cum_win[h];
+  return (p.cum && p.cum[h]) || 0;
+}
+function cumPla(p, h) {
+  return (p.cum_pla && p.cum_pla[h]) || 0;
+}
+
 function drawCurve(series, scrubIndex) {
   const canvas = $('curveCanvas');
   const legend = $('curveLegend');
@@ -442,8 +451,7 @@ function drawCurve(series, scrubIndex) {
   let yMax = 1;
   horses.forEach((h) => {
     pts.forEach((p) => {
-      const v = (p.cum && p.cum[h]) || 0;
-      if (v > yMax) yMax = v;
+      yMax = Math.max(yMax, cumWin(p, h), cumPla(p, h));
     });
   });
   const xAt = (i) => pad.l + ((times[i] - t0) / Math.max(1, t1 - t0)) * (W - pad.l - pad.r);
@@ -463,18 +471,29 @@ function drawCurve(series, scrubIndex) {
   ctx.fillText(shortTime(pts[0].t), pad.l, H - 8);
   ctx.fillText(shortTime(pts[pts.length - 1].t), W - pad.r - 48, H - 8);
 
+  function strokeSeries(getter, dashed) {
+    horses.forEach((h, hi) => {
+      const color = CURVE_COLORS[hi % CURVE_COLORS.length];
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.setLineDash(dashed ? [6, 4] : []);
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const v = getter(p, h);
+        const x = xAt(i), y = yAt(v);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+  }
+  strokeSeries(cumWin, false);
+  strokeSeries(cumPla, true);
   horses.forEach((h, hi) => {
     const color = CURVE_COLORS[hi % CURVE_COLORS.length];
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    pts.forEach((p, i) => {
-      const v = (p.cum && p.cum[h]) || 0;
-      const x = xAt(i), y = yAt(v);
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    legend.innerHTML += '<span><i style="background:' + color + '"></i>馬 ' + h + '</span>';
+    legend.innerHTML += '<span><i style="background:' + color + '"></i>馬 ' + h
+      + ' WIN</span><span style="opacity:.85"><i style="background:' + color
+      + ';outline:1px dashed ' + color + '"></i>馬 ' + h + ' PLA</span>';
   });
 
   if (scrubIndex != null && scrubIndex >= 0 && scrubIndex < pts.length) {
@@ -534,10 +553,11 @@ async function scrubReplay(index) {
       $('replayBoard').innerHTML = '<p class="empty">此時間點無正流入</p>';
       return;
     }
-    let html = '<table><thead><tr><th>#</th><th>馬</th><th>累積 ΔI</th><th>賠率</th></tr></thead><tbody>';
+    let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>賠率</th></tr></thead><tbody>';
     rows.forEach((e) => {
       html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
-        + fmt(e.delta_investment_est) + '</td><td>'
+        + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
+        + '</td><td>' + fmt(e.delta_pla) + '</td><td>'
         + (e.odds != null ? e.odds : '—') + '</td></tr>';
     });
     html += '</tbody></table>';
@@ -584,8 +604,9 @@ function renderCheckpoints() {
   }
   tabs.innerHTML = board.frames.map((f) => {
     const active = f.label === state.cpLabel ? ' active' : '';
+    const labelText = f.label === 'SEALED' ? '封盤' : f.label;
     return '<button type="button" class="' + active.trim() + '" data-label="'
-      + f.label + '">' + f.label + '</button>';
+      + f.label + '">' + labelText + '</button>';
   }).join('');
   const frame = board.frames.find((f) => f.label === state.cpLabel) || board.frames[board.frames.length - 1];
   const off = frame.offset_sec != null
@@ -606,10 +627,11 @@ function renderCheckpoints() {
     box.innerHTML = '<p class="empty">此檢查點尚無正流入</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>累積流入</th><th>佔ΔP</th><th>賠率</th><th>信心</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔ΔP</th><th>賠率</th><th>信心</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
-      + fmt(e.delta_investment_est) + '</td><td>' + pct(e.share_of_delta_pool)
+      + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
+      + '</td><td>' + fmt(e.delta_pla) + '</td><td>' + pct(e.share_of_delta_pool)
       + '</td><td>' + (e.odds != null ? e.odds : '—')
       + '</td><td class="conf-' + (e.confidence || '') + '">' + (e.confidence || '—')
       + '</td></tr>';
@@ -720,16 +742,19 @@ function render(data) {
   if (mode === 'off') refreshLabel = 'Off';
   else if (state.meetingActive === false) refreshLabel = 'Off (休市)';
   else if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED')
-    refreshLabel = 'paused (' + (state.lifecycle || '') + ')';
+    refreshLabel = 'paused (' + (state.lifecycle === 'SEALED' ? '封盤' : (state.lifecycle || '')) + ')';
   else if (mode === 'auto')
     refreshLabel = 'auto ' + armed + 's';
   else
     refreshLabel = armed + 's';
 
   const winKind = (data.window && data.window.kind) || '—';
+  const lifeLabel = data.lifecycle === 'SEALED' ? '封盤' : (data.lifecycle || '—');
   $('meta').innerHTML =
-    '<span>lifecycle <strong>' + (data.lifecycle || '—') + '</strong></span>' +
-    '<span>Δ pool.WIN <strong>' + fmt(data.delta_pool) + '</strong></span>' +
+    '<span>lifecycle <strong>' + lifeLabel + '</strong></span>' +
+    '<span>Δ合計 <strong>' + fmt(data.delta_pool) + '</strong></span>' +
+    (data.delta_pool_win != null ? '<span>ΔWIN <strong>' + fmt(data.delta_pool_win) + '</strong></span>' : '') +
+    (data.delta_pool_pla != null ? '<span>ΔPLA <strong>' + fmt(data.delta_pool_pla) + '</strong></span>' : '') +
     '<span>window <strong>' + winKind + '</strong></span>' +
     (data.snapshot_count != null ? '<span>snapshots <strong>' + data.snapshot_count + '</strong></span>' : '') +
     (data.poller_running != null ? '<span>poller <strong>' + (data.poller_running ? 'on' : 'off') + '</strong></span>' : '') +
@@ -739,7 +764,7 @@ function render(data) {
     ? flags.map((f) => '<span>' + f + '</span>').join('')
     : '';
   $('disclaimer').textContent = data.disclaimer
-    || 'estimated from pool + odds; not official per-horse investment';
+    || 'estimated from WIN+PLA pool + odds; not official per-horse investment';
   if (!rows.length) {
     const why = (flags.length ? ' flags=' + flags.join(',') : '');
     if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
@@ -751,7 +776,7 @@ function render(data) {
     return;
   }
   let html = '<table><thead><tr>'
-    + '<th>#</th><th>馬</th><th>估計流入 ΔI</th><th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>信心</th>'
+    + '<th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>信心</th>'
     + '</tr></thead><tbody>';
   rows.forEach((e) => {
     const odds = (e.odds_t1 != null && e.odds_t2 != null)
@@ -763,6 +788,8 @@ function render(data) {
       + '<td>' + e.rank + '</td>'
       + '<td>' + e.horse + mark + '</td>'
       + '<td>' + fmt(e.delta_investment_est) + '</td>'
+      + '<td>' + fmt(e.delta_win) + '</td>'
+      + '<td>' + fmt(e.delta_pla) + '</td>'
       + '<td>' + rate + '</td>'
       + '<td>' + pct(e.share_of_delta_pool) + '</td>'
       + '<td>' + odds + '</td>'
@@ -883,11 +910,14 @@ def leaderboard_payload(
                 "scene_num": scene,
                 "lifecycle": snaps[-1].lifecycle if snaps else "SKIP",
                 "window": {"kind": "insufficient"},
-                "pool": "WIN",
+                "pool": "WIN+PLA",
                 "delta_pool": 0.0,
                 "leaderboard": [],
                 "flags": ["need_more_snapshots"],
-                "disclaimer": "estimated from pool + odds; not official per-horse investment",
+                "disclaimer": (
+                    "estimated from WIN+PLA pool + odds; "
+                    "not official per-horse investment"
+                ),
                 "snapshot_count": len(snaps),
                 "error": None,
             },
@@ -906,24 +936,31 @@ def leaderboard_payload(
         )
     if board is None:
         # Adjacent fallback (also when rolling window had no usable deltas)
-        deltas = deltas_from_snapshots(snaps, skip_sealed=True)
-        if not deltas:
+        win_deltas = deltas_from_snapshots(snaps, skip_sealed=True, pool="WIN")
+        pla_deltas = deltas_from_snapshots(snaps, skip_sealed=True, pool="PLA")
+        if not win_deltas:
             d = attribute_win_delta(snaps[-2], snaps[-1])
-            deltas = [d] if d else []
+            win_deltas = [d] if d else []
+        if not pla_deltas:
+            d_pla = attribute_pla_delta(snaps[-2], snaps[-1])
+            pla_deltas = [d_pla] if d_pla else []
         board = (
             build_leaderboard_from_delta(
-                deltas[-1],
+                win_deltas[-1],
+                pla_delta=pla_deltas[-1] if pla_deltas else None,
                 min_abs_delta_i=min_delta_i,
                 min_delta_p=min_delta_p,
                 top_n=top,
             )
-            if deltas
+            if win_deltas
             else None
         )
 
     if board is None:
         # Still surface lifecycle / pool delta so the UI is not blank meta
-        delta_pool = snaps[-1].pool_win - snaps[-2].pool_win
+        delta_pool_win = snaps[-1].pool_win - snaps[-2].pool_win
+        delta_pool_pla = snaps[-1].pool_pla - snaps[-2].pool_pla
+        delta_pool = delta_pool_win + delta_pool_pla
         return _enrich_refresh_meta(
             {
                 "scene_num": scene,
@@ -933,8 +970,10 @@ def leaderboard_payload(
                     "t2": snaps[-1].fetched_at,
                     "kind": "empty",
                 },
-                "pool": "WIN",
+                "pool": "WIN+PLA",
                 "delta_pool": delta_pool,
+                "delta_pool_win": delta_pool_win,
+                "delta_pool_pla": delta_pool_pla,
                 "leaderboard": [],
                 "flags": ["no_attributable_delta"],
                 "disclaimer": "estimated from pool + odds; not official per-horse investment",
@@ -1019,6 +1058,7 @@ class AppState:
         curve_max_points: int = DEFAULT_MAX_POINTS,
         curve_top_n: int = DEFAULT_TOP_HORSES,
         prune_raw_when_sealed: bool = False,
+        retention_race_days: int = DEFAULT_RETENTION_RACE_DAYS,
     ) -> None:
         self.store = JsonlSnapshotStore(store_path)
         self.curves = CurveSeriesStore(curve_dir or _default_curve_dir(store_path))
@@ -1036,6 +1076,7 @@ class AppState:
         self.curve_max_points = curve_max_points
         self.curve_top_n = curve_top_n
         self.prune_raw_when_sealed = prune_raw_when_sealed
+        self.retention_race_days = retention_race_days
         self.client = J18Client(base_url=base_url)
         self.poller = Poller(
             self.client,
@@ -1044,13 +1085,26 @@ class AppState:
                 scenes=scenes,
                 store_path=store_path,
                 global_min_interval=min_interval,
+                curve_dir=str(self.curves.directory),
+                checkpoint_dir=str(self.checkpoints.directory),
+                retention_race_days=retention_race_days,
             ),
         )
         self.poller_thread: threading.Thread | None = None
         self.poller_running = False
         self._stop = threading.Event()
+        self.run_retention()
         if enable_poller:
             self.start_poller()
+
+    def run_retention(self) -> dict[str, Any]:
+        report = apply_retention(
+            self.store,
+            curve_dir=self.curves.directory,
+            checkpoint_dir=self.checkpoints.directory,
+            keep_race_days=self.retention_race_days,
+        )
+        return report.to_dict()
 
     def curve_payload(self, scene: int) -> dict[str, Any]:
         # Persist checkpoints before optional raw prune (same seal path as curves)
@@ -1194,6 +1248,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "curve_dir": str(state.curves.directory),
                         "checkpoint_dir": str(state.checkpoints.directory),
                         "late_window_sec": state.late_window_sec,
+                        "retention_race_days": state.retention_race_days,
                         "refresh_presets": {
                             "auto": "minutes-to-post: >2h 10m / 2h–30m 30m / … / ≤3m 5s; off-day Live off",
                             "5": "臨場 5s",
@@ -1343,6 +1398,11 @@ def build_state_from_env() -> AppState:
         curve_max_points=int(os.environ.get("CURVE_MAX_POINTS", str(DEFAULT_MAX_POINTS))),
         curve_top_n=int(os.environ.get("CURVE_TOP_N", str(DEFAULT_TOP_HORSES))),
         prune_raw_when_sealed=_env_bool("PRUNE_RAW_WHEN_SEALED", False),
+        retention_race_days=int(
+            os.environ.get(
+                "RETENTION_RACE_DAYS", str(DEFAULT_RETENTION_RACE_DAYS)
+            )
+        ),
     )
 
 

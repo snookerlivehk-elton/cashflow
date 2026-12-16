@@ -33,19 +33,19 @@ def test_leaderboard_from_retest(load_fixture):
     assert board.leaderboard
     horses = [e.horse for e in board.leaderboard]
     assert "1" in horses  # shortened horse appears on inflow board
-    # Ranked by moneyflow score (shortener boost), not raw ΔI alone
+    # Ranked by combined amount (ΔWIN+ΔPLA); shorten flag still on horse 1
     assert board.leaderboard == sorted(
         board.leaderboard,
-        key=lambda e: (e.score if e.score is not None else e.delta_investment_est),
+        key=lambda e: e.delta_investment_est,
         reverse=True,
     )
     assert any(e.rate_per_sec is not None for e in board.leaderboard)
-    # Shortened horse 1 should outrank flat favorite soak on score
     assert any(e.horse == "1" and e.shortened for e in board.leaderboard)
+    assert board.pool == "WIN+PLA"
     assert board.disclaimer
     text = format_leaderboard_text(board)
     assert "臨場大額流入" in text
-    assert "estimated from pool" in text
+    assert "estimated from WIN+PLA" in text
 
 
 def test_odds_lag_confidence_low(load_fixture):

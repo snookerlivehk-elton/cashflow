@@ -1,11 +1,12 @@
-"""Moneyflow007-style ranking scores on top of raw WIN ΔI.
+"""Late-money ranking scores on top of WIN/PLA attributed amounts.
 
-MVP heuristics (not official HKJC investment):
-- Prefer rolling cumulative ΔI over a single adjacent tick
-- Favor odds shorteners; downweight lengthening "drift"
-- Use share of ΔP + late-lifecycle weight
-- Expose inflow rate ($/s) for the window
-- Per-horse confidence (not a blanket AT_POST caution)
+Primary product score (sort key): ΔWIN + ΔPLA (HKD amounts in the late window).
+
+Optional backup if PLA noise is high (not the default):
+    PLA_SCORE_WEIGHT = 0.5  →  score = ΔWIN + 0.5×ΔPLA
+Keep curves as separate WIN / PLA series either way.
+
+Secondary display heuristics (confidence / shorten flags) still look at WIN odds.
 """
 
 from __future__ import annotations
@@ -13,6 +14,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .models import parse_fetched_at
+
+# Primary late-rank score uses full PLA weight (ΔWIN + ΔPLA).
+# Backup if PLA noise is high later (do NOT ship as default / UI / env):
+#   PLA_SCORE_WEIGHT = 0.5  →  score = ΔWIN + 0.5×ΔPLA
+PLA_SCORE_WEIGHT = 1.0
 
 # Lifecycle multipliers for late-money emphasis
 LATE_WEIGHT = {
@@ -67,6 +73,16 @@ def late_weight(lifecycle: str | None) -> float:
     if not lifecycle:
         return 1.0
     return LATE_WEIGHT.get(lifecycle, 1.0)
+
+
+def combined_amount(
+    delta_win: float,
+    delta_pla: float,
+    *,
+    pla_weight: float = PLA_SCORE_WEIGHT,
+) -> float:
+    """Primary late-rank score: ΔWIN + pla_weight×ΔPLA (default weight 1.0)."""
+    return float(delta_win) + float(pla_weight) * float(delta_pla)
 
 
 def score_horse(
