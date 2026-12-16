@@ -91,7 +91,7 @@ class Poller:
         for i, scene_num in enumerate(scenes):
             last_poll = 0.0
             if stagger:
-                # Spread first sparse polls across a 10-minute window
+                # Spread first sparse polls across the sparse-stagger window
                 fraction = i / n
                 last_poll = now - (1.0 - fraction) * SPARSE_STAGGER_MIN_SEC
             self.runtime[scene_num] = SceneRuntime(
@@ -263,7 +263,7 @@ class Poller:
 
         candidates_dense.sort(key=lambda x: x[1])
         candidates_sparse.sort(key=lambda x: (self.runtime[x[0]].last_poll_at, x[1]))
-        # Stagger: at most one sparse (10/30 min) scene per cycle
+        # Stagger: at most one sparse (2/5 min) scene per cycle
         candidates = candidates_dense + candidates_sparse[:1]
 
         for scene_num, _ in candidates:

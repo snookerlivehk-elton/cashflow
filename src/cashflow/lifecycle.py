@@ -16,14 +16,14 @@ time_bar.start==1 is NOT a start signal by itself.
 Minutes-to-post poll table (preferred when helper post times are known):
 
   running_status=0     → timely only every 5–15 min (no per-race odds)
-  m > 120              → 10 min
-  120 >= m > 30        → 30 min
-  30  >= m > 15        → 60 s
-  15  >= m > 10        → 30 s
-  10  >= m > 5         → 15 s
-  5   >= m > 3         → 10 s
-  3   >= m until seal  → 5 s
-  SEALED / CLOSED      → 60–120 s confirm / skip
+  m > 120              → 5 min
+  120 >= m > 30        → 2 min
+  30  >= m > 15        → 30 s
+  15  >= m > 10        → 15 s
+  10  >= m > 5         → 10 s
+  5   >= m > 3         → 5 s
+  3   >= m until seal  → 2 s
+  SEALED / CLOSED      → 20–45 s confirm / skip
 """
 
 from __future__ import annotations
@@ -42,8 +42,8 @@ CADENCE_SEC: dict[Lifecycle, tuple[float, float]] = {
     Lifecycle.LATE: (5.0, 10.0),
     Lifecycle.NEAR: (5.0, 10.0),
     Lifecycle.AT_POST: (2.0, 5.0),
-    Lifecycle.SEALED: (60.0, 120.0),  # confirmation only; no attribution
-    Lifecycle.CLOSED: (120.0, 300.0),
+    Lifecycle.SEALED: (20.0, 45.0),  # confirmation only; no attribution
+    Lifecycle.CLOSED: (20.0, 45.0),
     Lifecycle.SKIP: (30.0, 60.0),
 }
 
@@ -52,7 +52,7 @@ OFF_MEETING_CADENCE_SEC: tuple[float, float] = (300.0, 900.0)  # 5–15 min
 OFF_MEETING_SLEEP_SEC = 600.0  # midpoint
 
 # Sparse schedule buckets that should stagger across scenes
-SPARSE_STAGGER_MIN_SEC = 600.0  # 10 min / 30 min
+SPARSE_STAGGER_MIN_SEC = 120.0  # 2 min / 5 min
 
 DEFAULT_STAGNANT_FRAMES = 3
 DEFAULT_WIN_EPS = 1.0  # treat |ΔWIN| < eps as stagnant
@@ -191,18 +191,18 @@ def cadence_for_minutes_to_post(
         return cadence_seconds(life or Lifecycle.OPEN)
 
     if m > 120:
-        return 600.0  # 10 min
+        return 300.0  # 5 min
     if m > 30:
-        return 1800.0  # 30 min
+        return 120.0  # 2 min
     if m > 15:
-        return 60.0
-    if m > 10:
         return 30.0
-    if m > 5:
+    if m > 10:
         return 15.0
-    if m > 3:
+    if m > 5:
         return 10.0
-    return 5.0  # 3 >= m until sealed (incl. past post)
+    if m > 3:
+        return 5.0
+    return 2.0  # 3 >= m until sealed (incl. past post)
 
 
 # UI auto-refresh defaults (lifecycle fallback when minutes unknown)
