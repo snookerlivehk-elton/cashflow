@@ -4,6 +4,8 @@ Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (i
 
 > Estimates only — not official per-horse investment.
 
+**J18 资金流拉取 API（简体）：** [docs/j18-moneyflow-api.zh-CN.md](docs/j18-moneyflow-api.zh-CN.md) — `/api/v1` 鉴权、接口一览与响应示例。
+
 ## Requirements
 
 - Python 3.10+
