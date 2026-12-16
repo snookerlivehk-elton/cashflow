@@ -116,6 +116,10 @@ class LeaderboardEntry:
     odds_t1: float | None
     odds_t2: float | None
     confidence: str
+    rate_per_sec: float | None = None
+    odds_change_pct: float | None = None
+    shortened: bool = False
+    score: float | None = None
 
 
 @dataclass
@@ -130,9 +134,11 @@ class Leaderboard:
     disclaimer: str = (
         "estimated from pool + odds; not official per-horse investment"
     )
+    race_state: str | None = None
+    message: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "scene_num": self.scene_num,
             "lifecycle": self.lifecycle,
             "window": self.window,
@@ -151,12 +157,29 @@ class Leaderboard:
                     "odds_t1": e.odds_t1,
                     "odds_t2": e.odds_t2,
                     "confidence": e.confidence,
+                    "rate_per_sec": (
+                        None
+                        if e.rate_per_sec is None
+                        else round(e.rate_per_sec, 2)
+                    ),
+                    "odds_change_pct": (
+                        None
+                        if e.odds_change_pct is None
+                        else round(e.odds_change_pct, 4)
+                    ),
+                    "shortened": e.shortened,
+                    "score": None if e.score is None else round(e.score, 2),
                 }
                 for e in self.leaderboard
             ],
             "flags": list(self.flags),
             "disclaimer": self.disclaimer,
         }
+        if self.race_state:
+            out["race_state"] = self.race_state
+        if self.message:
+            out["message"] = self.message
+        return out
 
 
 def parse_fetched_at(value: str) -> datetime:

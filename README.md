@@ -43,7 +43,9 @@ Open `http://127.0.0.1:8080/`.
 **Auto-refresh (browser):** dropdown — 自動（依 lifecycle）/ 臨場 5·8·10s / 一般 20s / 慢 30s / Off.  
 Default mode from `REFRESH_MODE` or `?refresh=auto`.  
 Auto defaults: OPEN **20s**, LATE/NEAR **8s**, AT_POST **3s**, SEALED/CLOSED **paused** (no live hammer).  
-If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live refresh.
+If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live refresh.  
+**Sealed:** when pool.WIN stagnates after at_post, UI shows 「已開賽／已封盤」 (no Fail) and **auto-jumps to the next open/臨場 race**.  
+**Ranking:** rolling ΔI + $/s + shortener boost + late weight; confidence is per-horse (`high`/`ok`/`drift`/…), not blanket AT_POST caution.
 
 | Route | Purpose |
 | --- | --- |

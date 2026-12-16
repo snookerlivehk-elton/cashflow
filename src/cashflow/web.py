@@ -20,8 +20,11 @@ from .leaderboard import (
     build_leaderboard_from_delta,
     build_rolling_leaderboard,
     deltas_from_snapshots,
+    looks_sealed,
+    race_state_for,
 )
 from .lifecycle import ui_refresh_seconds
+from .parse import parse_timely
 from .poller import Poller, PollerConfig
 from .store import JsonlSnapshotStore
 
@@ -89,18 +92,28 @@ PAGE_HTML = """<!DOCTYPE html>
   th:nth-child(2), td:nth-child(2) { text-align: center; }
   th { font-size: 0.75rem; color: var(--muted); font-weight: 600; background: #141b23; }
   tr:last-child td { border-bottom: none; }
-  .conf-ok { color: var(--accent); }
-  .conf-caution { color: var(--warn); }
+  .conf-ok, .conf-high { color: var(--accent); }
+  .conf-caution, .conf-drift { color: var(--warn); }
   .conf-low, .conf-stale { color: var(--bad); }
   .empty, .err { color: var(--muted); padding: 1.5rem 0; }
   .err { color: var(--bad); }
+  .banner {
+    display: none; margin: 0 0 0.85rem; padding: 0.65rem 0.85rem;
+    border: 1px solid var(--line); border-radius: 6px; background: #18232e;
+    font-size: 0.9rem;
+  }
+  .banner.show { display: block; }
+  .banner.sealed { border-color: var(--warn); color: var(--warn); }
+  .banner.info { color: var(--text); }
+  .short { color: var(--accent); font-size: 0.75rem; }
   footer { margin-top: 1rem; font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
 </style>
 </head>
 <body>
 <main>
   <h1>臨場大額流入</h1>
-  <p class="sub">WIN 隱含份額估計 · 非官方每馬投注額</p>
+  <p class="sub">WIN 隱含份額估計 · 滾動窗＋縮賠加權 · 非官方每馬投注額</p>
+  <div id="banner" class="banner"></div>
   <div class="bar">
     <label>場次
       <select id="scene"></select>
@@ -109,6 +122,7 @@ PAGE_HTML = """<!DOCTYPE html>
       <select id="window">
         <option value="60" selected>60</option>
         <option value="120">120</option>
+        <option value="180">180</option>
         <option value="0">相鄰幀</option>
       </select>
     </label>
@@ -142,6 +156,7 @@ const state = {
   armedSec: null,
   busy: false,
   cfg: null,
+  lastJumpedFrom: null,
 };
 
 function qsParam(name) {
@@ -215,15 +230,78 @@ function armTimer() {
 async function tick() {
   if (state.busy) return;
   if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
+    await maybeJumpScene();
     armTimer();
     return;
   }
   // Prefer store reload when background poller already fills JSONL; else live once.
   const useLive = !state.pollerRunning && state.allowLive !== false;
   await load(useLive);
-  // Re-arm if auto mode interval changed with lifecycle
   const next = effectiveIntervalSec();
   if (next !== state.armedSec) armTimer();
+}
+
+function showBanner(text, kind) {
+  const el = $('banner');
+  if (!text) {
+    el.className = 'banner';
+    el.textContent = '';
+    return;
+  }
+  el.className = 'banner show ' + (kind || 'info');
+  el.textContent = text;
+}
+
+async function fetchScenesStatus() {
+  const res = await fetch('/api/scenes');
+  if (!res.ok) return null;
+  return res.json();
+}
+
+async function pickNextActiveScene(current) {
+  const cur = Number(current);
+  let data;
+  try {
+    data = await fetchScenesStatus();
+  } catch (e) {
+    return null;
+  }
+  if (!data || !Array.isArray(data.scenes)) return null;
+  const isActive = (s) =>
+    s.race_state === 'open' ||
+    ['OPEN', 'LATE', 'NEAR', 'AT_POST'].includes(s.lifecycle);
+  const isDead = (s) =>
+    s.race_state === 'sealed' || s.race_state === 'finished' ||
+    s.lifecycle === 'SEALED' || s.lifecycle === 'CLOSED';
+  const active = data.scenes.filter(isActive);
+  // Prefer next higher scene still open / 臨場
+  const after = active.filter((s) => Number(s.scene_num) > cur)
+    .sort((a, b) => a.scene_num - b.scene_num);
+  if (after.length) return after[0].scene_num;
+  // Timely focus (even if store has no snaps yet for that scene)
+  if (data.focus_scene != null && Number(data.focus_scene) !== cur) {
+    const f = data.scenes.find((s) => Number(s.scene_num) === Number(data.focus_scene));
+    if (!f || !isDead(f)) return Number(data.focus_scene);
+  }
+  // Next scene number after current that is not dead (may be unknown → Live seed)
+  const ordered = data.scenes
+    .filter((s) => Number(s.scene_num) > cur && !isDead(s))
+    .sort((a, b) => a.scene_num - b.scene_num);
+  if (ordered.length) return ordered[0].scene_num;
+  const other = active.find((s) => Number(s.scene_num) !== cur);
+  return other ? other.scene_num : null;
+}
+
+async function maybeJumpScene() {
+  const cur = $('scene').value;
+  if (state.lastJumpedFrom === cur) return;
+  const next = await pickNextActiveScene(cur);
+  if (next == null || String(next) === String(cur)) return;
+  state.lastJumpedFrom = cur;
+  $('scene').value = String(next);
+  showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
+  await load(true);
+  armTimer();
 }
 
 async function load(live) {
@@ -239,7 +317,21 @@ async function load(live) {
         + '&window=' + encodeURIComponent(windowSec);
       const res = await fetch(url, { method: 'POST' });
       data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.statusText);
+      // Soft success paths return 200 with race_state/message even on fetch issues
+      if (!res.ok) {
+        // Fall back to store before flashing Fail
+        const fallback = await fetch(
+          '/api/leaderboard?scene=' + encodeURIComponent(scene)
+          + '&window=' + encodeURIComponent(windowSec)
+        );
+        const fb = await fallback.json();
+        if (fallback.ok && (fb.race_state === 'sealed' || fb.race_state === 'finished'
+            || fb.lifecycle === 'SEALED' || fb.lifecycle === 'CLOSED')) {
+          data = fb;
+        } else {
+          throw new Error(data.error || res.statusText);
+        }
+      }
     } else {
       const url = '/api/leaderboard?scene=' + encodeURIComponent(scene)
         + '&window=' + encodeURIComponent(windowSec);
@@ -248,10 +340,23 @@ async function load(live) {
       if (!res.ok) throw new Error(data.error || res.statusText);
     }
     render(data);
+    if (data.race_state === 'sealed' || data.race_state === 'finished'
+        || data.lifecycle === 'SEALED' || data.lifecycle === 'CLOSED') {
+      await maybeJumpScene();
+    } else {
+      state.lastJumpedFrom = null;
+    }
   } catch (e) {
-    $('board').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
-    $('meta').innerHTML = '';
-    $('flags').innerHTML = '';
+    // Never leave a raw Fail if we can show sealed from last known state
+    if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
+      showBanner('已開賽／已封盤（已暫停 Live）', 'sealed');
+      $('board').innerHTML = '<p class="empty">本場已封盤，彩池靜止。可切換下一場。</p>';
+    } else {
+      showBanner(null);
+      $('board').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+      $('meta').innerHTML = '';
+      $('flags').innerHTML = '';
+    }
   } finally {
     state.busy = false;
     $('reload').disabled = false;
@@ -262,12 +367,10 @@ async function load(live) {
 function updateMetaRefreshHint() {
   const el = $('meta');
   if (!el) return;
-  // meta is rebuilt in render; hint folded into render
 }
 
 function render(data) {
   // API payload is flat: { lifecycle, delta_pool, window, leaderboard: [...] }
-  // Do NOT use `data.leaderboard || data` — leaderboard is an array.
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
   state.lifecycle = data.lifecycle || null;
   state.suggestedSec = data.suggested_refresh_sec != null
@@ -275,6 +378,18 @@ function render(data) {
     : state.suggestedSec;
   state.allowLive = data.allow_live_refresh !== false;
   if (data.poller_running != null) state.pollerRunning = !!data.poller_running;
+
+  if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
+    showBanner(data.message || '已開賽／已封盤（彩池已靜止，已暫停 Live）', 'sealed');
+  } else if (data.race_state === 'finished' || data.lifecycle === 'CLOSED') {
+    showBanner(data.message || '已完賽', 'sealed');
+  } else if (data.message && data.skipped_live) {
+    showBanner(data.message, 'info');
+  } else if (data.fetch_note && data.message) {
+    showBanner(data.message, 'info');
+  } else if (!(state.lastJumpedFrom && $('banner').classList.contains('show'))) {
+    showBanner(null);
+  }
 
   const mode = $('refreshMode').value;
   const armed = effectiveIntervalSec();
@@ -303,21 +418,28 @@ function render(data) {
     || 'estimated from pool + odds; not official per-horse investment';
   if (!rows.length) {
     const why = (flags.length ? ' flags=' + flags.join(',') : '');
-    $('board').innerHTML = '<p class="empty">尚無上榜資料（需要 ≥2 幀快照，或門檻過濾後為空）'
-      + why + '</p>';
+    if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
+      $('board').innerHTML = '<p class="empty">本場已封盤／開賽，榜面凍結。' + why + '</p>';
+    } else {
+      $('board').innerHTML = '<p class="empty">尚無上榜資料（需要 ≥2 幀快照，或門檻過濾後為空）'
+        + why + '</p>';
+    }
     return;
   }
   let html = '<table><thead><tr>'
-    + '<th>#</th><th>馬</th><th>估計流入 ΔI</th><th>佔 ΔP</th><th>賠率</th><th>信心</th>'
+    + '<th>#</th><th>馬</th><th>估計流入 ΔI</th><th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>信心</th>'
     + '</tr></thead><tbody>';
   rows.forEach((e) => {
     const odds = (e.odds_t1 != null && e.odds_t2 != null)
       ? (e.odds_t1 + '→' + e.odds_t2) : '—';
     const conf = e.confidence || 'ok';
+    const rate = (e.rate_per_sec != null) ? fmt(e.rate_per_sec) : '—';
+    const mark = e.shortened ? ' <span class="short">縮</span>' : '';
     html += '<tr>'
       + '<td>' + e.rank + '</td>'
-      + '<td>' + e.horse + '</td>'
+      + '<td>' + e.horse + mark + '</td>'
       + '<td>' + fmt(e.delta_investment_est) + '</td>'
+      + '<td>' + rate + '</td>'
       + '<td>' + pct(e.share_of_delta_pool) + '</td>'
       + '<td>' + odds + '</td>'
       + '<td class="conf-' + conf + '">' + conf + '</td>'
@@ -348,13 +470,23 @@ def _parse_scenes(raw: str | None) -> list[int]:
 
 def _enrich_refresh_meta(payload: dict[str, Any], snaps: list) -> dict[str, Any]:
     life = payload.get("lifecycle") or (snaps[-1].lifecycle if snaps else "SKIP")
+    if snaps and looks_sealed(snaps) and life != "CLOSED":
+        life = "SEALED"
     payload["lifecycle"] = life
     if snaps:
         payload["scene_status"] = snaps[-1].scene_status
+    state, message = race_state_for(life, snaps)
+    payload["race_state"] = payload.get("race_state") or state
+    if message and not payload.get("message"):
+        payload["message"] = message
     suggested = ui_refresh_seconds(life)
     payload["suggested_refresh_sec"] = suggested
     # Do not live-hammer sealed / finished races
-    payload["allow_live_refresh"] = life not in {"SEALED", "CLOSED"} and suggested > 0
+    payload["allow_live_refresh"] = (
+        life not in {"SEALED", "CLOSED"}
+        and state == "open"
+        and suggested > 0
+    )
     return payload
 
 
@@ -436,6 +568,48 @@ def leaderboard_payload(
     out = board.to_dict()
     out["snapshot_count"] = len(snaps)
     return _enrich_refresh_meta(out, snaps)
+
+
+def scenes_status_payload(state: "AppState") -> dict[str, Any]:
+    """Per-scene lifecycle for auto-jump after seal."""
+    rows: list[dict[str, Any]] = []
+    for n in state.scenes:
+        snaps = state.store.load_scene(n)
+        if not snaps:
+            rows.append(
+                {
+                    "scene_num": n,
+                    "lifecycle": None,
+                    "race_state": "unknown",
+                    "snapshot_count": 0,
+                }
+            )
+            continue
+        life = snaps[-1].lifecycle
+        if looks_sealed(snaps) and life != "CLOSED":
+            life = "SEALED"
+        rs, _msg = race_state_for(life, snaps)
+        # Unknown scenes with no activity stay unknown; OPEN with snaps = open
+        if rs == "open" and life in {None, "SKIP"} and len(snaps) < 2:
+            rs = "unknown"
+        rows.append(
+            {
+                "scene_num": n,
+                "lifecycle": life,
+                "race_state": rs,
+                "snapshot_count": len(snaps),
+                "scene_status": snaps[-1].scene_status,
+            }
+        )
+
+    focus = None
+    try:
+        timely = parse_timely(state.client.fetch_timely())
+        focus = timely.get("focus_scene")
+    except Exception:  # noqa: BLE001 — optional hint only
+        focus = None
+
+    return {"scenes": rows, "focus_scene": focus}
 
 
 class AppState:
@@ -569,6 +743,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 payload["poller_running"] = state.poller_running
                 self._json(200, payload)
                 return
+            if path == "/api/scenes":
+                self._json(200, scenes_status_payload(state))
+                return
 
             self._json(404, {"error": "not found"})
 
@@ -585,11 +762,64 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             except (TypeError, ValueError):
                 self._json(400, {"error": "invalid scene/window"})
                 return
+            # If already sealed/finished from store, skip live hammer — soft success
+            existing = state.store.load_scene(scene)
+            if existing and (
+                existing[-1].lifecycle in {"SEALED", "CLOSED"}
+                or looks_sealed(existing)
+            ):
+                payload = leaderboard_payload(
+                    state.store,
+                    scene=scene,
+                    window=window,
+                    min_delta_i=state.min_delta_i,
+                    min_delta_p=state.min_delta_p,
+                )
+                payload["poller_running"] = state.poller_running
+                payload["refreshed"] = None
+                payload["skipped_live"] = True
+                self._json(200, payload)
+                return
+
+            snap = None
+            fetch_note = None
             try:
                 snap = state.poller.refresh_scene(scene)
             except Exception as exc:  # noqa: BLE001
+                fetch_note = str(exc)
+                snaps_now = state.store.load_scene(scene)
+                if snaps_now and looks_sealed(snaps_now):
+                    payload = leaderboard_payload(
+                        state.store,
+                        scene=scene,
+                        window=window,
+                        min_delta_i=state.min_delta_i,
+                        min_delta_p=state.min_delta_p,
+                    )
+                    payload["poller_running"] = state.poller_running
+                    payload["fetch_note"] = fetch_note
+                    payload["skipped_live"] = True
+                    self._json(200, payload)
+                    return
+                # Soft error: still return last store board if any
+                if len(snaps_now) >= 1:
+                    payload = leaderboard_payload(
+                        state.store,
+                        scene=scene,
+                        window=window,
+                        min_delta_i=state.min_delta_i,
+                        min_delta_p=state.min_delta_p,
+                    )
+                    payload["poller_running"] = state.poller_running
+                    payload["fetch_note"] = fetch_note
+                    payload["message"] = payload.get("message") or (
+                        "即時更新失敗，顯示最後快照"
+                    )
+                    self._json(200, payload)
+                    return
                 self._json(502, {"error": f"live refresh failed: {exc}"})
                 return
+
             payload = leaderboard_payload(
                 state.store,
                 scene=scene,
@@ -599,6 +829,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             )
             payload["poller_running"] = state.poller_running
             payload["refreshed"] = snap.to_dict() if snap else None
+            if fetch_note:
+                payload["fetch_note"] = fetch_note
             self._json(200, payload)
 
     return Handler

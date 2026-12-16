@@ -106,6 +106,8 @@ def test_http_endpoints(tmp_path):
         assert "臨場大額流入" in html
         assert "refreshMode" in html
         assert "setInterval" in html
+        assert "/api/scenes" in html
+        assert "maybeJumpScene" in html
 
         conn.request("GET", "/api/config")
         cfg = json.loads(conn.getresponse().read())
@@ -121,6 +123,62 @@ def test_http_endpoints(tmp_path):
         assert "disclaimer" in board
         assert board["suggested_refresh_sec"] == 8  # LATE
         assert board["allow_live_refresh"] is True
+        assert board.get("race_state") == "open"
+
+        conn.request("GET", "/api/scenes")
+        scenes = json.loads(conn.getresponse().read())
+        assert "scenes" in scenes
+        by_num = {s["scene_num"]: s for s in scenes["scenes"]}
+        assert by_num[5]["lifecycle"] == "LATE"
+        assert by_num[5]["race_state"] == "open"
+        assert by_num[6]["race_state"] == "unknown"
+    finally:
+        httpd.shutdown()
+        state.stop_poller()
+
+
+def test_refresh_skips_live_when_sealed(tmp_path):
+    store_path = tmp_path / "sealed.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    for i, win in enumerate([10_000_000, 10_000_000, 10_000_000, 10_000_000]):
+        store.append(
+            OddsSnapshot(
+                fetched_at=f"2026-12-16T20:41:0{i}+08:00",
+                date_id=571,
+                scene_num=8,
+                win={"1": 4.0, "2": 8.0},
+                pla={},
+                pool={"WIN": win},
+                lifecycle="AT_POST",
+                scene_status=5,
+            )
+        )
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[8, 9],
+        default_scene=8,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=1,
+        min_delta_p=1,
+    )
+    handler = make_handler(state)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("POST", "/api/refresh?scene=8&window=60")
+        res = conn.getresponse()
+        body = json.loads(res.read())
+        assert res.status == 200
+        assert body.get("skipped_live") is True
+        assert body.get("race_state") == "sealed"
+        assert body.get("allow_live_refresh") is False
+        assert "封盤" in (body.get("message") or "")
     finally:
         httpd.shutdown()
         state.stop_poller()
