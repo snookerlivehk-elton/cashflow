@@ -1,0 +1,211 @@
+"""Race lifecycle state machine and poll cadences.
+
+Rules from docs/complete-dev-plan.md (2026-12-16 Happy Valley night R5):
+
+  CLOSED   ← scene_status==6 or timely.scene_result points at this scene
+  SEALED   ← (status≥5 or ever at_post) and ≥3 consecutive frames ΔWIN≈0
+  AT_POST  ← status≥5 or focus_type≥5 (this scene is focus) and not yet SEALED
+  NEAR     ← status==2 or time_bar 5/4/3/2/1/0 any == 1
+  LATE     ← status==1 or time_bar 15/10 == 1
+  OPEN     ← status==0 and recent ΔWIN>0 (or unknown; treat as open when status==0)
+  SKIP     ← otherwise
+
+Do NOT treat type/status==5 alone as sealed — large pool updates continue after at_post.
+time_bar.start==1 is NOT a start signal by itself.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .models import Lifecycle, OddsSnapshot
+
+NEAR_BAR_KEYS = ("5", "4", "3", "2", "1", "0")
+LATE_BAR_KEYS = ("15", "10")
+
+# Cadence ranges in seconds (min, max) — poller picks mid-ish values
+CADENCE_SEC: dict[Lifecycle, tuple[float, float]] = {
+    Lifecycle.OPEN: (15.0, 30.0),
+    Lifecycle.LATE: (5.0, 10.0),
+    Lifecycle.NEAR: (5.0, 10.0),
+    Lifecycle.AT_POST: (2.0, 5.0),
+    Lifecycle.SEALED: (60.0, 120.0),  # confirmation only; no attribution
+    Lifecycle.CLOSED: (120.0, 300.0),
+    Lifecycle.SKIP: (30.0, 60.0),
+}
+
+DEFAULT_STAGNANT_FRAMES = 3
+DEFAULT_WIN_EPS = 1.0  # treat |ΔWIN| < eps as stagnant
+
+
+@dataclass
+class LifecycleInputs:
+    scene_num: int
+    scene_status: int | None = None
+    focus_scene: int | None = None
+    focus_type: int | None = None
+    result_scene: int | None = None
+    time_bar: dict[str, int] | None = None
+    delta_win: float | None = None
+    stagnant_win_frames: int = 0
+    ever_at_post: bool = False
+    stagnant_threshold: int = DEFAULT_STAGNANT_FRAMES
+    win_eps: float = DEFAULT_WIN_EPS
+
+
+def _bar_on(time_bar: dict[str, int] | None, keys: tuple[str, ...]) -> bool:
+    if not time_bar:
+        return False
+    for key in keys:
+        if int(time_bar.get(key, 0) or 0) == 1:
+            return True
+    return False
+
+
+def classify_lifecycle(inp: LifecycleInputs) -> Lifecycle:
+    """Classify one scene into OPEN…CLOSED using status, focus, bars, ΔWIN."""
+    status = inp.scene_status
+    if status is None and inp.focus_scene == inp.scene_num and inp.focus_type is not None:
+        status = inp.focus_type
+
+    if status == 6 or inp.result_scene == inp.scene_num:
+        return Lifecycle.CLOSED
+
+    at_post_signal = False
+    if status is not None and status >= 5:
+        at_post_signal = True
+    if (
+        inp.focus_scene == inp.scene_num
+        and inp.focus_type is not None
+        and inp.focus_type >= 5
+    ):
+        at_post_signal = True
+
+    ever = inp.ever_at_post or at_post_signal
+    stagnant = inp.stagnant_win_frames
+    if inp.delta_win is not None and abs(inp.delta_win) < inp.win_eps:
+        # caller may already have incremented; keep max
+        stagnant = max(stagnant, 1)
+
+    if ever and stagnant >= inp.stagnant_threshold:
+        return Lifecycle.SEALED
+
+    if at_post_signal or (ever and status is not None and status >= 5):
+        return Lifecycle.AT_POST
+
+    if status == 2 or _bar_on(inp.time_bar, NEAR_BAR_KEYS):
+        return Lifecycle.NEAR
+
+    if status == 1 or _bar_on(inp.time_bar, LATE_BAR_KEYS):
+        return Lifecycle.LATE
+
+    if status == 0:
+        return Lifecycle.OPEN
+
+    return Lifecycle.SKIP
+
+
+def next_stagnant_frames(
+    prev_pool_win: float | None,
+    pool_win: float,
+    prev_stagnant: int = 0,
+    *,
+    win_eps: float = DEFAULT_WIN_EPS,
+) -> int:
+    if prev_pool_win is None:
+        return 0
+    if abs(float(pool_win) - float(prev_pool_win)) < win_eps:
+        return prev_stagnant + 1
+    return 0
+
+
+def cadence_seconds(lifecycle: Lifecycle | str) -> float:
+    """Preferred sleep between polls for this lifecycle bucket."""
+    if isinstance(lifecycle, str):
+        lifecycle = Lifecycle(lifecycle)
+    lo, hi = CADENCE_SEC[lifecycle]
+    # Prefer faster end for near/at_post; mid for open
+    if lifecycle in (Lifecycle.NEAR, Lifecycle.AT_POST, Lifecycle.LATE):
+        return lo
+    return (lo + hi) / 2.0
+
+
+# UI auto-refresh defaults (monitor-aligned midpoints)
+UI_REFRESH_SEC: dict[Lifecycle, float] = {
+    Lifecycle.OPEN: 20.0,
+    Lifecycle.LATE: 8.0,
+    Lifecycle.NEAR: 8.0,
+    Lifecycle.AT_POST: 3.0,
+    Lifecycle.SEALED: 0.0,  # stop / do not hammer
+    Lifecycle.CLOSED: 0.0,
+    Lifecycle.SKIP: 30.0,
+}
+
+
+def ui_refresh_seconds(lifecycle: Lifecycle | str | None) -> float:
+    """Suggested browser refresh interval; 0 = pause (sealed/closed)."""
+    if lifecycle is None:
+        return UI_REFRESH_SEC[Lifecycle.OPEN]
+    if isinstance(lifecycle, str):
+        try:
+            lifecycle = Lifecycle(lifecycle)
+        except ValueError:
+            return UI_REFRESH_SEC[Lifecycle.SKIP]
+    return UI_REFRESH_SEC[lifecycle]
+
+
+def should_attribute(lifecycle: Lifecycle | str) -> bool:
+    if isinstance(lifecycle, str):
+        lifecycle = Lifecycle(lifecycle)
+    return lifecycle in {
+        Lifecycle.OPEN,
+        Lifecycle.LATE,
+        Lifecycle.NEAR,
+        Lifecycle.AT_POST,
+    }
+
+
+def should_poll_odds(lifecycle: Lifecycle | str) -> bool:
+    """Whether to fetch calculate/v1/odds for this scene."""
+    if isinstance(lifecycle, str):
+        lifecycle = Lifecycle(lifecycle)
+    return lifecycle not in {Lifecycle.CLOSED, Lifecycle.SKIP}
+
+
+def annotate_snapshot_lifecycle(
+    snap: OddsSnapshot,
+    *,
+    focus_scene: int | None = None,
+    focus_type: int | None = None,
+    result_scene: int | None = None,
+    ever_at_post: bool = False,
+    stagnant_threshold: int = DEFAULT_STAGNANT_FRAMES,
+) -> OddsSnapshot:
+    life = classify_lifecycle(
+        LifecycleInputs(
+            scene_num=snap.scene_num,
+            scene_status=snap.scene_status,
+            focus_scene=focus_scene,
+            focus_type=focus_type,
+            result_scene=result_scene,
+            time_bar=snap.time_bar,
+            stagnant_win_frames=snap.stagnant_win_frames,
+            ever_at_post=ever_at_post or snap.lifecycle
+            in (Lifecycle.AT_POST.value, Lifecycle.SEALED.value),
+            stagnant_threshold=stagnant_threshold,
+        )
+    )
+    return OddsSnapshot(
+        fetched_at=snap.fetched_at,
+        date_id=snap.date_id,
+        scene_num=snap.scene_num,
+        win=snap.win,
+        pla=snap.pla,
+        pool=snap.pool,
+        scene_status=snap.scene_status,
+        focus_type=focus_type if focus_scene == snap.scene_num else snap.focus_type,
+        time_bar=snap.time_bar,
+        lifecycle=life.value,
+        stagnant_win_frames=snap.stagnant_win_frames,
+        raw_meta=snap.raw_meta,
+    )

@@ -1,0 +1,11 @@
+# Prefer Dockerfile builds when the service builder allows it.
+# If the dashboard forces Railpack, root main.py + Procfile + startCommand below still work.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+startCommand = "python main.py"
+healthcheckPath = "/api/health"
+healthcheckTimeout = 30
+restartPolicyType = "ON_FAILURE"

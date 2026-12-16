@@ -1,1 +1,149 @@
-# cashflow
+# cashflow — 臨場大額資金流入排行 (MVP)
+
+Estimates late-money WIN inflow per horse from j18 `pool.WIN` + win odds (implied-share attribution), with lifecycle-aware polling. Output is a moneyflow007-style leaderboard (CLI + minimal web UI) with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed`).
+
+> Estimates only — not official per-horse investment.
+
+## Requirements
+
+- Python 3.10+
+- No runtime dependencies (stdlib only). Tests need `pytest`.
+
+## Install
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+## Run tests (no live race-day / no live API)
+
+Fixtures under `tests/fixtures/` are copied from recorded j18 samples and synthetics.
+
+```bash
+pytest -q
+```
+
+## Web UI (local)
+
+Single page: pick scene → late-money inflow table. Prefers JSONL store; **Live 刷新** polls j18 once then re-ranks.
+
+```bash
+# optional: seed snapshots via poller first, or leave empty and use Live 刷新
+cashflow serve --port 8080 --store data/snapshots.jsonl --scene 5
+# with background lifecycle poller:
+cashflow serve --port 8080 --poller --scenes 5,6,7
+# equivalent:
+PORT=8080 python -m cashflow.web
+```
+
+Open `http://127.0.0.1:8080/`.
+
+**Auto-refresh (browser):** dropdown — 自動（依 lifecycle）/ 臨場 5·8·10s / 一般 20s / 慢 30s / Off.  
+Default mode from `REFRESH_MODE` or `?refresh=auto`.  
+Auto defaults: OPEN **20s**, LATE/NEAR **8s**, AT_POST **3s**, SEALED/CLOSED **paused** (no live hammer).  
+If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live refresh.  
+**Sealed:** when pool.WIN stagnates after at_post, UI shows 「已開賽／已封盤」 (no Fail) and **auto-jumps to the next open/臨場 race**.  
+**Ranking:** rolling ΔI + $/s + shortener boost + late weight; confidence is per-horse (`high`/`ok`/`drift`/…), not blanket AT_POST caution.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /` | Single-page UI |
+| `GET /api/health` | Health check |
+| `GET /api/leaderboard?scene=&window=` | Rank from store |
+| `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
+
+## Railway deploy
+
+**Start command:** `python main.py` (also `python -m cashflow.web`)
+
+**Important:** deploy the branch that contains this app (e.g. `cursor/late-money-inflow-mvp-51d8` or `main` after merge). Bare `main` with only a README will make Railpack fail at “prepare”.
+
+Builders:
+- **Dockerfile (preferred):** `railway.toml` / `railway.json` set `builder = "DOCKERFILE"`. In the service → Settings → Build, choose **Dockerfile** if the UI still shows Railpack.
+- **Railpack fallback:** root `main.py`, `Procfile`, `requirements.txt` (installs `.`), and deploy `startCommand` so prepare can detect a start command.
+
+Bind address is `0.0.0.0`; port from `$PORT`.
+
+Suggested env vars:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | HTTP listen port (Railway sets this) |
+| `STORE_PATH` | `/data/snapshots.jsonl` (in image) / `data/snapshots.jsonl` locally | Snapshot JSONL |
+| `SCENE` | first of `SCENES` | Default scene in UI |
+| `SCENES` | `1,2,…,11` | Scene list + poller targets |
+| `WINDOW_SECONDS` | `60` | Rolling window for ranking |
+| `ENABLE_POLLER` | `0` | `1` = background lifecycle poller thread |
+| `REFRESH_MODE` | `auto` | UI default: `auto` \| `5` \| `8` \| `10` \| `20` \| `30` \| `off` |
+| `MIN_INTERVAL` | `2` | Global throttle seconds |
+| `BASE_URL` | `https://api.j18.hk` | j18 API base |
+| `MIN_DELTA_I` | `100` | Min \|ΔI\| to list (trial-friendly) |
+| `MIN_DELTA_P` | `100` | Flag small Δ pool |
+
+Attach a **volume** at `/data` if you set `STORE_PATH=/data/snapshots.jsonl`, otherwise snapshots vanish on restart.
+
+```bash
+# local Docker smoke
+docker build -t cashflow .
+docker run --rm -p 8080:8080 -e PORT=8080 -e ENABLE_POLLER=0 cashflow
+```
+
+## CLI
+
+### Live poller → JSONL snapshots
+
+Polls `delay/timely.txt`, `rank_position/list_v1`, and `calculate/v1/odds` with lifecycle cadences:
+
+| Lifecycle | Cadence |
+| --- | --- |
+| OPEN (status 0) | 15–30s |
+| LATE / NEAR (1–2 / time_bar) | 5–10s |
+| AT_POST (status ≥5, not yet sealed) | 2–5s |
+| SEALED / CLOSED | skip attribution (sealed = ΔWIN≈0 for ≥3 frames after at_post; **not** type=5 alone) |
+
+```bash
+cashflow poll --store data/snapshots.jsonl --scenes 5,6,7 --max-polls 20
+# or dry-run without writing:
+cashflow poll --dry-run --max-polls 3 -v
+```
+
+### Leaderboard from store
+
+```bash
+# rolling 60s window (default)
+cashflow rank --store data/snapshots.jsonl --scene 5
+
+# last adjacent pair only
+cashflow rank --store data/snapshots.jsonl --scene 5 --window 0 --json
+```
+
+### Replay a snapshots JSONL
+
+```bash
+cashflow replay data/snapshots.jsonl --scene 5 --window 60
+```
+
+## Package layout
+
+```
+src/cashflow/
+  client.py        # j18 HTTP (urllib)
+  poller.py        # lifecycle-aware cadence
+  store.py         # JSONL snapshot store
+  parse.py         # odds / timely / rank parsers
+  lifecycle.py     # OPEN→…→SEALED→CLOSED
+  attribution.py   # WIN implied share → ΔI
+  leaderboard.py   # ranking + text/JSON
+  web.py           # single-page UI + $PORT server
+  cli.py
+Dockerfile         # Railway-friendly image
+railway.toml
+```
+
+## Notes
+
+- Step 1 attributes **WIN only** (`pool.WIN`); do not use `raceTotal*` as WIN delta.
+- Unit tests never call the live API.
+- Informal j18 endpoints; throttle ≥2s globally; single process.

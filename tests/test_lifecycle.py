@@ -1,0 +1,146 @@
+from cashflow.lifecycle import (
+    Lifecycle,
+    LifecycleInputs,
+    cadence_seconds,
+    classify_lifecycle,
+    next_stagnant_frames,
+    should_attribute,
+)
+
+
+def test_open_late_near_at_post_closed():
+    assert (
+        classify_lifecycle(LifecycleInputs(scene_num=7, scene_status=0)).value
+        == "OPEN"
+    )
+    assert (
+        classify_lifecycle(LifecycleInputs(scene_num=5, scene_status=1)).value
+        == "LATE"
+    )
+    assert (
+        classify_lifecycle(LifecycleInputs(scene_num=5, scene_status=2)).value
+        == "NEAR"
+    )
+    assert (
+        classify_lifecycle(LifecycleInputs(scene_num=5, scene_status=5)).value
+        == "AT_POST"
+    )
+    assert (
+        classify_lifecycle(LifecycleInputs(scene_num=5, scene_status=6)).value
+        == "CLOSED"
+    )
+
+
+def test_type5_alone_is_not_sealed():
+    life = classify_lifecycle(
+        LifecycleInputs(
+            scene_num=5,
+            scene_status=5,
+            stagnant_win_frames=0,
+            ever_at_post=True,
+        )
+    )
+    assert life == Lifecycle.AT_POST
+    assert should_attribute(life)
+
+
+def test_sealed_requires_stagnant_after_at_post():
+    life = classify_lifecycle(
+        LifecycleInputs(
+            scene_num=5,
+            scene_status=5,
+            stagnant_win_frames=3,
+            ever_at_post=True,
+        )
+    )
+    assert life == Lifecycle.SEALED
+    assert not should_attribute(life)
+
+
+def test_time_bar_near_without_status_2():
+    life = classify_lifecycle(
+        LifecycleInputs(
+            scene_num=5,
+            scene_status=1,
+            time_bar={"5": 1, "10": 1, "15": 1, "start": 1},
+        )
+    )
+    assert life == Lifecycle.NEAR
+
+
+def test_time_bar_start_alone_not_at_post():
+    life = classify_lifecycle(
+        LifecycleInputs(
+            scene_num=6,
+            scene_status=0,
+            time_bar={"start": 1, "30": 0},
+        )
+    )
+    assert life == Lifecycle.OPEN
+
+
+def test_result_scene_closes():
+    life = classify_lifecycle(
+        LifecycleInputs(scene_num=4, scene_status=5, result_scene=4)
+    )
+    assert life == Lifecycle.CLOSED
+
+
+def test_cadence_buckets():
+    assert 2 <= cadence_seconds(Lifecycle.AT_POST) <= 5
+    assert 5 <= cadence_seconds(Lifecycle.NEAR) <= 10
+    assert 15 <= cadence_seconds(Lifecycle.OPEN) <= 30
+
+
+def test_ui_refresh_defaults():
+    from cashflow.lifecycle import ui_refresh_seconds
+
+    assert ui_refresh_seconds(Lifecycle.OPEN) == 20
+    assert ui_refresh_seconds(Lifecycle.LATE) == 8
+    assert ui_refresh_seconds(Lifecycle.NEAR) == 8
+    assert ui_refresh_seconds(Lifecycle.AT_POST) == 3
+    assert ui_refresh_seconds(Lifecycle.SEALED) == 0
+    assert ui_refresh_seconds(Lifecycle.CLOSED) == 0
+
+
+def test_stagnant_counter():
+    assert next_stagnant_frames(100.0, 100.0, 0) == 1
+    assert next_stagnant_frames(100.0, 100.0, 2) == 3
+    assert next_stagnant_frames(100.0, 150.0, 2) == 0
+
+
+def test_monitor_scene5_transitions(load_fixture):
+    data = load_fixture("monitor-scene5-lifecycle.json")
+    stagnant = 0
+    prev_win = None
+    ever_at_post = False
+    seen = []
+    for poll in data["polls"]:
+        win = poll["pool_WIN"]
+        stagnant = next_stagnant_frames(prev_win, win, stagnant)
+        status = poll["scene_status"]
+        if status is not None and status >= 5:
+            ever_at_post = True
+        life = classify_lifecycle(
+            LifecycleInputs(
+                scene_num=5,
+                scene_status=status,
+                focus_scene=poll["focus_scene"],
+                focus_type=poll["focus_type"],
+                result_scene=poll["result_scene"],
+                time_bar=poll["time_bar"],
+                stagnant_win_frames=stagnant,
+                ever_at_post=ever_at_post,
+            )
+        )
+        if not seen or seen[-1] != life.value:
+            seen.append(life.value)
+        prev_win = win
+
+    # Expect progression through late/near/at_post then sealed then closed
+    assert "LATE" in seen or "NEAR" in seen
+    assert "AT_POST" in seen
+    assert "SEALED" in seen
+    assert "CLOSED" in seen
+    # Critical: AT_POST appears before SEALED (type=5 alone not sealed)
+    assert seen.index("AT_POST") < seen.index("SEALED")
