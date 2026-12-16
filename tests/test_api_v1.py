@@ -175,6 +175,16 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert replay["api_version"] == "v1"
         assert "cum" in replay or "cum_win" in replay
 
+        conn.request("GET", "/api/v1/history")
+        history = json.loads(conn.getresponse().read())
+        assert history["api_version"] == "v1"
+        assert 571 in history["date_ids"]
+
+        conn.request("GET", "/api/v1/ops")
+        ops = json.loads(conn.getresponse().read())
+        assert ops["api_version"] == "v1"
+        assert "events" in ops and "gaps" in ops
+
         # Legacy UI routes still work without a key
         conn.request("GET", "/api/leaderboard?scene=5&window=60")
         legacy = json.loads(conn.getresponse().read())

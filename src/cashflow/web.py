@@ -21,7 +21,9 @@ from .api import (
     scenes_payload,
     wrap_checkpoints,
     wrap_curves,
+    wrap_history,
     wrap_leaderboard,
+    wrap_ops,
     wrap_replay,
 )
 from .attribution import attribute_pla_delta, attribute_win_delta
@@ -42,6 +44,7 @@ from .leaderboard import (
     race_state_for,
 )
 from .lifecycle import ui_refresh_seconds
+from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .parse import parse_timely
 from .poller import Poller, PollerConfig
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
@@ -65,6 +68,7 @@ PAGE_HTML = """<!DOCTYPE html>
     --warn: #c9a227;
     --bad: #c45c5c;
     --line: #2a3542;
+    --focus: #5b8def;
   }
   * { box-sizing: border-box; }
   body {
@@ -76,27 +80,72 @@ PAGE_HTML = """<!DOCTYPE html>
       var(--bg);
     color: var(--text);
   }
-  main { max-width: 920px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-  h1 { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.02em; margin: 0 0 0.25rem; }
-  .sub { color: var(--muted); font-size: 0.95rem; margin-bottom: 1.25rem; }
-  .bar {
-    display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end;
-    margin-bottom: 1rem;
+  main { max-width: 960px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+  .top {
+    display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+    gap: 0.75rem 1rem; margin-bottom: 0.85rem;
   }
-  label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; color: var(--muted); }
-  select, button {
+  h1 { font-size: 1.55rem; font-weight: 700; letter-spacing: 0.02em; margin: 0; }
+  .sub { color: var(--muted); font-size: 0.9rem; margin: 0.2rem 0 0; }
+  .page-nav { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+  .page-nav button {
     font: inherit; border-radius: 6px; border: 1px solid var(--line);
-    background: var(--panel); color: var(--text); padding: 0.45rem 0.7rem;
+    background: var(--panel); color: var(--muted); padding: 0.4rem 0.75rem;
+    cursor: pointer; font-weight: 600;
   }
-  button {
+  .page-nav button.active {
+    background: var(--accent); color: #04140c; border-color: transparent;
+  }
+  .banner {
+    display: none; margin: 0 0 0.85rem; padding: 0.7rem 0.9rem;
+    border: 1px solid var(--line); border-radius: 6px; background: #18232e;
+    font-size: 0.95rem;
+  }
+  .banner.show { display: block; }
+  .banner.sealed { border-color: var(--warn); color: var(--warn); }
+  .banner.offday { border-color: var(--focus); color: var(--text); background: #152033; }
+  .banner.info { color: var(--text); }
+  .scene-nav {
+    display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.85rem;
+  }
+  .scene-nav button {
+    font: inherit; min-width: 2.6rem; padding: 0.4rem 0.55rem;
+    border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); cursor: pointer;
+    font-weight: 600; font-size: 0.85rem;
+  }
+  .scene-nav button .tag {
+    display: block; font-size: 0.65rem; font-weight: 500; color: var(--muted);
+    margin-top: 0.1rem;
+  }
+  .scene-nav button.active {
+    border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .scene-nav button.life-late, .scene-nav button.life-near, .scene-nav button.life-at_post {
+    border-color: var(--accent); color: var(--accent);
+  }
+  .scene-nav button.life-sealed, .scene-nav button.life-closed {
+    opacity: 0.72; color: var(--warn);
+  }
+  .scene-nav button.life-unknown { opacity: 0.55; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: end;
+    margin-bottom: 0.85rem;
+  }
+  label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.78rem; color: var(--muted); }
+  select, button.action {
+    font: inherit; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); padding: 0.42rem 0.7rem;
+  }
+  button.action {
     background: var(--accent); border-color: transparent; color: #04140c;
     font-weight: 600; cursor: pointer;
   }
-  button.secondary { background: var(--panel); color: var(--text); border-color: var(--line); }
-  button:disabled { opacity: 0.5; cursor: wait; }
+  button.action.secondary { background: var(--panel); color: var(--text); border-color: var(--line); }
+  button.action:disabled { opacity: 0.5; cursor: wait; }
   .meta {
-    display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem;
-    font-size: 0.85rem; color: var(--muted); margin-bottom: 0.75rem;
+    display: flex; flex-wrap: wrap; gap: 0.65rem 1.1rem;
+    font-size: 0.85rem; color: var(--muted); margin-bottom: 0.65rem;
   }
   .meta strong { color: var(--text); font-weight: 600; }
   .flags span {
@@ -107,134 +156,180 @@ PAGE_HTML = """<!DOCTYPE html>
     width: 100%; border-collapse: collapse; background: rgba(26,34,44,0.72);
     border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
   }
-  th, td { padding: 0.55rem 0.65rem; text-align: right; border-bottom: 1px solid var(--line); }
+  th, td { padding: 0.5rem 0.6rem; text-align: right; border-bottom: 1px solid var(--line); }
   th:nth-child(2), td:nth-child(2) { text-align: center; }
-  th { font-size: 0.75rem; color: var(--muted); font-weight: 600; background: #141b23; }
+  th { font-size: 0.72rem; color: var(--muted); font-weight: 600; background: #141b23; }
   tr:last-child td { border-bottom: none; }
   .conf-ok, .conf-high { color: var(--accent); }
   .conf-caution, .conf-drift { color: var(--warn); }
   .conf-low, .conf-stale { color: var(--bad); }
-  .empty, .err { color: var(--muted); padding: 1.5rem 0; }
+  .empty, .err { color: var(--muted); padding: 1.25rem 0; }
   .err { color: var(--bad); }
-  .banner {
-    display: none; margin: 0 0 0.85rem; padding: 0.65rem 0.85rem;
-    border: 1px solid var(--line); border-radius: 6px; background: #18232e;
-    font-size: 0.9rem;
-  }
-  .banner.show { display: block; }
-  .banner.sealed { border-color: var(--warn); color: var(--warn); }
-  .banner.info { color: var(--text); }
   .short { color: var(--accent); font-size: 0.75rem; }
-  .curve-panel {
-    margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line);
+  .panel {
+    margin-top: 1.15rem; padding-top: 0.95rem; border-top: 1px solid var(--line);
   }
-  .curve-panel h2 {
-    font-size: 1.05rem; font-weight: 600; margin: 0 0 0.35rem;
-  }
-  .curve-panel .hint { color: var(--muted); font-size: 0.8rem; margin: 0 0 0.75rem; }
+  .panel h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.3rem; }
+  .panel .hint { color: var(--muted); font-size: 0.78rem; margin: 0 0 0.7rem; }
   .curve-tools {
-    display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center;
-    margin-bottom: 0.6rem;
+    display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center;
+    margin-bottom: 0.55rem;
   }
   .curve-tools label.inline {
     flex-direction: row; align-items: center; gap: 0.4rem; font-size: 0.85rem;
   }
   .curve-tools input[type="range"] { width: min(420px, 70vw); accent-color: var(--accent); }
-  #curveCanvas {
+  #curveCanvas, #histCurveCanvas {
     width: 100%; height: 220px; display: block;
     background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
   }
   .legend {
     display: flex; flex-wrap: wrap; gap: 0.55rem 1rem;
-    margin-top: 0.55rem; font-size: 0.8rem; color: var(--muted);
+    margin-top: 0.5rem; font-size: 0.78rem; color: var(--muted);
   }
   .legend i {
     display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px;
     margin-right: 0.3rem; vertical-align: -0.05rem;
   }
-  #replayBoard { margin-top: 0.75rem; }
-  .cp-panel {
-    margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line);
-  }
-  .cp-panel h2 {
-    font-size: 1.05rem; font-weight: 600; margin: 0 0 0.35rem;
-  }
-  .cp-panel .hint { color: var(--muted); font-size: 0.8rem; margin: 0 0 0.75rem; }
-  .cp-tabs {
-    display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.75rem;
-  }
+  .cp-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.7rem; }
   .cp-tabs button {
     background: var(--panel); color: var(--muted); border: 1px solid var(--line);
-    font-weight: 500; padding: 0.35rem 0.55rem; font-size: 0.8rem;
+    font: inherit; font-weight: 500; padding: 0.32rem 0.5rem; font-size: 0.78rem;
+    border-radius: 6px; cursor: pointer;
   }
   .cp-tabs button.active {
     background: var(--accent); color: #04140c; border-color: transparent; font-weight: 700;
   }
-  .cp-meta { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.55rem; }
-  footer { margin-top: 1rem; font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
+  .cp-meta { font-size: 0.78rem; color: var(--muted); margin-bottom: 0.5rem; }
+  .view[hidden] { display: none !important; }
+  .ops-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 0.55rem; margin-bottom: 1rem;
+  }
+  .ops-card {
+    background: rgba(26,34,44,0.85); border: 1px solid var(--line);
+    border-radius: 8px; padding: 0.65rem 0.75rem;
+  }
+  .ops-card .k { font-size: 0.72rem; color: var(--muted); }
+  .ops-card .v { font-size: 1.05rem; font-weight: 700; margin-top: 0.2rem; }
+  .day-nav { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.85rem; }
+  .day-nav button {
+    font: inherit; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); padding: 0.4rem 0.65rem;
+    cursor: pointer; font-size: 0.82rem;
+  }
+  .day-nav button.active {
+    background: var(--focus); color: #071018; border-color: transparent; font-weight: 700;
+  }
+  footer { margin-top: 1rem; font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
+  .mono { font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
 <main>
-  <h1>臨場大額流入</h1>
-  <p class="sub">ΔWIN＋ΔPLA 合計排名 · WIN／PLA 曲線分開比較 · 非官方每馬投注額</p>
-  <div id="banner" class="banner"></div>
-  <div class="bar">
-    <label>場次
-      <select id="scene"></select>
-    </label>
-    <label>視窗（秒）
-      <select id="window">
-        <option value="60" selected>60</option>
-        <option value="120">120</option>
-        <option value="180">180</option>
-        <option value="0">相鄰幀</option>
-      </select>
-    </label>
-    <label>自動刷新
-      <select id="refreshMode">
-        <option value="auto">自動（依 lifecycle）</option>
-        <option value="5">臨場 5s</option>
-        <option value="8">臨場 8s</option>
-        <option value="10">臨場 10s</option>
-        <option value="20">一般 20s</option>
-        <option value="30">慢 30s</option>
-        <option value="off">Off</option>
-      </select>
-    </label>
-    <button type="button" id="reload">重新載入</button>
-    <button type="button" class="secondary" id="refresh">Live 刷新</button>
-  </div>
-  <div class="meta" id="meta"></div>
-  <div class="flags" id="flags"></div>
-  <div id="board"><p class="empty">載入中…</p></div>
-  <section class="curve-panel" id="curvePanel">
-    <h2>臨場累積流入曲線</h2>
-    <p class="hint">晚窗 ΔWIN（實線）／ΔPLA（虛線）分開顯示 · 近開跑較密 · 封盤後可重播</p>
-    <div class="curve-tools">
-      <label class="inline"><input type="checkbox" id="replayMode"/> 重播模式</label>
-      <label class="inline">時間軸
-        <input type="range" id="replayScrub" min="0" max="0" value="0" disabled/>
-      </label>
-      <span id="replayTime" class="hint"></span>
+  <div class="top">
+    <div>
+      <h1>臨場大額流入</h1>
+      <p class="sub">ΔWIN＋ΔPLA 合計排名 · WIN／PLA 曲線分開比較</p>
     </div>
-    <canvas id="curveCanvas" width="900" height="220"></canvas>
-    <div class="legend" id="curveLegend"></div>
-    <div id="replayBoard"></div>
+    <nav class="page-nav" id="pageNav" aria-label="頁面">
+      <button type="button" data-page="live" class="active">臨場</button>
+      <button type="button" data-page="history">歷史</button>
+      <button type="button" data-page="ops">運維</button>
+    </nav>
+  </div>
+
+  <section class="view" id="view-live">
+    <div id="banner" class="banner"></div>
+    <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
+    <div class="bar">
+      <label>視窗（秒）
+        <select id="window">
+          <option value="60" selected>60</option>
+          <option value="120">120</option>
+          <option value="180">180</option>
+          <option value="0">相鄰幀</option>
+        </select>
+      </label>
+      <label>自動刷新
+        <select id="refreshMode">
+          <option value="auto">自動</option>
+          <option value="8">8s</option>
+          <option value="20">20s</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      <button type="button" class="action" id="reload">重新載入</button>
+    </div>
+    <div class="meta" id="meta"></div>
+    <div class="flags" id="flags"></div>
+    <div id="board"><p class="empty">載入中…</p></div>
+    <section class="panel" id="curvePanel">
+      <h2>臨場累積流入曲線</h2>
+      <p class="hint">ΔWIN 實線 · ΔPLA 虛線 · 封盤後可重播</p>
+      <div class="curve-tools">
+        <label class="inline"><input type="checkbox" id="replayMode"/> 重播</label>
+        <label class="inline">時間軸
+          <input type="range" id="replayScrub" min="0" max="0" value="0" disabled/>
+        </label>
+        <span id="replayTime" class="hint"></span>
+      </div>
+      <canvas id="curveCanvas" width="900" height="220"></canvas>
+      <div class="legend" id="curveLegend"></div>
+      <div id="replayBoard"></div>
+    </section>
+    <section class="panel" id="checkpointPanel">
+      <h2>檢查點排行榜</h2>
+      <p class="hint">T-30…T-1／封盤</p>
+      <div class="cp-tabs" id="cpTabs"></div>
+      <div class="cp-meta" id="cpMeta"></div>
+      <div id="cpBoard"><p class="empty">載入中…</p></div>
+    </section>
   </section>
-  <section class="cp-panel" id="checkpointPanel">
-    <h2>檢查點排行榜</h2>
-    <p class="hint">T-30…T-1／封盤 · 最近樣本（不標 missed）· 與曲線同開跑軸、獨立小 JSON</p>
-    <div class="cp-tabs" id="cpTabs"></div>
-    <div class="cp-meta" id="cpMeta"></div>
-    <div id="cpBoard"><p class="empty">載入中…</p></div>
+
+  <section class="view" id="view-history" hidden>
+    <p class="hint" id="histHint">保留約 10 個賽馬日的曲線與數字</p>
+    <div class="day-nav" id="dayNav"></div>
+    <div class="scene-nav" id="histSceneNav"></div>
+    <div class="meta" id="histMeta"></div>
+    <section class="panel">
+      <h2>歷史曲線</h2>
+      <canvas id="histCurveCanvas" width="900" height="220"></canvas>
+      <div class="legend" id="histCurveLegend"></div>
+    </section>
+    <section class="panel">
+      <h2>歷史檢查點／數字</h2>
+      <div class="cp-tabs" id="histCpTabs"></div>
+      <div class="cp-meta" id="histCpMeta"></div>
+      <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
+    </section>
   </section>
+
+  <section class="view" id="view-ops" hidden>
+    <p class="hint">輪詢失誤、間隔缺口與錯誤事件（供協調／代理覆盤，非消費端資訊）</p>
+    <div class="ops-grid" id="opsCards"></div>
+    <section class="panel">
+      <h2>臨場間隔缺口</h2>
+      <div id="opsGaps"><p class="empty">載入中…</p></div>
+    </section>
+    <section class="panel">
+      <h2>最近事件</h2>
+      <div id="opsEvents"><p class="empty">載入中…</p></div>
+    </section>
+    <button type="button" class="action secondary" id="opsReload">刷新運維</button>
+  </section>
+
   <footer id="disclaimer"></footer>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
 const CURVE_COLORS = ['#3d9a6a','#5b8def','#c9a227','#c45c5c','#9b7bde','#2aa8a0'];
+const LIFE_ZH = {
+  OPEN: '開盤', LATE: '臨場', NEAR: '近開', AT_POST: '開跑',
+  SEALED: '封盤', CLOSED: '完賽', SKIP: '—'
+};
 const state = {
+  page: 'live',
   pollerRunning: false,
   lifecycle: null,
   suggestedSec: 20,
@@ -244,72 +339,30 @@ const state = {
   armedSec: null,
   busy: false,
   cfg: null,
+  scene: null,
+  scenesStatus: [],
   lastJumpedFrom: null,
   curve: null,
   replayIndex: null,
   checkpoints: null,
   cpLabel: null,
+  histDateId: null,
+  histScene: null,
+  histCurve: null,
+  histCheckpoints: null,
+  histCpLabel: null,
 };
 
 function qsParam(name) {
   return new URLSearchParams(location.search).get(name);
 }
-
-async function boot() {
-  const cfg = await (await fetch('/api/config')).json();
-  state.cfg = cfg;
-  state.pollerRunning = !!cfg.poller_running;
-  const sel = $('scene');
-  sel.innerHTML = '';
-  (cfg.scenes || []).forEach((n) => {
-    const o = document.createElement('option');
-    o.value = n; o.textContent = '第 ' + n + ' 場';
-    if (n === cfg.default_scene) o.selected = true;
-    sel.appendChild(o);
+function setQs(patch) {
+  const u = new URL(location.href);
+  Object.entries(patch).forEach(([k, v]) => {
+    if (v == null || v === '') u.searchParams.delete(k);
+    else u.searchParams.set(k, String(v));
   });
-  if (cfg.default_window != null) $('window').value = String(cfg.default_window);
-  const qScene = qsParam('scene');
-  if (qScene) sel.value = qScene;
-  const qWin = qsParam('window');
-  if (qWin != null) $('window').value = qWin;
-  const qRefresh = qsParam('refresh') || cfg.default_refresh_mode || 'auto';
-  if ([...$('refreshMode').options].some((o) => o.value === qRefresh)) {
-    $('refreshMode').value = qRefresh;
-  }
-  sel.addEventListener('change', () => { load(false).then(armTimer); });
-  $('window').addEventListener('change', () => { load(false).then(armTimer); });
-  $('refreshMode').addEventListener('change', () => { armTimer(); });
-  $('reload').addEventListener('click', () => load(false));
-  $('refresh').addEventListener('click', () => load(true));
-  $('replayMode').addEventListener('change', () => {
-    const on = $('replayMode').checked;
-    $('replayScrub').disabled = !on || !(state.curve && state.curve.points && state.curve.points.length);
-    if (on) {
-      armTimer(); // pause-ish via sealed handling + skip jump
-      if (state.curve && state.curve.points) {
-        const last = state.curve.points.length - 1;
-        $('replayScrub').value = String(last);
-        scrubReplay(last);
-      }
-    } else {
-      state.replayIndex = null;
-      drawCurve(state.curve, null);
-      $('replayBoard').innerHTML = '';
-      $('replayTime').textContent = '';
-      armTimer();
-    }
-  });
-  $('replayScrub').addEventListener('input', () => {
-    scrubReplay(Number($('replayScrub').value));
-  });
-  $('cpTabs').addEventListener('click', (ev) => {
-    const btn = ev.target.closest('button[data-label]');
-    if (!btn) return;
-    state.cpLabel = btn.getAttribute('data-label');
-    renderCheckpoints();
-  });
-  await load(false);
-  armTimer();
+  history.replaceState(null, '', u.pathname + u.search);
 }
 
 function fmt(n) {
@@ -319,6 +372,147 @@ function fmt(n) {
 function pct(n) {
   if (n == null) return '—';
   return (n * 100).toFixed(1) + '%';
+}
+function shortTime(iso) {
+  if (!iso) return '—';
+  const m = String(iso).match(/T(\\d{2}:\\d{2}:\\d{2})/);
+  return m ? m[1] : iso;
+}
+function lifeZh(life) {
+  if (!life) return '—';
+  return LIFE_ZH[life] || life;
+}
+function cumWin(p, h) {
+  if (p.cum_win && p.cum_win[h] != null) return p.cum_win[h];
+  return (p.cum && p.cum[h]) || 0;
+}
+function cumPla(p, h) {
+  return (p.cum_pla && p.cum_pla[h]) || 0;
+}
+
+function showBanner(text, kind) {
+  const el = $('banner');
+  if (!text) { el.className = 'banner'; el.textContent = ''; return; }
+  el.className = 'banner show ' + (kind || 'info');
+  el.textContent = text;
+}
+
+function setPage(page) {
+  state.page = page;
+  ['live', 'history', 'ops'].forEach((p) => {
+    $('view-' + p).hidden = p !== page;
+  });
+  [...$('pageNav').querySelectorAll('button')].forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-page') === page);
+  });
+  setQs({ page: page === 'live' ? null : page });
+  if (page === 'history') loadHistory();
+  if (page === 'ops') loadOps();
+  if (page === 'live') armTimer();
+  else if (state.timer) { clearInterval(state.timer); state.timer = null; }
+}
+
+function renderSceneNav(targetId, scenes, selected, onPick, statusRows) {
+  const el = $(targetId);
+  const by = {};
+  (statusRows || []).forEach((s) => { by[s.scene_num] = s; });
+  el.innerHTML = scenes.map((n) => {
+    const st = by[n] || {};
+    const life = st.lifecycle;
+    const cls = [
+      Number(n) === Number(selected) ? 'active' : '',
+      life ? ('life-' + String(life).toLowerCase()) : (st.race_state === 'unknown' ? 'life-unknown' : ''),
+    ].filter(Boolean).join(' ');
+    let tag = lifeZh(life);
+    if (st.sealed || life === 'SEALED') tag = '封盤';
+    if (!life && st.race_state === 'unknown') tag = '—';
+    return '<button type="button" data-scene="' + n + '" class="' + cls + '">'
+      + n + '<span class="tag">' + tag + '</span></button>';
+  }).join('');
+  el.onclick = (ev) => {
+    const btn = ev.target.closest('button[data-scene]');
+    if (!btn) return;
+    onPick(Number(btn.getAttribute('data-scene')));
+  };
+}
+
+async function boot() {
+  const cfg = await (await fetch('/api/config')).json();
+  state.cfg = cfg;
+  state.pollerRunning = !!cfg.poller_running;
+  state.meetingActive = cfg.meeting_active !== false;
+  state.scene = Number(qsParam('scene') || cfg.default_scene || (cfg.scenes || [1])[0]);
+  if (cfg.default_window != null) $('window').value = String(cfg.default_window);
+  const qWin = qsParam('window');
+  if (qWin != null) $('window').value = qWin;
+  const qRefresh = qsParam('refresh') || cfg.default_refresh_mode || 'auto';
+  if ([...$('refreshMode').options].some((o) => o.value === qRefresh)) {
+    $('refreshMode').value = qRefresh;
+  }
+  $('pageNav').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-page]');
+    if (btn) setPage(btn.getAttribute('data-page'));
+  });
+  $('window').addEventListener('change', () => { load(false).then(armTimer); });
+  $('refreshMode').addEventListener('change', () => { armTimer(); });
+  $('reload').addEventListener('click', () => load(false));
+  $('opsReload').addEventListener('click', () => loadOps());
+  $('replayMode').addEventListener('change', () => {
+    const on = $('replayMode').checked;
+    $('replayScrub').disabled = !on || !(state.curve && state.curve.points && state.curve.points.length);
+    if (on) {
+      armTimer();
+      if (state.curve && state.curve.points) {
+        const last = state.curve.points.length - 1;
+        $('replayScrub').value = String(last);
+        scrubReplay(last);
+      }
+    } else {
+      state.replayIndex = null;
+      drawCurve('curveCanvas', 'curveLegend', state.curve, null);
+      $('replayBoard').innerHTML = '';
+      $('replayTime').textContent = '';
+      armTimer();
+    }
+  });
+  $('replayScrub').addEventListener('input', () => scrubReplay(Number($('replayScrub').value)));
+  $('cpTabs').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-label]');
+    if (!btn) return;
+    state.cpLabel = btn.getAttribute('data-label');
+    renderCheckpoints('cpTabs', 'cpMeta', 'cpBoard', state.checkpoints, state.cpLabel, (l) => { state.cpLabel = l; });
+  });
+  $('histCpTabs').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-label]');
+    if (!btn) return;
+    state.histCpLabel = btn.getAttribute('data-label');
+    renderCheckpoints('histCpTabs', 'histCpMeta', 'histCpBoard', state.histCheckpoints, state.histCpLabel, (l) => { state.histCpLabel = l; });
+  });
+
+  const page = qsParam('page') || 'live';
+  if (page === 'history' || page === 'ops') setPage(page);
+  else {
+    await refreshSceneStatus();
+    await load(false);
+    armTimer();
+  }
+}
+
+async function refreshSceneStatus() {
+  try {
+    const data = await (await fetch('/api/scenes')).json();
+    state.scenesStatus = data.scenes || [];
+    if (data.meeting_active != null) state.meetingActive = !!data.meeting_active;
+  } catch (e) {
+    state.scenesStatus = [];
+  }
+  const scenes = (state.cfg && state.cfg.scenes) || state.scenesStatus.map((s) => s.scene_num);
+  renderSceneNav('sceneNav', scenes, state.scene, (n) => {
+    state.scene = n;
+    state.lastJumpedFrom = null;
+    setQs({ scene: n });
+    load(false).then(armTimer);
+  }, state.scenesStatus);
 }
 
 function effectiveIntervalSec() {
@@ -336,74 +530,47 @@ function effectiveIntervalSec() {
 }
 
 function armTimer() {
-  if (state.timer) {
-    clearInterval(state.timer);
-    state.timer = null;
-  }
+  if (state.timer) { clearInterval(state.timer); state.timer = null; }
+  if (state.page !== 'live') return;
   const sec = effectiveIntervalSec();
   state.armedSec = sec;
-  updateMetaRefreshHint();
   if (sec <= 0) return;
   state.timer = setInterval(() => { tick(); }, sec * 1000);
 }
 
 async function tick() {
-  if (state.busy) return;
+  if (state.busy || state.page !== 'live') return;
   if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
     await maybeJumpScene();
     armTimer();
     return;
   }
-  // Prefer store reload when background poller already fills JSONL; else live once.
   const useLive = !state.pollerRunning && state.allowLive !== false;
   await load(useLive);
   const next = effectiveIntervalSec();
   if (next !== state.armedSec) armTimer();
 }
 
-function showBanner(text, kind) {
-  const el = $('banner');
-  if (!text) {
-    el.className = 'banner';
-    el.textContent = '';
-    return;
-  }
-  el.className = 'banner show ' + (kind || 'info');
-  el.textContent = text;
-}
-
-async function fetchScenesStatus() {
-  const res = await fetch('/api/scenes');
-  if (!res.ok) return null;
-  return res.json();
-}
-
 async function pickNextActiveScene(current) {
   const cur = Number(current);
   let data;
-  try {
-    data = await fetchScenesStatus();
-  } catch (e) {
-    return null;
-  }
+  try { data = await (await fetch('/api/scenes')).json(); }
+  catch (e) { return null; }
   if (!data || !Array.isArray(data.scenes)) return null;
+  state.scenesStatus = data.scenes;
   const isActive = (s) =>
-    s.race_state === 'open' ||
-    ['OPEN', 'LATE', 'NEAR', 'AT_POST'].includes(s.lifecycle);
+    s.race_state === 'open' || ['OPEN', 'LATE', 'NEAR', 'AT_POST'].includes(s.lifecycle);
   const isDead = (s) =>
     s.race_state === 'sealed' || s.race_state === 'finished' ||
     s.lifecycle === 'SEALED' || s.lifecycle === 'CLOSED';
   const active = data.scenes.filter(isActive);
-  // Prefer next higher scene still open / 臨場
   const after = active.filter((s) => Number(s.scene_num) > cur)
     .sort((a, b) => a.scene_num - b.scene_num);
   if (after.length) return after[0].scene_num;
-  // Timely focus (even if store has no snaps yet for that scene)
   if (data.focus_scene != null && Number(data.focus_scene) !== cur) {
     const f = data.scenes.find((s) => Number(s.scene_num) === Number(data.focus_scene));
     if (!f || !isDead(f)) return Number(data.focus_scene);
   }
-  // Next scene number after current that is not dead (may be unknown → Live seed)
   const ordered = data.scenes
     .filter((s) => Number(s.scene_num) > cur && !isDead(s))
     .sort((a, b) => a.scene_num - b.scene_num);
@@ -413,35 +580,23 @@ async function pickNextActiveScene(current) {
 }
 
 async function maybeJumpScene() {
-  if ($('replayMode') && $('replayMode').checked) return; // stay for post-race scrub
-  const cur = $('scene').value;
+  if ($('replayMode') && $('replayMode').checked) return;
+  const cur = state.scene;
   if (state.lastJumpedFrom === cur) return;
   const next = await pickNextActiveScene(cur);
-  if (next == null || String(next) === String(cur)) return;
+  if (next == null || Number(next) === Number(cur)) return;
   state.lastJumpedFrom = cur;
-  $('scene').value = String(next);
+  state.scene = next;
+  setQs({ scene: next });
   showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
+  await refreshSceneStatus();
   await load(true);
   armTimer();
 }
 
-function shortTime(iso) {
-  if (!iso) return '—';
-  const m = String(iso).match(/T(\\d{2}:\\d{2}:\\d{2})/);
-  return m ? m[1] : iso;
-}
-
-function cumWin(p, h) {
-  if (p.cum_win && p.cum_win[h] != null) return p.cum_win[h];
-  return (p.cum && p.cum[h]) || 0;
-}
-function cumPla(p, h) {
-  return (p.cum_pla && p.cum_pla[h]) || 0;
-}
-
-function drawCurve(series, scrubIndex) {
-  const canvas = $('curveCanvas');
-  const legend = $('curveLegend');
+function drawCurve(canvasId, legendId, series, scrubIndex) {
+  const canvas = $(canvasId);
+  const legend = $(legendId);
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
@@ -460,13 +615,10 @@ function drawCurve(series, scrubIndex) {
   const t0 = times[0], t1 = times[times.length - 1] || t0 + 1;
   let yMax = 1;
   horses.forEach((h) => {
-    pts.forEach((p) => {
-      yMax = Math.max(yMax, cumWin(p, h), cumPla(p, h));
-    });
+    pts.forEach((p) => { yMax = Math.max(yMax, cumWin(p, h), cumPla(p, h)); });
   });
   const xAt = (i) => pad.l + ((times[i] - t0) / Math.max(1, t1 - t0)) * (W - pad.l - pad.r);
   const yAt = (v) => pad.t + (1 - v / yMax) * (H - pad.t - pad.b);
-
   ctx.strokeStyle = '#2a3542';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -480,7 +632,6 @@ function drawCurve(series, scrubIndex) {
   ctx.fillText('0', 8, H - pad.b);
   ctx.fillText(shortTime(pts[0].t), pad.l, H - 8);
   ctx.fillText(shortTime(pts[pts.length - 1].t), W - pad.r - 48, H - 8);
-
   function strokeSeries(getter, dashed) {
     horses.forEach((h, hi) => {
       const color = CURVE_COLORS[hi % CURVE_COLORS.length];
@@ -505,7 +656,6 @@ function drawCurve(series, scrubIndex) {
       + ' WIN</span><span style="opacity:.85"><i style="background:' + color
       + ';outline:1px dashed ' + color + '"></i>馬 ' + h + ' PLA</span>';
   });
-
   if (scrubIndex != null && scrubIndex >= 0 && scrubIndex < pts.length) {
     const x = xAt(scrubIndex);
     ctx.strokeStyle = '#e8eef4';
@@ -519,7 +669,7 @@ function drawCurve(series, scrubIndex) {
 }
 
 async function loadCurve() {
-  const scene = $('scene').value;
+  const scene = state.scene;
   try {
     const res = await fetch('/api/curves?scene=' + encodeURIComponent(scene));
     const data = await res.json();
@@ -530,30 +680,28 @@ async function loadCurve() {
     if (!$('replayMode').checked) {
       $('replayScrub').disabled = true;
       state.replayIndex = null;
-      drawCurve(state.curve, null);
+      drawCurve('curveCanvas', 'curveLegend', state.curve, null);
       $('replayBoard').innerHTML = '';
       $('replayTime').textContent = state.curve
         ? ('點數 ' + n + (state.curve.sealed ? ' · 已封盤可重播' : ''))
         : '';
     } else {
       $('replayScrub').disabled = n < 1;
-      const idx = n ? Number($('replayScrub').value) : 0;
-      scrubReplay(idx);
+      scrubReplay(n ? Number($('replayScrub').value) : 0);
     }
   } catch (e) {
     state.curve = null;
-    drawCurve(null, null);
+    drawCurve('curveCanvas', 'curveLegend', null, null);
     $('replayTime').textContent = '';
   }
 }
 
 async function scrubReplay(index) {
   state.replayIndex = index;
-  drawCurve(state.curve, index);
-  const scene = $('scene').value;
+  drawCurve('curveCanvas', 'curveLegend', state.curve, index);
   try {
     const res = await fetch(
-      '/api/replay?scene=' + encodeURIComponent(scene) + '&index=' + encodeURIComponent(index)
+      '/api/replay?scene=' + encodeURIComponent(state.scene) + '&index=' + encodeURIComponent(index)
     );
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
@@ -578,9 +726,8 @@ async function scrubReplay(index) {
 }
 
 async function loadCheckpoints() {
-  const scene = $('scene').value;
   try {
-    const res = await fetch('/api/checkpoints?scene=' + encodeURIComponent(scene));
+    const res = await fetch('/api/checkpoints?scene=' + encodeURIComponent(state.scene));
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
     state.checkpoints = data.board || null;
@@ -589,10 +736,8 @@ async function loadCheckpoints() {
       if (!state.cpLabel || !labels.includes(state.cpLabel)) {
         state.cpLabel = labels.includes('SEALED') ? 'SEALED' : labels[labels.length - 1];
       }
-    } else {
-      state.cpLabel = null;
-    }
-    renderCheckpoints();
+    } else state.cpLabel = null;
+    renderCheckpoints('cpTabs', 'cpMeta', 'cpBoard', state.checkpoints, state.cpLabel, (l) => { state.cpLabel = l; });
   } catch (e) {
     state.checkpoints = null;
     $('cpTabs').innerHTML = '';
@@ -601,11 +746,10 @@ async function loadCheckpoints() {
   }
 }
 
-function renderCheckpoints() {
-  const board = state.checkpoints;
-  const tabs = $('cpTabs');
-  const meta = $('cpMeta');
-  const box = $('cpBoard');
+function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabel) {
+  const tabs = $(tabsId);
+  const meta = $(metaId);
+  const box = $(boardId);
   if (!board || !board.frames || !board.frames.length) {
     tabs.innerHTML = '';
     meta.textContent = '';
@@ -613,23 +757,18 @@ function renderCheckpoints() {
     return;
   }
   tabs.innerHTML = board.frames.map((f) => {
-    const active = f.label === state.cpLabel ? ' active' : '';
+    const active = f.label === selectedLabel ? ' active' : '';
     const labelText = f.label === 'SEALED' ? '封盤' : f.label;
     return '<button type="button" class="' + active.trim() + '" data-label="'
       + f.label + '">' + labelText + '</button>';
   }).join('');
-  const frame = board.frames.find((f) => f.label === state.cpLabel) || board.frames[board.frames.length - 1];
+  const frame = board.frames.find((f) => f.label === selectedLabel) || board.frames[board.frames.length - 1];
   const off = frame.offset_sec != null
     ? ('偏移 ' + (frame.offset_sec >= 0 ? '+' : '') + Number(frame.offset_sec).toFixed(0) + 's')
     : '';
-  const tol = frame.tolerance_sec != null ? ('容差 ±' + frame.tolerance_sec + 's') : '';
-  const qual = frame.within_tolerance === false ? '（超出容差仍取最近）' : '';
   meta.textContent = [
     '實際時間 ' + shortTime(frame.t),
-    '目標 ' + shortTime(frame.target_t),
-    frame.sample_method || '',
     off,
-    tol + qual,
     'ΔP ' + fmt(frame.delta_pool),
   ].filter(Boolean).join(' · ');
   const rows = frame.leaderboard || [];
@@ -637,35 +776,31 @@ function renderCheckpoints() {
     box.innerHTML = '<p class="empty">此檢查點尚無正流入</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔ΔP</th><th>賠率</th><th>信心</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔ΔP</th><th>賠率</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
       + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
       + '</td><td>' + fmt(e.delta_pla) + '</td><td>' + pct(e.share_of_delta_pool)
-      + '</td><td>' + (e.odds != null ? e.odds : '—')
-      + '</td><td class="conf-' + (e.confidence || '') + '">' + (e.confidence || '—')
-      + '</td></tr>';
+      + '</td><td>' + (e.odds != null ? e.odds : '—') + '</td></tr>';
   });
   html += '</tbody></table>';
   box.innerHTML = html;
 }
 
 async function load(live) {
-  const scene = $('scene').value;
+  const scene = state.scene;
   const windowSec = $('window').value;
   state.busy = true;
   $('reload').disabled = true;
-  $('refresh').disabled = true;
   try {
+    await refreshSceneStatus();
     let data;
     if (live === true) {
       const url = '/api/refresh?scene=' + encodeURIComponent(scene)
         + '&window=' + encodeURIComponent(windowSec);
       const res = await fetch(url, { method: 'POST' });
       data = await res.json();
-      // Soft success paths return 200 with race_state/message even on fetch issues
       if (!res.ok) {
-        // Fall back to store before flashing Fail
         const fallback = await fetch(
           '/api/leaderboard?scene=' + encodeURIComponent(scene)
           + '&window=' + encodeURIComponent(windowSec)
@@ -679,9 +814,10 @@ async function load(live) {
         }
       }
     } else {
-      const url = '/api/leaderboard?scene=' + encodeURIComponent(scene)
-        + '&window=' + encodeURIComponent(windowSec);
-      const res = await fetch(url);
+      const res = await fetch(
+        '/api/leaderboard?scene=' + encodeURIComponent(scene)
+        + '&window=' + encodeURIComponent(windowSec)
+      );
       data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
     }
@@ -690,7 +826,6 @@ async function load(live) {
     await loadCheckpoints();
     if (data.race_state === 'sealed' || data.race_state === 'finished'
         || data.lifecycle === 'SEALED' || data.lifecycle === 'CLOSED') {
-      // Offer replay when sealed; auto-enable checkbox hint via scrub enable
       if (state.curve && state.curve.points && state.curve.points.length) {
         $('replayScrub').disabled = !$('replayMode').checked;
       }
@@ -699,10 +834,12 @@ async function load(live) {
       state.lastJumpedFrom = null;
     }
   } catch (e) {
-    // Never leave a raw Fail if we can show sealed from last known state
     if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
-      showBanner('已開賽／已封盤（已暫停 Live）', 'sealed');
-      $('board').innerHTML = '<p class="empty">本場已封盤，彩池靜止。可切換下一場。</p>';
+      showBanner('已開賽／已封盤（已暫停自動刷新）', 'sealed');
+      $('board').innerHTML = '<p class="empty">本場已封盤，彩池靜止。可點上方場次切換。</p>';
+    } else if (state.meetingActive === false) {
+      showBanner('休市／非賽馬日 — Live 已暫停。可到「歷史」查看保留賽馬日。', 'offday');
+      $('board').innerHTML = '<p class="empty">休市中，無即時榜面。</p>';
     } else {
       showBanner(null);
       $('board').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
@@ -712,76 +849,51 @@ async function load(live) {
   } finally {
     state.busy = false;
     $('reload').disabled = false;
-    $('refresh').disabled = false;
   }
 }
 
-function updateMetaRefreshHint() {
-  const el = $('meta');
-  if (!el) return;
-}
-
 function render(data) {
-  // API payload is flat: { lifecycle, delta_pool, window, leaderboard: [...] }
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
   state.lifecycle = data.lifecycle || null;
   state.suggestedSec = data.suggested_refresh_sec != null
-    ? data.suggested_refresh_sec
-    : state.suggestedSec;
+    ? data.suggested_refresh_sec : state.suggestedSec;
   state.meetingActive = data.meeting_active !== false;
   state.allowLive = data.allow_live_refresh !== false && state.meetingActive;
   if (data.poller_running != null) state.pollerRunning = !!data.poller_running;
 
   if (state.meetingActive === false) {
-    showBanner(data.message || '非賽馬日／休市（已暫停 Live）', 'info');
+    showBanner(data.message || '休市／非賽馬日 — 自動刷新已暫停。可到「歷史」查看過去賽馬日。', 'offday');
   } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
-    showBanner(data.message || '已開賽／已封盤（彩池已靜止，已暫停 Live）', 'sealed');
+    showBanner(data.message || '已開賽／已封盤（彩池已靜止）', 'sealed');
   } else if (data.race_state === 'finished' || data.lifecycle === 'CLOSED') {
     showBanner(data.message || '已完賽', 'sealed');
-  } else if (data.message && data.skipped_live) {
-    showBanner(data.message, 'info');
-  } else if (data.fetch_note && data.message) {
+  } else if (data.message && (data.skipped_live || data.fetch_note)) {
     showBanner(data.message, 'info');
   } else if (!(state.lastJumpedFrom && $('banner').classList.contains('show'))) {
     showBanner(null);
   }
 
-  const mode = $('refreshMode').value;
-  const armed = effectiveIntervalSec();
-  let refreshLabel = 'Off';
-  if (mode === 'off') refreshLabel = 'Off';
-  else if (state.meetingActive === false) refreshLabel = 'Off (休市)';
-  else if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED')
-    refreshLabel = 'paused (' + (state.lifecycle === 'SEALED' ? '封盤' : (state.lifecycle || '')) + ')';
-  else if (mode === 'auto')
-    refreshLabel = 'auto ' + armed + 's';
-  else
-    refreshLabel = armed + 's';
-
-  const winKind = (data.window && data.window.kind) || '—';
-  const lifeLabel = data.lifecycle === 'SEALED' ? '封盤' : (data.lifecycle || '—');
+  const lifeLabel = lifeZh(data.lifecycle);
   $('meta').innerHTML =
-    '<span>lifecycle <strong>' + lifeLabel + '</strong></span>' +
-    '<span>Δ合計 <strong>' + fmt(data.delta_pool) + '</strong></span>' +
-    (data.delta_pool_win != null ? '<span>ΔWIN <strong>' + fmt(data.delta_pool_win) + '</strong></span>' : '') +
-    (data.delta_pool_pla != null ? '<span>ΔPLA <strong>' + fmt(data.delta_pool_pla) + '</strong></span>' : '') +
-    '<span>window <strong>' + winKind + '</strong></span>' +
-    (data.snapshot_count != null ? '<span>snapshots <strong>' + data.snapshot_count + '</strong></span>' : '') +
-    (data.poller_running != null ? '<span>poller <strong>' + (data.poller_running ? 'on' : 'off') + '</strong></span>' : '') +
-    '<span>auto <strong>' + refreshLabel + '</strong></span>';
-  const flags = data.flags || [];
+    '<span>狀態 <strong>' + lifeLabel + '</strong></span>' +
+    '<span>Δ合計 <strong class="mono">' + fmt(data.delta_pool) + '</strong></span>' +
+    (data.delta_pool_win != null ? '<span>ΔWIN <strong class="mono">' + fmt(data.delta_pool_win) + '</strong></span>' : '') +
+    (data.delta_pool_pla != null ? '<span>ΔPLA <strong class="mono">' + fmt(data.delta_pool_pla) + '</strong></span>' : '');
+  // Consumer board: hide flags that are pure tech noise; keep meaningful ones
+  const noisy = new Set(['need_more_snapshots']);
+  const flags = (data.flags || []).filter((f) => !noisy.has(f));
   $('flags').innerHTML = flags.length
     ? flags.map((f) => '<span>' + f + '</span>').join('')
     : '';
   $('disclaimer').textContent = data.disclaimer
     || 'estimated from WIN+PLA pool + odds; not official per-horse investment';
   if (!rows.length) {
-    const why = (flags.length ? ' flags=' + flags.join(',') : '');
-    if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
-      $('board').innerHTML = '<p class="empty">本場已封盤／開賽，榜面凍結。' + why + '</p>';
+    if (state.meetingActive === false) {
+      $('board').innerHTML = '<p class="empty">休市中。切換至「歷史」可查看保留賽馬日曲線與數字。</p>';
+    } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
+      $('board').innerHTML = '<p class="empty">本場已封盤／開賽，榜面凍結。</p>';
     } else {
-      $('board').innerHTML = '<p class="empty">尚無上榜資料（需要 ≥2 幀快照，或門檻過濾後為空）'
-        + why + '</p>';
+      $('board').innerHTML = '<p class="empty">尚無上榜資料（需要 ≥2 幀快照）</p>';
     }
     return;
   }
@@ -797,10 +909,10 @@ function render(data) {
     html += '<tr>'
       + '<td>' + e.rank + '</td>'
       + '<td>' + e.horse + mark + '</td>'
-      + '<td>' + fmt(e.delta_investment_est) + '</td>'
-      + '<td>' + fmt(e.delta_win) + '</td>'
-      + '<td>' + fmt(e.delta_pla) + '</td>'
-      + '<td>' + rate + '</td>'
+      + '<td class="mono">' + fmt(e.delta_investment_est) + '</td>'
+      + '<td class="mono">' + fmt(e.delta_win) + '</td>'
+      + '<td class="mono">' + fmt(e.delta_pla) + '</td>'
+      + '<td class="mono">' + rate + '</td>'
       + '<td>' + pct(e.share_of_delta_pool) + '</td>'
       + '<td>' + odds + '</td>'
       + '<td class="conf-' + conf + '">' + conf + '</td>'
@@ -809,6 +921,156 @@ function render(data) {
   html += '</tbody></table>';
   $('board').innerHTML = html;
 }
+
+async function loadHistory() {
+  $('histHint').textContent = '載入保留賽馬日…';
+  try {
+    const data = await (await fetch('/api/history')).json();
+    const days = data.days || [];
+    $('histHint').textContent = '保留約 ' + (data.keep_race_days || 10)
+      + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length + ' 日';
+    if (!days.length) {
+      $('dayNav').innerHTML = '';
+      $('histSceneNav').innerHTML = '';
+      $('histMeta').innerHTML = '';
+      $('histCpBoard').innerHTML = '<p class="empty">尚無歷史資料</p>';
+      drawCurve('histCurveCanvas', 'histCurveLegend', null, null);
+      return;
+    }
+    if (state.histDateId == null || !(data.date_ids || []).includes(state.histDateId)) {
+      state.histDateId = days[0].date_id;
+    }
+    $('dayNav').innerHTML = days.map((d) => {
+      const active = d.date_id === state.histDateId ? ' active' : '';
+      return '<button type="button" class="' + active.trim() + '" data-day="'
+        + d.date_id + '">日 ' + d.date_id + ' · ' + d.scene_count + ' 場</button>';
+    }).join('');
+    $('dayNav').onclick = (ev) => {
+      const btn = ev.target.closest('button[data-day]');
+      if (!btn) return;
+      state.histDateId = Number(btn.getAttribute('data-day'));
+      state.histScene = null;
+      loadHistory();
+    };
+    const day = days.find((d) => d.date_id === state.histDateId) || days[0];
+    const sceneNums = (day.scenes || []).map((s) => s.scene_num);
+    if (!sceneNums.length) {
+      $('histSceneNav').innerHTML = '';
+      $('histMeta').textContent = '此日無場次資料';
+      return;
+    }
+    if (state.histScene == null || !sceneNums.includes(state.histScene)) {
+      state.histScene = sceneNums[0];
+    }
+    renderSceneNav('histSceneNav', sceneNums, state.histScene, (n) => {
+      state.histScene = n;
+      loadHistScene();
+    }, day.scenes.map((s) => ({
+      scene_num: s.scene_num,
+      lifecycle: s.sealed ? 'SEALED' : s.lifecycle,
+      sealed: s.sealed,
+    })));
+    await loadHistScene();
+  } catch (e) {
+    $('histHint').textContent = '歷史載入失敗：' + (e.message || e);
+  }
+}
+
+async function loadHistScene() {
+  const dateId = state.histDateId;
+  const scene = state.histScene;
+  if (dateId == null || scene == null) return;
+  $('histMeta').innerHTML = '<span>賽馬日 <strong>' + dateId + '</strong></span>'
+    + '<span>場次 <strong>' + scene + '</strong></span>';
+  try {
+    const cres = await fetch(
+      '/api/curves?scene=' + encodeURIComponent(scene)
+      + '&date_id=' + encodeURIComponent(dateId)
+    );
+    const cdata = await cres.json();
+    state.histCurve = cdata.series || null;
+    drawCurve('histCurveCanvas', 'histCurveLegend', state.histCurve, null);
+    const n = (state.histCurve && state.histCurve.points) ? state.histCurve.points.length : 0;
+    $('histMeta').innerHTML += '<span>曲線點 <strong>' + n + '</strong></span>';
+  } catch (e) {
+    state.histCurve = null;
+    drawCurve('histCurveCanvas', 'histCurveLegend', null, null);
+  }
+  try {
+    const res = await fetch(
+      '/api/checkpoints?scene=' + encodeURIComponent(scene)
+      + '&date_id=' + encodeURIComponent(dateId)
+    );
+    const data = await res.json();
+    state.histCheckpoints = data.board || null;
+    if (state.histCheckpoints && state.histCheckpoints.frames && state.histCheckpoints.frames.length) {
+      const labels = state.histCheckpoints.frames.map((f) => f.label);
+      if (!state.histCpLabel || !labels.includes(state.histCpLabel)) {
+        state.histCpLabel = labels.includes('SEALED') ? 'SEALED' : labels[labels.length - 1];
+      }
+    } else state.histCpLabel = null;
+    renderCheckpoints(
+      'histCpTabs', 'histCpMeta', 'histCpBoard',
+      state.histCheckpoints, state.histCpLabel,
+      (l) => { state.histCpLabel = l; }
+    );
+  } catch (e) {
+    state.histCheckpoints = null;
+    $('histCpTabs').innerHTML = '';
+    $('histCpMeta').textContent = '';
+    $('histCpBoard').innerHTML = '<p class="empty">尚無檢查點</p>';
+  }
+}
+
+async function loadOps() {
+  try {
+    const data = await (await fetch('/api/ops')).json();
+    const sum = data.summary || {};
+    const ret = data.retention || {};
+    const cards = [
+      ['會議', data.off_day ? '休市' : (data.meeting_active ? '進行中' : '休市')],
+      ['Poller', data.poller_running ? 'on' : 'off'],
+      ['最近輪詢', sum.last_poll_at ? shortTime(sum.last_poll_at) : '—'],
+      ['失敗計數', String(sum.polls_fail || 0)],
+      ['事件數', String(sum.event_count || 0)],
+      ['保留日', (ret.kept_date_ids || []).length + ' / ' + (ret.keep_race_days || '—')],
+    ];
+    $('opsCards').innerHTML = cards.map(([k, v]) =>
+      '<div class="ops-card"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>'
+    ).join('');
+    const gaps = data.gaps || [];
+    if (!gaps.length) {
+      $('opsGaps').innerHTML = '<p class="empty">未偵測到臨場大間隔</p>';
+    } else {
+      let html = '<table><thead><tr><th>日</th><th>場</th><th>間隔</th><th>從</th><th>到</th><th>說明</th></tr></thead><tbody>';
+      gaps.forEach((g) => {
+        html += '<tr><td>' + (g.date_id ?? '—') + '</td><td>' + g.scene_num
+          + '</td><td class="mono">' + g.gap_sec + 's</td><td>' + shortTime(g.from)
+          + '</td><td>' + shortTime(g.to) + '</td><td>' + (g.message || '') + '</td></tr>';
+      });
+      html += '</tbody></table>';
+      $('opsGaps').innerHTML = html;
+    }
+    const events = data.events || [];
+    if (!events.length) {
+      $('opsEvents').innerHTML = '<p class="empty">尚無事件（啟動後的 fetch 失敗／休市切換會出現於此）</p>';
+    } else {
+      let html = '<table><thead><tr><th>時間</th><th>類型</th><th>場</th><th>訊息</th></tr></thead><tbody>';
+      events.forEach((e) => {
+        html += '<tr><td>' + shortTime(e.ts) + '</td><td>' + e.kind
+          + '</td><td>' + (e.scene_num != null ? e.scene_num : '—')
+          + '</td><td>' + (e.message || '') + '</td></tr>';
+      });
+      html += '</tbody></table>';
+      $('opsEvents').innerHTML = html;
+    }
+  } catch (e) {
+    $('opsCards').innerHTML = '';
+    $('opsGaps').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+    $('opsEvents').innerHTML = '';
+  }
+}
+
 boot();
 </script>
 </body>
@@ -999,7 +1261,7 @@ def leaderboard_payload(
 
 
 def scenes_status_payload(state: "AppState") -> dict[str, Any]:
-    """Per-scene lifecycle for auto-jump after seal."""
+    """Per-scene lifecycle for scene-nav + auto-jump after seal."""
     rows: list[dict[str, Any]] = []
     for n in state.scenes:
         snaps = state.store.load_scene(n)
@@ -1009,6 +1271,8 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
                     "scene_num": n,
                     "lifecycle": None,
                     "race_state": "unknown",
+                    "sealed": False,
+                    "sealed_zh": None,
                     "snapshot_count": 0,
                 }
             )
@@ -1020,11 +1284,14 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
         # Unknown scenes with no activity stay unknown; OPEN with snaps = open
         if rs == "open" and life in {None, "SKIP"} and len(snaps) < 2:
             rs = "unknown"
+        sealed = rs == "sealed" or life == "SEALED"
         rows.append(
             {
                 "scene_num": n,
                 "lifecycle": life,
                 "race_state": rs,
+                "sealed": sealed,
+                "sealed_zh": "封盤" if sealed else None,
                 "snapshot_count": len(snaps),
                 "scene_status": snaps[-1].scene_status,
             }
@@ -1037,7 +1304,12 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
     except Exception:  # noqa: BLE001 — optional hint only
         focus = None
 
-    return {"scenes": rows, "focus_scene": focus}
+    return {
+        "scenes": rows,
+        "focus_scene": focus,
+        "meeting_active": state.poller.meeting_active,
+        "running_status": state.poller.running_status,
+    }
 
 
 def _default_curve_dir(store_path: str) -> str:
@@ -1090,6 +1362,7 @@ class AppState:
         self.retention_race_days = retention_race_days
         # None / empty → v1 auth disabled; set via CASHFLOW_API_KEY
         self.api_key = (api_key.strip() if api_key else None) or None
+        self.ops = OpsEventLog()
         self.client = J18Client(base_url=base_url)
         self.poller = Poller(
             self.client,
@@ -1102,11 +1375,12 @@ class AppState:
                 checkpoint_dir=str(self.checkpoints.directory),
                 retention_race_days=retention_race_days,
             ),
+            ops=self.ops,
         )
         self.poller_thread: threading.Thread | None = None
         self.poller_running = False
         self._stop = threading.Event()
-        self.run_retention()
+        self.last_retention: dict[str, Any] = self.run_retention()
         if enable_poller:
             self.start_poller()
 
@@ -1117,14 +1391,37 @@ class AppState:
             checkpoint_dir=self.checkpoints.directory,
             keep_race_days=self.retention_race_days,
         )
-        return report.to_dict()
+        self.last_retention = report.to_dict()
+        return self.last_retention
 
-    def curve_payload(self, scene: int) -> dict[str, Any]:
+    def history_payload(self) -> dict[str, Any]:
+        return history_days_payload(
+            self.store,
+            curve_index=self.curves.list_scenes(),
+            checkpoint_index=self.checkpoints.list_scenes(),
+            keep_race_days=self.retention_race_days,
+        )
+
+    def ops_payload(self, *, date_id: int | None = None) -> dict[str, Any]:
+        return ops_status_payload(
+            event_log=self.ops,
+            store=self.store,
+            meeting_active=self.poller.meeting_active,
+            running_status=self.poller.running_status,
+            poller_running=self.poller_running,
+            retention=self.last_retention,
+            date_id=date_id,
+        )
+
+    def curve_payload(
+        self, scene: int, *, date_id: int | None = None
+    ) -> dict[str, Any]:
         # Persist checkpoints before optional raw prune (same seal path as curves)
         ensure_checkpoints_for_scene(
             self.store,
             self.checkpoints,
             scene,
+            date_id=date_id,
             late_window_sec=self.late_window_sec,
             min_abs_delta_i=min(self.min_delta_i, 1.0),
         )
@@ -1132,6 +1429,7 @@ class AppState:
             self.store,
             self.curves,
             scene,
+            date_id=date_id,
             late_window_sec=self.late_window_sec,
             max_points=self.curve_max_points,
             top_n=self.curve_top_n,
@@ -1140,50 +1438,71 @@ class AppState:
         if series is None:
             return {
                 "scene_num": scene,
+                "date_id": date_id,
                 "series": None,
                 "error": None,
                 "message": "need ≥2 snapshots in late window (or persisted curve)",
             }
-        return {"scene_num": scene, "series": series.to_dict()}
+        return {
+            "scene_num": scene,
+            "date_id": series.date_id if date_id is None else date_id,
+            "series": series.to_dict(),
+        }
 
-    def checkpoint_payload(self, scene: int) -> dict[str, Any]:
+    def checkpoint_payload(
+        self, scene: int, *, date_id: int | None = None
+    ) -> dict[str, Any]:
         board = ensure_checkpoints_for_scene(
             self.store,
             self.checkpoints,
             scene,
+            date_id=date_id,
             late_window_sec=self.late_window_sec,
             min_abs_delta_i=min(self.min_delta_i, 1.0),
         )
         if board is None:
             return {
                 "scene_num": scene,
+                "date_id": date_id,
                 "board": None,
                 "message": "need ≥2 snapshots (or persisted checkpoints)",
             }
-        return {"scene_num": scene, "board": board.to_dict()}
+        return {
+            "scene_num": scene,
+            "date_id": board.date_id if date_id is None else date_id,
+            "board": board.to_dict(),
+        }
 
     def replay_payload(
-        self, scene: int, *, index: int | None = None, at: str | None = None
+        self,
+        scene: int,
+        *,
+        index: int | None = None,
+        at: str | None = None,
+        date_id: int | None = None,
     ) -> dict[str, Any]:
         series = ensure_curve_for_scene(
             self.store,
             self.curves,
             scene,
+            date_id=date_id,
             late_window_sec=self.late_window_sec,
             max_points=self.curve_max_points,
             top_n=self.curve_top_n,
             prune_raw_when_sealed=False,
         )
         if series is None:
-            return {"scene_num": scene, "error": "no curve series"}
+            return {"scene_num": scene, "date_id": date_id, "error": "no curve series"}
         out = series_at(series, at=at, index=index)
         out["scene_num"] = scene
+        out["date_id"] = series.date_id if date_id is None else date_id
         out["sealed"] = series.sealed
         # Attach matching checkpoint frames for sealed replay UI
         cp = ensure_checkpoints_for_scene(
             self.store,
             self.checkpoints,
             scene,
+            date_id=date_id,
             late_window_sec=self.late_window_sec,
             min_abs_delta_i=min(self.min_delta_i, 1.0),
         )
@@ -1206,8 +1525,14 @@ class AppState:
             while not self._stop.is_set():
                 try:
                     self.poller.poll_once()
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
                     log.exception("background poll failed")
+                    self.ops.record(
+                        "poll_cycle_fail",
+                        str(exc),
+                        date_id=self.poller.date_id,
+                    )
+                    self.ops.mark_poll(ok=False)
                 # Honor minutes-to-post / off-meeting sleep from poller
                 self._stop.wait(self.poller.next_sleep_seconds())
             self.poller_running = False
@@ -1245,6 +1570,12 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             self._json(401, {"error": err or "unauthorized", "api_version": API_VERSION})
             return False
 
+        def _optional_date_id(self, qs: dict[str, list[str]]) -> int | None:
+            raw = (qs.get("date_id") or [None])[0]
+            if raw is None or raw == "":
+                return None
+            return int(raw)
+
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             path = parsed.path
@@ -1278,6 +1609,17 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 if path == "/api/v1/scenes":
                     self._json(200, scenes_payload(state))
                     return
+                if path == "/api/v1/history":
+                    self._json(200, wrap_history(state.history_payload()))
+                    return
+                if path == "/api/v1/ops":
+                    try:
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid date_id", "api_version": API_VERSION})
+                        return
+                    self._json(200, wrap_ops(state.ops_payload(date_id=date_id)))
+                    return
                 if path == "/api/v1/leaderboard":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -1291,28 +1633,34 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 if path == "/api/v1/curves":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
                     except (TypeError, ValueError):
-                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
                         return
-                    self._json(200, wrap_curves(state.curve_payload(scene)))
+                    self._json(200, wrap_curves(state.curve_payload(scene, date_id=date_id)))
                     return
                 if path == "/api/v1/checkpoints":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
                     except (TypeError, ValueError):
-                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
                         return
                     label = (qs.get("label") or [None])[0]
                     self._json(
                         200,
-                        wrap_checkpoints(state.checkpoint_payload(scene), label=label),
+                        wrap_checkpoints(
+                            state.checkpoint_payload(scene, date_id=date_id),
+                            label=label,
+                        ),
                     )
                     return
                 if path == "/api/v1/replay":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
                     except (TypeError, ValueError):
-                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
                         return
                     index = None
                     if qs.get("index"):
@@ -1322,14 +1670,18 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                             self._json(400, {"error": "invalid index", "api_version": API_VERSION})
                             return
                     at = (qs.get("at") or [None])[0]
-                    payload = wrap_replay(state.replay_payload(scene, index=index, at=at))
+                    payload = wrap_replay(
+                        state.replay_payload(
+                            scene, index=index, at=at, date_id=date_id
+                        )
+                    )
                     code = 404 if payload.get("error") else 200
                     self._json(code, payload)
                     return
                 self._json(404, {"error": "not found", "api_version": API_VERSION})
                 return
 
-            # --- Legacy UI-facing routes (unchanged; no API-key gate) ---
+            # --- UI-facing routes (no API-key gate) ---
             if path == "/api/config":
                 self._json(
                     200,
@@ -1347,12 +1699,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "api_version": API_VERSION,
                         "auth_required": bool(state.api_key),
                         "refresh_presets": {
-                            "auto": "minutes-to-post: >2h 10m / 2h–30m 30m / … / ≤3m 5s; off-day Live off",
-                            "5": "臨場 5s",
+                            "auto": "minutes-to-post cadence; off-day Live off",
                             "8": "臨場 8s",
-                            "10": "臨場 10s",
                             "20": "一般 20s",
-                            "30": "慢 30s",
                             "off": "Off",
                         },
                         "meeting_active": state.poller.meeting_active,
@@ -1372,24 +1721,27 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/curves":
                 try:
                     scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
                 except (TypeError, ValueError):
-                    self._json(400, {"error": "invalid scene"})
+                    self._json(400, {"error": "invalid scene/date_id"})
                     return
-                self._json(200, state.curve_payload(scene))
+                self._json(200, state.curve_payload(scene, date_id=date_id))
                 return
             if path == "/api/checkpoints":
                 try:
                     scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
                 except (TypeError, ValueError):
-                    self._json(400, {"error": "invalid scene"})
+                    self._json(400, {"error": "invalid scene/date_id"})
                     return
-                self._json(200, state.checkpoint_payload(scene))
+                self._json(200, state.checkpoint_payload(scene, date_id=date_id))
                 return
             if path == "/api/replay":
                 try:
                     scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
                 except (TypeError, ValueError):
-                    self._json(400, {"error": "invalid scene"})
+                    self._json(400, {"error": "invalid scene/date_id"})
                     return
                 index = None
                 if qs.get("index"):
@@ -1399,12 +1751,25 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         self._json(400, {"error": "invalid index"})
                         return
                 at = (qs.get("at") or [None])[0]
-                payload = state.replay_payload(scene, index=index, at=at)
+                payload = state.replay_payload(
+                    scene, index=index, at=at, date_id=date_id
+                )
                 code = 404 if payload.get("error") else 200
                 self._json(code, payload)
                 return
             if path == "/api/scenes":
                 self._json(200, scenes_status_payload(state))
+                return
+            if path == "/api/history":
+                self._json(200, state.history_payload())
+                return
+            if path == "/api/ops":
+                try:
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid date_id"})
+                    return
+                self._json(200, state.ops_payload(date_id=date_id))
                 return
 
             self._json(404, {"error": "not found"})
@@ -1440,6 +1805,12 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 snap = state.poller.refresh_scene(scene)
             except Exception as exc:  # noqa: BLE001
                 fetch_note = str(exc)
+                state.ops.record(
+                    "refresh_fail",
+                    fetch_note,
+                    scene_num=scene,
+                    date_id=state.poller.date_id,
+                )
                 snaps_now = state.store.load_scene(scene)
                 if snaps_now and looks_sealed(snaps_now):
                     payload = _leaderboard_for(state, scene=scene, window=window)
