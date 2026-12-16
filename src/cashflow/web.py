@@ -16,6 +16,13 @@ from urllib.parse import parse_qs, urlparse
 
 from .attribution import attribute_win_delta
 from .client import J18Client
+from .curve_store import CurveSeriesStore, ensure_curve_for_scene
+from .curves import (
+    DEFAULT_LATE_WINDOW_SEC,
+    DEFAULT_MAX_POINTS,
+    DEFAULT_TOP_HORSES,
+    series_at,
+)
 from .leaderboard import (
     build_leaderboard_from_delta,
     build_rolling_leaderboard,
@@ -106,6 +113,34 @@ PAGE_HTML = """<!DOCTYPE html>
   .banner.sealed { border-color: var(--warn); color: var(--warn); }
   .banner.info { color: var(--text); }
   .short { color: var(--accent); font-size: 0.75rem; }
+  .curve-panel {
+    margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line);
+  }
+  .curve-panel h2 {
+    font-size: 1.05rem; font-weight: 600; margin: 0 0 0.35rem;
+  }
+  .curve-panel .hint { color: var(--muted); font-size: 0.8rem; margin: 0 0 0.75rem; }
+  .curve-tools {
+    display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center;
+    margin-bottom: 0.6rem;
+  }
+  .curve-tools label.inline {
+    flex-direction: row; align-items: center; gap: 0.4rem; font-size: 0.85rem;
+  }
+  .curve-tools input[type="range"] { width: min(420px, 70vw); accent-color: var(--accent); }
+  #curveCanvas {
+    width: 100%; height: 220px; display: block;
+    background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
+  }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 0.55rem 1rem;
+    margin-top: 0.55rem; font-size: 0.8rem; color: var(--muted);
+  }
+  .legend i {
+    display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px;
+    margin-right: 0.3rem; vertical-align: -0.05rem;
+  }
+  #replayBoard { margin-top: 0.75rem; }
   footer { margin-top: 1rem; font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
 </style>
 </head>
@@ -143,10 +178,25 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="meta" id="meta"></div>
   <div class="flags" id="flags"></div>
   <div id="board"><p class="empty">載入中…</p></div>
+  <section class="curve-panel" id="curvePanel">
+    <h2>臨場累積流入曲線</h2>
+    <p class="hint">晚窗降採樣累積 ΔI（近開跑較密）· 封盤後可重播</p>
+    <div class="curve-tools">
+      <label class="inline"><input type="checkbox" id="replayMode"/> 重播模式</label>
+      <label class="inline">時間軸
+        <input type="range" id="replayScrub" min="0" max="0" value="0" disabled/>
+      </label>
+      <span id="replayTime" class="hint"></span>
+    </div>
+    <canvas id="curveCanvas" width="900" height="220"></canvas>
+    <div class="legend" id="curveLegend"></div>
+    <div id="replayBoard"></div>
+  </section>
   <footer id="disclaimer"></footer>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+const CURVE_COLORS = ['#3d9a6a','#5b8def','#c9a227','#c45c5c','#9b7bde','#2aa8a0'];
 const state = {
   pollerRunning: false,
   lifecycle: null,
@@ -158,6 +208,8 @@ const state = {
   busy: false,
   cfg: null,
   lastJumpedFrom: null,
+  curve: null,
+  replayIndex: null,
 };
 
 function qsParam(name) {
@@ -190,6 +242,27 @@ async function boot() {
   $('refreshMode').addEventListener('change', () => { armTimer(); });
   $('reload').addEventListener('click', () => load(false));
   $('refresh').addEventListener('click', () => load(true));
+  $('replayMode').addEventListener('change', () => {
+    const on = $('replayMode').checked;
+    $('replayScrub').disabled = !on || !(state.curve && state.curve.points && state.curve.points.length);
+    if (on) {
+      armTimer(); // pause-ish via sealed handling + skip jump
+      if (state.curve && state.curve.points) {
+        const last = state.curve.points.length - 1;
+        $('replayScrub').value = String(last);
+        scrubReplay(last);
+      }
+    } else {
+      state.replayIndex = null;
+      drawCurve(state.curve, null);
+      $('replayBoard').innerHTML = '';
+      $('replayTime').textContent = '';
+      armTimer();
+    }
+  });
+  $('replayScrub').addEventListener('input', () => {
+    scrubReplay(Number($('replayScrub').value));
+  });
   await load(false);
   armTimer();
 }
@@ -295,6 +368,7 @@ async function pickNextActiveScene(current) {
 }
 
 async function maybeJumpScene() {
+  if ($('replayMode') && $('replayMode').checked) return; // stay for post-race scrub
   const cur = $('scene').value;
   if (state.lastJumpedFrom === cur) return;
   const next = await pickNextActiveScene(cur);
@@ -304,6 +378,139 @@ async function maybeJumpScene() {
   showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
   await load(true);
   armTimer();
+}
+
+function shortTime(iso) {
+  if (!iso) return '—';
+  const m = String(iso).match(/T(\\d{2}:\\d{2}:\\d{2})/);
+  return m ? m[1] : iso;
+}
+
+function drawCurve(series, scrubIndex) {
+  const canvas = $('curveCanvas');
+  const legend = $('curveLegend');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  legend.innerHTML = '';
+  if (!series || !Array.isArray(series.points) || series.points.length < 2) {
+    ctx.fillStyle = '#8b9aab';
+    ctx.font = '14px sans-serif';
+    ctx.fillText('尚無曲線（需要晚窗 ≥2 幀）', 24, H / 2);
+    return;
+  }
+  const horses = series.horses || [];
+  const pts = series.points;
+  const pad = { l: 48, r: 16, t: 16, b: 28 };
+  const times = pts.map((p) => Date.parse(p.t));
+  const t0 = times[0], t1 = times[times.length - 1] || t0 + 1;
+  let yMax = 1;
+  horses.forEach((h) => {
+    pts.forEach((p) => {
+      const v = (p.cum && p.cum[h]) || 0;
+      if (v > yMax) yMax = v;
+    });
+  });
+  const xAt = (i) => pad.l + ((times[i] - t0) / Math.max(1, t1 - t0)) * (W - pad.l - pad.r);
+  const yAt = (v) => pad.t + (1 - v / yMax) * (H - pad.t - pad.b);
+
+  ctx.strokeStyle = '#2a3542';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad.l, pad.t);
+  ctx.lineTo(pad.l, H - pad.b);
+  ctx.lineTo(W - pad.r, H - pad.b);
+  ctx.stroke();
+  ctx.fillStyle = '#8b9aab';
+  ctx.font = '11px sans-serif';
+  ctx.fillText(fmt(yMax), 4, pad.t + 10);
+  ctx.fillText('0', 8, H - pad.b);
+  ctx.fillText(shortTime(pts[0].t), pad.l, H - 8);
+  ctx.fillText(shortTime(pts[pts.length - 1].t), W - pad.r - 48, H - 8);
+
+  horses.forEach((h, hi) => {
+    const color = CURVE_COLORS[hi % CURVE_COLORS.length];
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const v = (p.cum && p.cum[h]) || 0;
+      const x = xAt(i), y = yAt(v);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    legend.innerHTML += '<span><i style="background:' + color + '"></i>馬 ' + h + '</span>';
+  });
+
+  if (scrubIndex != null && scrubIndex >= 0 && scrubIndex < pts.length) {
+    const x = xAt(scrubIndex);
+    ctx.strokeStyle = '#e8eef4';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x, pad.t);
+    ctx.lineTo(x, H - pad.b);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+async function loadCurve() {
+  const scene = $('scene').value;
+  try {
+    const res = await fetch('/api/curves?scene=' + encodeURIComponent(scene));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    state.curve = data.series || null;
+    const n = (state.curve && state.curve.points) ? state.curve.points.length : 0;
+    $('replayScrub').max = String(Math.max(0, n - 1));
+    if (!$('replayMode').checked) {
+      $('replayScrub').disabled = true;
+      state.replayIndex = null;
+      drawCurve(state.curve, null);
+      $('replayBoard').innerHTML = '';
+      $('replayTime').textContent = state.curve
+        ? ('點數 ' + n + (state.curve.sealed ? ' · 已封盤可重播' : ''))
+        : '';
+    } else {
+      $('replayScrub').disabled = n < 1;
+      const idx = n ? Number($('replayScrub').value) : 0;
+      scrubReplay(idx);
+    }
+  } catch (e) {
+    state.curve = null;
+    drawCurve(null, null);
+    $('replayTime').textContent = '';
+  }
+}
+
+async function scrubReplay(index) {
+  state.replayIndex = index;
+  drawCurve(state.curve, index);
+  const scene = $('scene').value;
+  try {
+    const res = await fetch(
+      '/api/replay?scene=' + encodeURIComponent(scene) + '&index=' + encodeURIComponent(index)
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    $('replayTime').textContent = shortTime(data.t) + ' · idx ' + data.index;
+    const rows = data.leaderboard || [];
+    if (!rows.length) {
+      $('replayBoard').innerHTML = '<p class="empty">此時間點無正流入</p>';
+      return;
+    }
+    let html = '<table><thead><tr><th>#</th><th>馬</th><th>累積 ΔI</th><th>賠率</th></tr></thead><tbody>';
+    rows.forEach((e) => {
+      html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
+        + fmt(e.delta_investment_est) + '</td><td>'
+        + (e.odds != null ? e.odds : '—') + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    $('replayBoard').innerHTML = html;
+  } catch (e) {
+    $('replayBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+  }
 }
 
 async function load(live) {
@@ -342,8 +549,13 @@ async function load(live) {
       if (!res.ok) throw new Error(data.error || res.statusText);
     }
     render(data);
+    await loadCurve();
     if (data.race_state === 'sealed' || data.race_state === 'finished'
         || data.lifecycle === 'SEALED' || data.lifecycle === 'CLOSED') {
+      // Offer replay when sealed; auto-enable checkbox hint via scrub enable
+      if (state.curve && state.curve.points && state.curve.points.length) {
+        $('replayScrub').disabled = !$('replayMode').checked;
+      }
       await maybeJumpScene();
     } else {
       state.lastJumpedFrom = null;
@@ -673,6 +885,10 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
     return {"scenes": rows, "focus_scene": focus}
 
 
+def _default_curve_dir(store_path: str) -> str:
+    return str(Path(store_path).resolve().parent / "curves")
+
+
 class AppState:
     def __init__(
         self,
@@ -687,8 +903,14 @@ class AppState:
         min_delta_i: float = 100.0,
         min_delta_p: float = 100.0,
         default_refresh_mode: str = "auto",
+        curve_dir: str | None = None,
+        late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
+        curve_max_points: int = DEFAULT_MAX_POINTS,
+        curve_top_n: int = DEFAULT_TOP_HORSES,
+        prune_raw_when_sealed: bool = False,
     ) -> None:
         self.store = JsonlSnapshotStore(store_path)
+        self.curves = CurveSeriesStore(curve_dir or _default_curve_dir(store_path))
         self.scenes = scenes
         self.default_scene = default_scene
         self.window = window
@@ -696,6 +918,10 @@ class AppState:
         self.min_delta_i = min_delta_i
         self.min_delta_p = min_delta_p
         self.default_refresh_mode = default_refresh_mode
+        self.late_window_sec = late_window_sec
+        self.curve_max_points = curve_max_points
+        self.curve_top_n = curve_top_n
+        self.prune_raw_when_sealed = prune_raw_when_sealed
         self.client = J18Client(base_url=base_url)
         self.poller = Poller(
             self.client,
@@ -711,6 +937,44 @@ class AppState:
         self._stop = threading.Event()
         if enable_poller:
             self.start_poller()
+
+    def curve_payload(self, scene: int) -> dict[str, Any]:
+        series = ensure_curve_for_scene(
+            self.store,
+            self.curves,
+            scene,
+            late_window_sec=self.late_window_sec,
+            max_points=self.curve_max_points,
+            top_n=self.curve_top_n,
+            prune_raw_when_sealed=self.prune_raw_when_sealed,
+        )
+        if series is None:
+            return {
+                "scene_num": scene,
+                "series": None,
+                "error": None,
+                "message": "need ≥2 snapshots in late window (or persisted curve)",
+            }
+        return {"scene_num": scene, "series": series.to_dict()}
+
+    def replay_payload(
+        self, scene: int, *, index: int | None = None, at: str | None = None
+    ) -> dict[str, Any]:
+        series = ensure_curve_for_scene(
+            self.store,
+            self.curves,
+            scene,
+            late_window_sec=self.late_window_sec,
+            max_points=self.curve_max_points,
+            top_n=self.curve_top_n,
+            prune_raw_when_sealed=False,
+        )
+        if series is None:
+            return {"scene_num": scene, "error": "no curve series"}
+        out = series_at(series, at=at, index=index)
+        out["scene_num"] = scene
+        out["sealed"] = series.sealed
+        return out
 
     def start_poller(self) -> None:
         if self.poller_running:
@@ -775,6 +1039,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "default_refresh_mode": state.default_refresh_mode,
                         "poller_running": state.poller_running,
                         "store": str(state.store.path),
+                        "curve_dir": str(state.curves.directory),
+                        "late_window_sec": state.late_window_sec,
                         "refresh_presets": {
                             "auto": "minutes-to-post: >2h 10m / 2h–30m 30m / … / ≤3m 5s; off-day Live off",
                             "5": "臨場 5s",
@@ -797,6 +1063,32 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(400, {"error": "invalid scene/window"})
                     return
                 self._json(200, _leaderboard_for(state, scene=scene, window=window))
+                return
+            if path == "/api/curves":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene"})
+                    return
+                self._json(200, state.curve_payload(scene))
+                return
+            if path == "/api/replay":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene"})
+                    return
+                index = None
+                if qs.get("index"):
+                    try:
+                        index = int(qs["index"][0])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid index"})
+                        return
+                at = (qs.get("at") or [None])[0]
+                payload = state.replay_payload(scene, index=index, at=at)
+                code = 404 if payload.get("error") else 200
+                self._json(code, payload)
                 return
             if path == "/api/scenes":
                 self._json(200, scenes_status_payload(state))
@@ -869,8 +1161,9 @@ def build_state_from_env() -> AppState:
     if default_scene not in scenes:
         scenes = sorted(set(scenes) | {default_scene})
     refresh_mode = os.environ.get("REFRESH_MODE", "auto").strip().lower() or "auto"
+    store_path = os.environ.get("STORE_PATH", "data/snapshots.jsonl")
     return AppState(
-        store_path=os.environ.get("STORE_PATH", "data/snapshots.jsonl"),
+        store_path=store_path,
         scenes=scenes,
         default_scene=default_scene,
         window=float(os.environ.get("WINDOW_SECONDS", "60")),
@@ -880,6 +1173,13 @@ def build_state_from_env() -> AppState:
         min_delta_i=float(os.environ.get("MIN_DELTA_I", "100")),
         min_delta_p=float(os.environ.get("MIN_DELTA_P", "100")),
         default_refresh_mode=refresh_mode,
+        curve_dir=os.environ.get("CURVE_DIR") or _default_curve_dir(store_path),
+        late_window_sec=float(
+            os.environ.get("LATE_WINDOW_SEC", str(DEFAULT_LATE_WINDOW_SEC))
+        ),
+        curve_max_points=int(os.environ.get("CURVE_MAX_POINTS", str(DEFAULT_MAX_POINTS))),
+        curve_top_n=int(os.environ.get("CURVE_TOP_N", str(DEFAULT_TOP_HORSES))),
+        prune_raw_when_sealed=_env_bool("PRUNE_RAW_WHEN_SEALED", False),
     )
 
 

@@ -10,11 +10,14 @@ from pathlib import Path
 
 from .attribution import attribute_win_delta
 from .client import J18Client
+from .curve_store import CurveSeriesStore, ensure_curve_for_scene, prune_raw_snapshots
+from .curves import DEFAULT_LATE_WINDOW_SEC
 from .leaderboard import (
     build_leaderboard_from_delta,
     build_rolling_leaderboard,
     deltas_from_snapshots,
     format_leaderboard_text,
+    looks_sealed,
 )
 from .poller import Poller, PollerConfig
 from .store import JsonlSnapshotStore
@@ -154,6 +157,69 @@ def cmd_replay(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_curves(args: argparse.Namespace) -> int:
+    """Build / show late-window cumulative inflow curves from store."""
+    store = JsonlSnapshotStore(args.store)
+    curve_dir = args.curve_dir or str(Path(args.store).resolve().parent / "curves")
+    curves = CurveSeriesStore(curve_dir)
+    series = ensure_curve_for_scene(
+        store,
+        curves,
+        args.scene,
+        date_id=args.date_id,
+        late_window_sec=args.late_window,
+        prune_raw_when_sealed=args.prune_raw,
+    )
+    if series is None:
+        print("no curve series", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(series.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"scene={series.scene_num} points={len(series.points)} "
+            f"horses={','.join(series.horses)} sealed={series.sealed} "
+            f"window={series.window_start} → {series.window_end}"
+        )
+        if series.points:
+            last = series.points[-1]
+            for h in series.horses:
+                print(f"  {h}: cum ΔI = {last.cum.get(h, 0):,.0f}")
+    return 0
+
+
+def cmd_prune(args: argparse.Namespace) -> int:
+    """Persist curve then drop raw JSONL rows for sealed scenes."""
+    store = JsonlSnapshotStore(args.store)
+    curve_dir = args.curve_dir or str(Path(args.store).resolve().parent / "curves")
+    curves = CurveSeriesStore(curve_dir)
+    scenes = [int(x) for x in args.scenes.split(",") if x.strip()]
+    removed_total = 0
+    for scene in scenes:
+        snaps = store.load_scene(scene, date_id=args.date_id)
+        if not snaps:
+            continue
+        sealed = looks_sealed(snaps) or snaps[-1].lifecycle in {"SEALED", "CLOSED"}
+        if not sealed and not args.force:
+            print(f"scene {scene}: skip (not sealed; use --force)", file=sys.stderr)
+            continue
+        ensure_curve_for_scene(
+            store,
+            curves,
+            scene,
+            date_id=args.date_id,
+            late_window_sec=args.late_window,
+            prune_raw_when_sealed=False,
+        )
+        removed = prune_raw_snapshots(
+            store, drop_scenes=[scene], date_id=args.date_id
+        )
+        removed_total += removed
+        print(f"scene {scene}: pruned {removed} raw rows; curve kept in {curve_dir}")
+    print(f"total removed={removed_total}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cashflow",
@@ -211,6 +277,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="UI auto-refresh: auto|5|8|10|20|30|off (also REFRESH_MODE / ?refresh=)",
     )
     serve_p.set_defaults(func=cmd_serve)
+
+    curves_p = sub.add_parser(
+        "curves", help="Build/show late-window cumulative inflow curves"
+    )
+    curves_p.add_argument("--store", default="data/snapshots.jsonl")
+    curves_p.add_argument("--curve-dir", default=None)
+    curves_p.add_argument("--scene", type=int, required=True)
+    curves_p.add_argument("--date-id", type=int, default=None)
+    curves_p.add_argument(
+        "--late-window",
+        type=float,
+        default=DEFAULT_LATE_WINDOW_SEC,
+        help="seconds before last frame to keep (default 45m)",
+    )
+    curves_p.add_argument(
+        "--prune-raw",
+        action="store_true",
+        help="after building sealed curve, drop that scene's raw JSONL rows",
+    )
+    curves_p.add_argument("--json", action="store_true")
+    curves_p.set_defaults(func=cmd_curves)
+
+    prune_p = sub.add_parser(
+        "prune-raw",
+        help="Save curve series then discard raw JSONL for sealed scenes",
+    )
+    prune_p.add_argument("--store", default="data/snapshots.jsonl")
+    prune_p.add_argument("--curve-dir", default=None)
+    prune_p.add_argument("--scenes", required=True, help="comma-separated scene nums")
+    prune_p.add_argument("--date-id", type=int, default=None)
+    prune_p.add_argument("--late-window", type=float, default=DEFAULT_LATE_WINDOW_SEC)
+    prune_p.add_argument(
+        "--force", action="store_true", help="prune even if not detected sealed"
+    )
+    prune_p.set_defaults(func=cmd_prune)
 
     return p
 

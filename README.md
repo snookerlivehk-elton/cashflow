@@ -50,9 +50,11 @@ If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live ref
 
 | Route | Purpose |
 | --- | --- |
-| `GET /` | Single-page UI |
+| `GET /` | Single-page UI (leaderboard + late-window curves + replay) |
 | `GET /api/health` | Health check |
 | `GET /api/leaderboard?scene=&window=` | Rank from store |
+| `GET /api/curves?scene=` | Late-window cumulative ΔI series (downsampled) |
+| `GET /api/replay?scene=&index=` | Post-race scrub slice of the curve |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 
 ## Railway deploy
@@ -152,6 +154,26 @@ cashflow rank --store data/snapshots.jsonl --scene 5 --window 0 --json
 cashflow replay data/snapshots.jsonl --scene 5 --window 60
 ```
 
+### Late-window cumulative curves (lean)
+
+Per scene/horse **cumulative ΔI** over the last ~45 minutes (denser near post), persisted as compact JSON under `data/curves/` — not a full raw warehouse. Charts and post-race scrub read this series.
+
+```bash
+cashflow curves --store data/snapshots.jsonl --scene 5
+# after seal: keep curve, discard that scene's raw JSONL rows
+cashflow prune-raw --store data/snapshots.jsonl --scenes 5
+```
+
+UI: enable **重播模式** after seal to scrub the time axis without auto-jumping to the next race.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CURVE_DIR` | `<store_dir>/curves` | Curve JSON directory |
+| `LATE_WINDOW_SEC` | `2700` (45m) | Late window length |
+| `CURVE_MAX_POINTS` | `160` | Cap after density downsample |
+| `CURVE_TOP_N` | `6` | Horses drawn on chart |
+| `PRUNE_RAW_WHEN_SEALED` | `0` | `1` = drop raw JSONL for scene when curve seals |
+
 ## Package layout
 
 ```
@@ -159,6 +181,8 @@ src/cashflow/
   client.py        # j18 HTTP (urllib)
   poller.py        # lifecycle-aware cadence
   store.py         # JSONL snapshot store
+  curves.py        # late-window cumulative ΔI + downsample
+  curve_store.py   # bounded curve JSON + raw prune
   parse.py         # odds / timely / rank parsers
   lifecycle.py     # OPEN→…→SEALED→CLOSED
   attribution.py   # WIN implied share → ΔI
