@@ -1,0 +1,256 @@
+"""Stable /api/v1 JSON contract + optional API-key auth for J18."""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.client import HTTPConnection
+
+from cashflow.api import check_api_key, wrap_leaderboard
+from cashflow.models import OddsSnapshot
+from cashflow.store import JsonlSnapshotStore
+from cashflow.web import AppState, make_handler
+from http.server import ThreadingHTTPServer
+
+
+def _seed(store: JsonlSnapshotStore) -> None:
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-16T20:17:17+08:00",
+            date_id=571,
+            scene_num=5,
+            win={"1": 9.9, "2": 6.4, "7": 2.9},
+            pla={"1": 2.5, "2": 2.0, "7": 1.4},
+            pool={"WIN": 3997295, "PLA": 1_200_000},
+            lifecycle="LATE",
+            scene_status=1,
+        )
+    )
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-16T20:17:37+08:00",
+            date_id=571,
+            scene_num=5,
+            win={"1": 9.8, "2": 6.4, "7": 2.9},
+            pla={"1": 2.4, "2": 2.0, "7": 1.4},
+            pool={"WIN": 4030505, "PLA": 1_230_000},
+            lifecycle="LATE",
+            scene_status=1,
+        )
+    )
+
+
+def _serve(state: AppState):
+    handler = make_handler(state)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    return httpd, port
+
+
+def test_check_api_key_header_and_query():
+    ok, err = check_api_key({}, {}, expected="secret")
+    assert ok is False and err
+    ok, _ = check_api_key({"X-API-Key": "secret"}, {}, expected="secret")
+    assert ok is True
+    ok, _ = check_api_key(
+        {"Authorization": "Bearer secret"}, {}, expected="secret"
+    )
+    assert ok is True
+    ok, _ = check_api_key({}, {"api_key": ["secret"]}, expected="secret")
+    assert ok is True
+    ok, _ = check_api_key({"X-API-Key": "nope"}, {}, expected="secret")
+    assert ok is False
+    # Auth disabled when expected is None
+    ok, _ = check_api_key({}, {}, expected=None)
+    assert ok is True
+
+
+def test_wrap_leaderboard_envelope():
+    raw = {
+        "scene_num": 5,
+        "lifecycle": "SEALED",
+        "race_state": "sealed",
+        "message": "已開賽／已封盤（彩池已靜止）",
+        "pool": "WIN+PLA",
+        "delta_pool": 100.0,
+        "delta_pool_win": 80.0,
+        "delta_pool_pla": 20.0,
+        "leaderboard": [
+            {
+                "rank": 1,
+                "horse": "1",
+                "delta_investment_est": 100.0,
+                "delta_win": 80.0,
+                "delta_pla": 20.0,
+            }
+        ],
+        "flags": [],
+        "window": {"kind": "rolling_60s"},
+        "snapshot_count": 4,
+    }
+    out = wrap_leaderboard(raw, scene=5, window=60)
+    assert out["api_version"] == "v1"
+    assert out["sealed"] is True
+    assert out["sealed_zh"] == "封盤"
+    assert out["ranking"]["pla_weight"] == 1.0
+    assert out["leaderboard"][0]["delta_win"] == 80.0
+    assert out["leaderboard"][0]["delta_pla"] == 20.0
+
+
+def test_v1_endpoints_without_auth(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    _seed(store)
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5, 6],
+        default_scene=5,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=100,
+        min_delta_p=1000,
+        api_key=None,
+    )
+    httpd, port = _serve(state)
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+
+        conn.request("GET", "/api/v1/health")
+        health = json.loads(conn.getresponse().read())
+        assert health["ok"] is True
+        assert health["api_version"] == "v1"
+        assert health["auth_required"] is False
+
+        conn.request("GET", "/api/v1/meeting")
+        meeting = json.loads(conn.getresponse().read())
+        assert meeting["api_version"] == "v1"
+        assert meeting["date_id"] == 571
+        assert meeting["ranking"]["sealed_label_zh"] == "封盤"
+        by = {s["scene_num"]: s for s in meeting["scenes"]}
+        assert by[5]["lifecycle"] == "LATE"
+        assert by[5]["sealed"] is False
+        assert by[6]["race_state"] == "unknown"
+
+        conn.request("GET", "/api/v1/scenes")
+        scenes = json.loads(conn.getresponse().read())
+        assert len(scenes["scenes"]) == 2
+
+        conn.request("GET", "/api/v1/leaderboard?scene=5&window=60")
+        board = json.loads(conn.getresponse().read())
+        assert board["api_version"] == "v1"
+        assert board["pool"] == "WIN+PLA"
+        assert isinstance(board["leaderboard"], list)
+        assert board["leaderboard"]
+        row = board["leaderboard"][0]
+        assert "delta_win" in row and "delta_pla" in row
+        assert "delta_investment_est" in row
+        assert board["sealed"] is False
+
+        conn.request("GET", "/api/v1/curves?scene=5")
+        curves = json.loads(conn.getresponse().read())
+        assert curves["api_version"] == "v1"
+        assert curves["series"]
+        assert curves["series"]["points"]
+        pt = curves["series"]["points"][-1]
+        assert "cum_win" in pt and "cum_pla" in pt
+
+        conn.request("GET", "/api/v1/checkpoints?scene=5")
+        cps = json.loads(conn.getresponse().read())
+        assert cps["api_version"] == "v1"
+        assert cps["board"]
+        assert any(f["label"] == "SEALED" for f in cps["board"]["frames"])
+        assert cps["sealed_frame"] is not None
+
+        conn.request("GET", "/api/v1/checkpoints?scene=5&label=SEALED")
+        sealed_only = json.loads(conn.getresponse().read())
+        assert len(sealed_only["board"]["frames"]) == 1
+        assert sealed_only["board"]["frames"][0]["label"] == "SEALED"
+
+        conn.request("GET", "/api/v1/replay?scene=5&index=0")
+        replay = json.loads(conn.getresponse().read())
+        assert replay["api_version"] == "v1"
+        assert "cum" in replay or "cum_win" in replay
+
+        # Legacy UI routes still work without a key
+        conn.request("GET", "/api/leaderboard?scene=5&window=60")
+        legacy = json.loads(conn.getresponse().read())
+        assert "leaderboard" in legacy
+        assert "api_version" not in legacy
+    finally:
+        httpd.shutdown()
+        state.stop_poller()
+
+
+def test_v1_requires_api_key_when_configured(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    _seed(store)
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5],
+        default_scene=5,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=100,
+        min_delta_p=1000,
+        api_key="j18-test-key",
+    )
+    httpd, port = _serve(state)
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+
+        conn.request("GET", "/api/v1/health")
+        health = json.loads(conn.getresponse().read())
+        assert health["auth_required"] is True
+
+        conn.request("GET", "/api/v1/meeting")
+        res = conn.getresponse()
+        body = json.loads(res.read())
+        assert res.status == 401
+        assert "api key" in (body.get("error") or "").lower()
+
+        conn.request(
+            "GET",
+            "/api/v1/leaderboard?scene=5",
+            headers={"X-API-Key": "wrong"},
+        )
+        res = conn.getresponse()
+        assert res.status == 401
+        res.read()
+
+        conn.request(
+            "GET",
+            "/api/v1/leaderboard?scene=5&window=60",
+            headers={"X-API-Key": "j18-test-key"},
+        )
+        res = conn.getresponse()
+        board = json.loads(res.read())
+        assert res.status == 200
+        assert board["api_version"] == "v1"
+        assert board["leaderboard"]
+
+        conn.request(
+            "GET",
+            "/api/v1/scenes?api_key=j18-test-key",
+        )
+        res = conn.getresponse()
+        scenes = json.loads(res.read())
+        assert res.status == 200
+        assert scenes["scenes"]
+
+        # UI routes remain open even when v1 key is configured
+        conn.request("GET", "/")
+        assert conn.getresponse().status == 200
+        conn.request("GET", "/api/config")
+        cfg = json.loads(conn.getresponse().read())
+        assert cfg["auth_required"] is True
+        assert cfg["default_scene"] == 5
+    finally:
+        httpd.shutdown()
+        state.stop_poller()

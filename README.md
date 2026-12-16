@@ -58,6 +58,27 @@ If `ENABLE_POLLER=1`, ticks reload from store; otherwise each tick does Live ref
 | `GET /api/replay?scene=&index=` | Post-race scrub slice of the curve (+ checkpoint labels) |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 
+### J18 pull API (`/api/v1`)
+
+Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoint builders as the UI. Ranking amount = **ΔWIN + ΔPLA**; each horse also exposes `delta_win` / `delta_pla`. 封盤 = `lifecycle=SEALED` / `race_state=sealed` / `sealed=true`.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/v1/health` | Liveness (`auth_required` flag); no key needed |
+| `GET /api/v1/meeting` | Meeting + all scenes (lifecycle / 封盤 / minutes_to_post) |
+| `GET /api/v1/scenes` | Per-scene lifecycle list |
+| `GET /api/v1/leaderboard?scene=&window=` | Late-money board (combined + WIN/PLA breakdown) |
+| `GET /api/v1/curves?scene=` | Lean late-window cum WIN/PLA series |
+| `GET /api/v1/checkpoints?scene=&label=` | T-30…T-1 + SEALED frames (`label` optional filter) |
+| `GET /api/v1/replay?scene=&index=` | Curve scrub slice |
+
+**Auth:** set env `CASHFLOW_API_KEY`. When set, v1 routes (except `/api/v1/health`) require `X-API-Key: <key>`, `Authorization: Bearer <key>`, or `?api_key=<key>`. Empty/unset → open. Legacy `/api/*` UI routes stay open so the browser UI keeps working.
+
+```bash
+curl -sS -H "X-API-Key: $CASHFLOW_API_KEY" \
+  "http://47.83.164.64:8888/api/v1/leaderboard?scene=5&window=60"
+```
+
 ## Railway deploy
 
 **Start command:** `python main.py` (also `python -m cashflow.web`)
@@ -85,6 +106,7 @@ Suggested env vars:
 | `BASE_URL` | `https://api.j18.hk` | j18 API base |
 | `MIN_DELTA_I` | `100` | Min \|ΔI\| to list (trial-friendly) |
 | `MIN_DELTA_P` | `100` | Flag small Δ pool |
+| `CASHFLOW_API_KEY` | _(empty)_ | When set, gate `/api/v1/*` (not UI `/api/*`) |
 
 Attach a **volume** at `/data` if you set `STORE_PATH=/data/snapshots.jsonl`, otherwise snapshots vanish on restart.
 

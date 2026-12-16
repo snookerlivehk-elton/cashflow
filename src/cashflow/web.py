@@ -14,6 +14,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from .api import (
+    API_VERSION,
+    check_api_key,
+    meeting_payload,
+    scenes_payload,
+    wrap_checkpoints,
+    wrap_curves,
+    wrap_leaderboard,
+    wrap_replay,
+)
 from .attribution import attribute_pla_delta, attribute_win_delta
 from .client import J18Client
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
@@ -1059,6 +1069,7 @@ class AppState:
         curve_top_n: int = DEFAULT_TOP_HORSES,
         prune_raw_when_sealed: bool = False,
         retention_race_days: int = DEFAULT_RETENTION_RACE_DAYS,
+        api_key: str | None = None,
     ) -> None:
         self.store = JsonlSnapshotStore(store_path)
         self.curves = CurveSeriesStore(curve_dir or _default_curve_dir(store_path))
@@ -1077,6 +1088,8 @@ class AppState:
         self.curve_top_n = curve_top_n
         self.prune_raw_when_sealed = prune_raw_when_sealed
         self.retention_race_days = retention_race_days
+        # None / empty → v1 auth disabled; set via CASHFLOW_API_KEY
+        self.api_key = (api_key.strip() if api_key else None) or None
         self.client = J18Client(base_url=base_url)
         self.poller = Poller(
             self.client,
@@ -1224,6 +1237,14 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self._send(code, raw, "application/json; charset=utf-8")
 
+        def _v1_authorized(self, qs: dict[str, list[str]]) -> bool:
+            """Gate /api/v1/* when AppState.api_key is set. UI /api/* stays open."""
+            ok, err = check_api_key(self.headers, qs, expected=state.api_key)
+            if ok:
+                return True
+            self._json(401, {"error": err or "unauthorized", "api_version": API_VERSION})
+            return False
+
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             path = parsed.path
@@ -1235,6 +1256,80 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/health":
                 self._json(200, {"ok": True})
                 return
+
+            # --- Stable J18 pull API (v1) ---
+            if path == "/api/v1/health":
+                # Liveness always open so probes work without the key
+                self._json(
+                    200,
+                    {
+                        "ok": True,
+                        "api_version": API_VERSION,
+                        "auth_required": bool(state.api_key),
+                    },
+                )
+                return
+            if path.startswith("/api/v1/"):
+                if not self._v1_authorized(qs):
+                    return
+                if path == "/api/v1/meeting":
+                    self._json(200, meeting_payload(state))
+                    return
+                if path == "/api/v1/scenes":
+                    self._json(200, scenes_payload(state))
+                    return
+                if path == "/api/v1/leaderboard":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        window = float((qs.get("window") or [state.window])[0])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/window", "api_version": API_VERSION})
+                        return
+                    raw = _leaderboard_for(state, scene=scene, window=window)
+                    self._json(200, wrap_leaderboard(raw, scene=scene, window=window))
+                    return
+                if path == "/api/v1/curves":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        return
+                    self._json(200, wrap_curves(state.curve_payload(scene)))
+                    return
+                if path == "/api/v1/checkpoints":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        return
+                    label = (qs.get("label") or [None])[0]
+                    self._json(
+                        200,
+                        wrap_checkpoints(state.checkpoint_payload(scene), label=label),
+                    )
+                    return
+                if path == "/api/v1/replay":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        return
+                    index = None
+                    if qs.get("index"):
+                        try:
+                            index = int(qs["index"][0])
+                        except (TypeError, ValueError):
+                            self._json(400, {"error": "invalid index", "api_version": API_VERSION})
+                            return
+                    at = (qs.get("at") or [None])[0]
+                    payload = wrap_replay(state.replay_payload(scene, index=index, at=at))
+                    code = 404 if payload.get("error") else 200
+                    self._json(code, payload)
+                    return
+                self._json(404, {"error": "not found", "api_version": API_VERSION})
+                return
+
+            # --- Legacy UI-facing routes (unchanged; no API-key gate) ---
             if path == "/api/config":
                 self._json(
                     200,
@@ -1249,6 +1344,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "checkpoint_dir": str(state.checkpoints.directory),
                         "late_window_sec": state.late_window_sec,
                         "retention_race_days": state.retention_race_days,
+                        "api_version": API_VERSION,
+                        "auth_required": bool(state.api_key),
                         "refresh_presets": {
                             "auto": "minutes-to-post: >2h 10m / 2h–30m 30m / … / ≤3m 5s; off-day Live off",
                             "5": "臨場 5s",
@@ -1403,6 +1500,7 @@ def build_state_from_env() -> AppState:
                 "RETENTION_RACE_DAYS", str(DEFAULT_RETENTION_RACE_DAYS)
             )
         ),
+        api_key=os.environ.get("CASHFLOW_API_KEY"),
     )
 
 
