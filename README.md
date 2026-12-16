@@ -122,14 +122,14 @@ Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list
 | Condition | Cadence |
 | --- | --- |
 | `running_status=0` (off meeting) | timely only every **5–15 min**; no per-race odds/pools; UI auto Live off |
-| minutes_to_post **> 120** | **10 min** (stagger scenes) |
-| **120 ≥ m > 30** | **30 min** |
-| **30 ≥ m > 15** | **60 s** |
-| **15 ≥ m > 10** | **30 s** |
-| **10 ≥ m > 5** | **15 s** |
-| **5 ≥ m > 3** | **10 s** |
-| **3 ≥ m** until sealed | **5 s** |
-| SEALED / CLOSED | **60–120 s** confirm or skip; no attribution (sealed = ΔWIN≈0 for ≥3 frames after at_post; **not** type=5 alone) |
+| minutes_to_post **> 120** | **5 min** (stagger scenes) |
+| **120 ≥ m > 30** | **2 min** (stagger scenes) |
+| **30 ≥ m > 15** | **30 s** |
+| **15 ≥ m > 10** | **15 s** |
+| **10 ≥ m > 5** | **10 s** |
+| **5 ≥ m > 3** | **5 s** |
+| **3 ≥ m** until sealed | **2 s** |
+| SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (sealed = ΔWIN≈0 for ≥3 frames after at_post; **not** type=5 alone) |
 
 Post time source: helper title e.g. `2026年12月16日 18:40 跑馬地…` per scene.
 
