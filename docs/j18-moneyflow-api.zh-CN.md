@@ -1,0 +1,192 @@
+# J18 资金流拉取 API（`/api/v1`）
+
+cashflow 对外稳定 JSON 接口，供 J18（或其它轮询方）读取临场资金流排名与场次生命周期。与现有 UI 同机提供：阿里云 `47.83.164.64:8888`。
+
+**得分：** 临场合计金额 = **ΔWIN + ΔPLA**（`pla_weight=1.0`）。每匹马另返回 `delta_win` / `delta_pla`。  
+**封盘：** `lifecycle=SEALED`，`race_state=sealed`，`sealed=true`，`sealed_zh="封盤"`（字段值保持繁体产品文案）。
+
+浏览器用的 UI 路由仍在 `/api/*`（无 `/v1`），行为不变、默认开放。
+
+## 鉴权
+
+| 环境变量 | 效果 |
+| --- | --- |
+| 未设置或空 `CASHFLOW_API_KEY` | `/api/v1/*` 全部开放 |
+| `CASHFLOW_API_KEY=<secret>` | v1 需带 key（`/api/v1/health` 始终免 key） |
+
+传 key 方式：
+
+- Header：`X-API-Key: <secret>`
+- Header：`Authorization: Bearer <secret>`
+- Query：`?api_key=<secret>`
+
+```bash
+export HOST=http://47.83.164.64:8888
+export KEY=…   # 与服务器上 CASHFLOW_API_KEY 相同
+
+curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/meeting"
+curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
+```
+
+## 接口一览
+
+| Method | Path | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/health` | `{ok, api_version, auth_required}` — 免 key |
+| GET | `/api/v1/meeting` | 当日会议 + 全部场次 |
+| GET | `/api/v1/scenes` | 仅场次列表 |
+| GET | `/api/v1/leaderboard?scene=&window=` | 临场榜（`window` 默认用服务端配置） |
+| GET | `/api/v1/curves?scene=` | 降采样累计 WIN/PLA 曲线 |
+| GET | `/api/v1/checkpoints?scene=&label=` | T-30…SEALED；`label` 可筛单帧 |
+| GET | `/api/v1/replay?scene=&index=` | 曲线回放切片 |
+
+## 响应示例
+
+### `GET /api/v1/health`
+
+```json
+{"ok": true, "api_version": "v1", "auth_required": true}
+```
+
+### `GET /api/v1/meeting`（节选）
+
+```json
+{
+  "api_version": "v1",
+  "meeting_active": true,
+  "running_status": 1,
+  "date_id": 571,
+  "focus_scene": 5,
+  "poller_running": true,
+  "default_scene": 5,
+  "default_window_sec": 60,
+  "late_window_sec": 2700,
+  "ranking": {
+    "score_basis": "delta_win + pla_weight * delta_pla",
+    "pla_weight": 1.0,
+    "sealed_label_zh": "封盤",
+    "disclaimer": "estimated from pool + odds; not official per-horse investment"
+  },
+  "scenes": [
+    {
+      "scene_num": 5,
+      "lifecycle": "LATE",
+      "race_state": "open",
+      "sealed": false,
+      "sealed_zh": null,
+      "snapshot_count": 42,
+      "date_id": 571,
+      "fetched_at": "2026-12-16T20:17:37+08:00",
+      "minutes_to_post": 8.5
+    },
+    {
+      "scene_num": 4,
+      "lifecycle": "SEALED",
+      "race_state": "sealed",
+      "sealed": true,
+      "sealed_zh": "封盤",
+      "message": "已開賽／已封盤（彩池已靜止）"
+    }
+  ]
+}
+```
+
+### `GET /api/v1/leaderboard?scene=5&window=60`（节选）
+
+```json
+{
+  "api_version": "v1",
+  "scene_num": 5,
+  "window_sec": 60,
+  "lifecycle": "NEAR",
+  "race_state": "open",
+  "sealed": false,
+  "pool": "WIN+PLA",
+  "delta_pool": 45000.0,
+  "delta_pool_win": 32000.0,
+  "delta_pool_pla": 13000.0,
+  "ranking": {"score_basis": "delta_win + pla_weight * delta_pla", "pla_weight": 1.0, "sealed_label_zh": "封盤"},
+  "leaderboard": [
+    {
+      "rank": 1,
+      "horse": "7",
+      "delta_investment_est": 21000.0,
+      "delta_win": 15000.0,
+      "delta_pla": 6000.0,
+      "share_of_delta_pool": 0.4667,
+      "odds_t1": 3.1,
+      "odds_t2": 2.9,
+      "confidence": "high",
+      "shortened": true,
+      "score": 21000.0
+    }
+  ],
+  "flags": [],
+  "suggested_refresh_sec": 8,
+  "snapshot_count": 42
+}
+```
+
+字段要点：
+
+- `delta_investment_est` / `score`：临场合计增量（ΔWIN+ΔPLA）
+- `delta_win` / `delta_pla`：分池增量
+- `suggested_refresh_sec`：建议轮询间隔（秒）
+
+### `GET /api/v1/curves?scene=5`（节选）
+
+仅精简序列（非原始 JSONL）。每个点含 `cum` / `cum_win` / `cum_pla`。
+
+```json
+{
+  "api_version": "v1",
+  "scene_num": 5,
+  "sealed": false,
+  "series": {
+    "scene_num": 5,
+    "horses": ["7", "1", "2"],
+    "points": [
+      {
+        "t": "2026-12-16T20:10:00+08:00",
+        "cum": {"7": 1000.0},
+        "cum_win": {"7": 800.0},
+        "cum_pla": {"7": 200.0},
+        "lifecycle": "LATE"
+      }
+    ]
+  }
+}
+```
+
+### `GET /api/v1/checkpoints?scene=5&label=SEALED`（节选）
+
+```json
+{
+  "api_version": "v1",
+  "scene_num": 5,
+  "label": "SEALED",
+  "board": {
+    "frames": [
+      {
+        "label": "SEALED",
+        "t": "2026-12-16T20:41:05+08:00",
+        "leaderboard": [
+          {"rank": 1, "horse": "7", "delta_investment_est": 88000.0, "delta_win": 60000.0, "delta_pla": 28000.0}
+        ]
+      }
+    ]
+  },
+  "sealed_frame": { "label": "SEALED", "t": "…" }
+}
+```
+
+## 建议的 J18 轮询流程
+
+1. `GET /api/v1/meeting`（或 `/scenes`）→ 选开放／临场场次；跳过 `sealed` / `finished`。
+2. 按接近 `suggested_refresh_sec` 的节奏请求 `GET /api/v1/leaderboard?scene=N&window=60`（LATE/NEAR 可用 5–10 秒）。
+3. 需要图表或 T-N 榜时再拉 `curves` / `checkpoints`（已降采样、体量小）。
+4. 当 `sealed=true` 时冻结该场，再从 `/meeting` 切到下一开放场次。
+
+## 部署说明
+
+合入 `main` 后，用 `/cashflow/hot-update.sh` 热更新阿里云（GitHub Actions secrets 或协调端 SSH key `~/.ssh/j18_cashflow_aliyun`）。若要开启鉴权，在主机 systemd／环境中设置 `CASHFLOW_API_KEY`。
