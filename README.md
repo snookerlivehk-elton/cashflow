@@ -247,7 +247,8 @@ src/cashflow/
   attribution.py       # WIN/PLA implied share → ΔI
   ranking.py           # PLA_SCORE_WEIGHT=1.0 (backup 0.5 comment only)
   leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
-  web.py               # single-page UI + $PORT server
+  api.py               # /api/v1 envelope + API-key auth helpers
+  web.py               # single-page UI + $PORT server + /api/v1
   cli.py
 Dockerfile             # Railway-friendly image
 railway.toml
