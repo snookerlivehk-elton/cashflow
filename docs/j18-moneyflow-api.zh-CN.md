@@ -41,6 +41,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
 | GET | `/api/v1/curves?scene=&date_id=` | 降采样累计 WIN/PLA 曲线（历史可带 `date_id`） |
 | GET | `/api/v1/checkpoints?scene=&label=&date_id=` | T-30…SEALED；`label` 可筛单帧 |
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
+| GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入次数榜 + 最新一段异常（原始快照；按次数，不是累计金额） |
 
 ## 响应示例
 

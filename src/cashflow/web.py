@@ -22,10 +22,12 @@ from .api import (
     wrap_checkpoints,
     wrap_curves,
     wrap_history,
+    wrap_anomalies,
     wrap_leaderboard,
     wrap_ops,
     wrap_replay,
 )
+from .anomalies import build_anomaly_boards
 from .attribution import attribute_pla_delta, attribute_win_delta
 from .client import J18Client
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
@@ -246,6 +248,16 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
     <div id="board"><p class="empty">載入中…</p></div>
+    <section class="panel" id="countPanel">
+      <h2>突發流入次數</h2>
+      <p class="hint">由本場第一幀到現在（直至封盤），按突發次數排名。突發是短間隔內相對自身近期基線或佔全場流入份額的跳升，不是累積金額。</p>
+      <div id="countBoard"><p class="empty">載入中…</p></div>
+    </section>
+    <section class="panel" id="liveAnomalyPanel">
+      <h2>即時流入異常</h2>
+      <p class="hint">最新一段間隔剛出現突發跳升的馬。顯示時間、ΔWIN、ΔPLA，以及獨贏賠率有沒有縮短。這一段不再是跳升就會下榜。</p>
+      <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
+    </section>
     <section class="panel" id="curvePanel">
       <h2>臨場累積流入曲線</h2>
       <p class="hint">ΔWIN 實線 · ΔPLA 虛線 · 封盤後可重播</p>
@@ -274,6 +286,11 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="day-nav" id="dayNav"></div>
     <div class="scene-nav" id="histSceneNav"></div>
     <div class="meta" id="histMeta"></div>
+    <section class="panel">
+      <h2>歷史突發流入次數</h2>
+      <p class="hint">由該場第一幀到封盤，按突發次數排名。不是累積金額。</p>
+      <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
+    </section>
     <section class="panel">
       <h2>歷史曲線</h2>
       <canvas id="histCurveCanvas" width="900" height="220"></canvas>
@@ -782,6 +799,51 @@ async function scrubReplay(index) {
   }
 }
 
+function renderCountBoard(targetId, rows) {
+  const box = $(targetId);
+  if (!rows || !rows.length) {
+    box.innerHTML = '<p class="empty">尚無突發流入次數（需要較短間隔的連續快照）</p>';
+    return;
+  }
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>次數</th><th>獨贏賠率</th><th>位置賠率</th></tr></thead><tbody>';
+  rows.forEach((e) => {
+    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
+      + e.event_count + '</td><td>' + (e.odds_win != null ? e.odds_win : '—')
+      + '</td><td>' + (e.odds_pla != null ? e.odds_pla : '—') + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  box.innerHTML = html;
+}
+
+function renderLiveAnomalies(rows) {
+  const box = $('liveAnomalyBoard');
+  if (!rows || !rows.length) {
+    box.innerHTML = '<p class="empty">最新一段沒有突發跳升</p>';
+    return;
+  }
+  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>ΔWIN</th><th>ΔPLA</th><th>獨贏縮短</th></tr></thead><tbody>';
+  rows.forEach((e) => {
+    html += '<tr><td>' + e.horse + '</td><td>' + shortTime(e.t) + '</td><td class="mono">'
+      + fmt(e.delta_win) + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>'
+      + (e.win_odds_shortened ? '是' : '否') + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  box.innerHTML = html;
+}
+
+async function loadAnomalies() {
+  try {
+    const res = await fetch('/api/anomalies?scene=' + encodeURIComponent(state.scene));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    renderCountBoard('countBoard', data.count_board || []);
+    renderLiveAnomalies(data.live_board || []);
+  } catch (e) {
+    $('countBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+    $('liveAnomalyBoard').innerHTML = '<p class="empty">即時異常載入失敗</p>';
+  }
+}
+
 async function loadCheckpoints() {
   try {
     const res = await fetch('/api/checkpoints?scene=' + encodeURIComponent(state.scene));
@@ -879,6 +941,7 @@ async function load(live) {
       if (!res.ok) throw new Error(data.error || res.statusText);
     }
     render(data);
+    await loadAnomalies();
     await loadCurve();
     await loadCheckpoints();
     if (data.race_state === 'sealed' || data.race_state === 'finished'
@@ -1077,6 +1140,17 @@ async function loadHistScene() {
     $('histCpTabs').innerHTML = '';
     $('histCpMeta').textContent = '';
     $('histCpBoard').innerHTML = '<p class="empty">尚無檢查點</p>';
+  }
+  try {
+    const ares = await fetch(
+      '/api/anomalies?scene=' + encodeURIComponent(scene)
+      + '&date_id=' + encodeURIComponent(dateId)
+    );
+    const adata = await ares.json();
+    if (!ares.ok) throw new Error(adata.error || ares.statusText);
+    renderCountBoard('histCountBoard', adata.count_board || []);
+  } catch (e) {
+    $('histCountBoard').innerHTML = '<p class="empty">尚無突發次數</p>';
   }
 }
 
@@ -1321,6 +1395,20 @@ def leaderboard_payload(
     out = board.to_dict()
     out["snapshot_count"] = len(snaps)
     return _enrich_refresh_meta(out, snaps, **enrich_kw)
+
+
+def anomalies_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+) -> dict[str, Any]:
+    """Sudden-inflow boards from raw snapshots (not curves or checkpoints)."""
+    snaps = store.load_scene(scene, date_id=date_id)
+    payload = build_anomaly_boards(snaps, date_id=date_id)
+    if payload.get("scene_num") is None:
+        payload["scene_num"] = scene
+    return payload
 
 
 def scenes_status_payload(state: "AppState") -> dict[str, Any]:
@@ -1718,6 +1806,20 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         ),
                     )
                     return
+                if path == "/api/v1/anomalies":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_anomalies(
+                            anomalies_payload(state.store, scene=scene, date_id=date_id)
+                        ),
+                    )
+                    return
                 if path == "/api/v1/replay":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -1798,6 +1900,15 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
                 self._json(200, state.checkpoint_payload(scene, date_id=date_id))
+                return
+            if path == "/api/anomalies":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(200, anomalies_payload(state.store, scene=scene, date_id=date_id))
                 return
             if path == "/api/replay":
                 try:

@@ -170,6 +170,12 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert len(sealed_only["board"]["frames"]) == 1
         assert sealed_only["board"]["frames"][0]["label"] == "SEALED"
 
+        conn.request("GET", "/api/v1/anomalies?scene=5")
+        anomalies = json.loads(conn.getresponse().read())
+        assert anomalies["api_version"] == "v1"
+        assert anomalies["rank_basis"] == "sudden_inflow_event_count"
+        assert anomalies["cumulative_amount_ranked"] is False
+
         conn.request("GET", "/api/v1/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
         assert replay["api_version"] == "v1"

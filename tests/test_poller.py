@@ -268,3 +268,82 @@ def test_poller_resets_runtime_on_date_id_change(tmp_path, fixtures_dir):
     assert rt.stagnant_win_frames == 0
     assert isinstance(rt, SceneRuntime)
     assert poller.date_id == 572
+
+
+class _Clock:
+    def __init__(self, t: float = 1000.0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def test_poller_far_cadence_polls_every_open_scene(tmp_path, fixtures_dir):
+    """Open → T-120: one cycle must refresh every due scene, not one sparse scene."""
+    store = JsonlSnapshotStore(tmp_path / "out.jsonl")
+    client = FakeClient(fixtures_dir)
+    clock = _Clock(1000.0)
+    poller = Poller(
+        client,
+        store,
+        PollerConfig(scenes=[1, 2, 5], global_min_interval=0.0),
+        sleep_fn=lambda _s: None,
+        clock=clock,
+        wall_clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=HKT),
+    )
+    written = poller.poll_once()
+    assert {s.scene_num for s in written} == {1, 2, 5}
+    assert poller.minutes_to_post(1) > 120
+    assert poller.next_sleep_seconds() == 300.0
+
+    # Same scenes are due again after the 5-minute far interval.
+    clock.t = 1000.0 + 300.0
+    written2 = poller.poll_once()
+    assert {s.scene_num for s in written2} == {1, 2, 5}
+    assert store.count() == 6
+
+
+def test_poller_mid_band_polls_every_due_scene(tmp_path, fixtures_dir):
+    """120–30 min: each due scene is polled on the 2-minute interval."""
+    store = JsonlSnapshotStore(tmp_path / "out.jsonl")
+    client = FakeClient(fixtures_dir)
+    clock = _Clock(1000.0)
+    poller = Poller(
+        client,
+        store,
+        PollerConfig(scenes=[1, 2], global_min_interval=0.0),
+        sleep_fn=lambda _s: None,
+        clock=clock,
+        # Scene 1 posts 18:40, scene 2 posts 19:15 → both inside 120–30.
+        wall_clock=lambda: datetime(2026, 12, 16, 17, 30, tzinfo=HKT),
+    )
+    written = poller.poll_once()
+    assert {s.scene_num for s in written} == {1, 2}
+    assert 30 < poller.minutes_to_post(1) <= 120
+    assert 30 < poller.minutes_to_post(2) <= 120
+    assert poller.next_sleep_seconds() == 120.0
+
+    clock.t = 1000.0 + 120.0
+    written2 = poller.poll_once()
+    assert {s.scene_num for s in written2} == {1, 2}
+
+
+def test_poller_late_cadence_still_caps_sparse_scenes(tmp_path, fixtures_dir):
+    """≤30 min stays dense; do not fetch every far scene in that same cycle."""
+    store = JsonlSnapshotStore(tmp_path / "out.jsonl")
+    client = FakeClient(fixtures_dir)
+    poller = Poller(
+        client,
+        store,
+        PollerConfig(scenes=[1, 2, 5], global_min_interval=0.0),
+        sleep_fn=lambda _s: None,
+        clock=lambda: 1000.0,
+        # Scene 1 is 20 min from post (30s cadence); 2 and 5 are still sparse.
+        wall_clock=lambda: datetime(2026, 12, 16, 18, 20, tzinfo=HKT),
+    )
+    written = poller.poll_once()
+    scenes = {s.scene_num for s in written}
+    assert 1 in scenes
+    assert poller.minutes_to_post(1) <= 30
+    assert len(scenes) < 3
+    assert poller.next_sleep_seconds() == 30.0
