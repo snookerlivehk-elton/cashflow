@@ -56,6 +56,7 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | `GET /api/leaderboard?scene=&window=` | Rank from store |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 frames |
+| `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/history` | Retained race days + per-scene curve/checkpoint flags |
 | `GET /api/ops` | Lean ops: event ring + snapshot gaps + retention |
@@ -76,6 +77,7 @@ Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoin
 | `GET /api/v1/curves?scene=&date_id=` | Lean late-window cum WIN/PLA series |
 | `GET /api/v1/checkpoints?scene=&label=&date_id=` | T-30…T-1 + SEALED frames (`label` optional filter) |
 | `GET /api/v1/replay?scene=&index=&date_id=` | Curve scrub slice |
+| `GET /api/v1/anomalies?scene=&date_id=` | Sudden-inflow count + live jump boards |
 
 **Auth:** set env `CASHFLOW_API_KEY`. When set, v1 routes (except `/api/v1/health`) require `X-API-Key: <key>`, `Authorization: Bearer <key>`, or `?api_key=<key>`. Empty/unset → open. Legacy `/api/*` UI routes stay open so the browser UI keeps working.
 
@@ -144,14 +146,14 @@ ssh -i ~/.ssh/<your-aliyun-key> -p "${ALIYUN_PORT:-22}" "${ALIYUN_USER}@${ALIYUN
 
 ### Live poller → JSONL snapshots
 
-Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences (scenes staggered on sparse buckets). Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). If helper parse fails, falls back to `time_bar` / lifecycle.
+Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. The denser late cadence (30 minutes and nearer) is unchanged: while any scene is on that late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). If helper parse fails, falls back to `time_bar` / lifecycle.
 
 | Condition | Cadence |
 | --- | --- |
 | `running_status=0` and no usable odds / last race done / `date_id` cleared | timely + one odds probe every **5–15 min**; UI auto Live off (休市) |
 | `running_status=0` but WIN/PLA + pool already published for this `date_id` | treat meeting **active**; same minutes-to-post cadence as below; UI not 休市 |
-| minutes_to_post **> 120** | **5 min** (stagger scenes) |
-| **120 ≥ m > 30** | **2 min** (stagger scenes) |
+| minutes_to_post **> 120** | **5 min** (every due scene) |
+| **120 ≥ m > 30** | **2 min** (every due scene) |
 | **30 ≥ m > 15** | **30 s** |
 | **15 ≥ m > 10** | **15 s** |
 | **10 ≥ m > 5** | **10 s** |
@@ -236,6 +238,15 @@ cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --jso
 
 UI: **檢查點排行榜** tabs by label (SEALED shown as **封盤**); 封盤 replay payloads also include these frames.
 
+### 突發流入次數 / 即時流入異常
+
+Additional boards, computed from **raw** adjacent snapshots for every horse (not the cumulative leaderboard, downsampled curves, or interpolated checkpoints). Ranking is **event count**, not cumulative ΔWIN+ΔPLA.
+
+- **突發流入次數:** first snapshot of the scene through 封盤. An event is a short-interval jump in that horse’s ΔWIN+ΔPLA versus its own recent baseline and/or its share of the field’s inflow. Relative threshold, so a smooth favorite does not win just by absorbing more money. Shows count and latest odds.
+- **即時流入異常:** horses whose latest short interval is such a jump. Shows time, ΔWIN, ΔPLA, and whether WIN odds shortened. Drops off when the latest interval is no longer a jump.
+
+Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).
+
 ## Package layout
 
 ```
@@ -252,6 +263,7 @@ src/cashflow/
   lifecycle.py         # OPEN→…→SEALED→CLOSED
   attribution.py       # WIN/PLA implied share → ΔI
   ranking.py           # PLA_SCORE_WEIGHT=1.0 (backup 0.5 comment only)
+  anomalies.py         # sudden-inflow count + live jump boards from raw snaps
   leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1

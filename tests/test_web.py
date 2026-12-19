@@ -132,6 +132,18 @@ def test_http_endpoints(tmp_path):
         assert "/api/checkpoints" in html
         assert "封盤" in html
         assert "密封" not in html
+        assert "突發流入次數" in html
+        assert "即時流入異常" in html
+        assert "不是累積金額" in html
+        assert "/api/anomalies" in html
+
+        conn.request("GET", "/api/anomalies?scene=5")
+        anomalies = json.loads(conn.getresponse().read())
+        assert anomalies["scene_num"] == 5
+        assert anomalies["rank_basis"] == "sudden_inflow_event_count"
+        assert anomalies["cumulative_amount_ranked"] is False
+        assert isinstance(anomalies["count_board"], list)
+        assert isinstance(anomalies["live_board"], list)
         assert "重新載入" not in live_html
         assert "視窗（秒）" not in live_html
 

@@ -56,7 +56,8 @@ OFF_MEETING_SLEEP_SEC = 600.0  # midpoint
 # After last_running_time, keep polling briefly so the last race can seal
 LAST_RACE_GRACE_SEC = 20 * 60
 
-# Sparse schedule buckets that should stagger across scenes
+# Sparse schedule buckets (2 min / 5 min). Each due scene is polled on its
+# own interval unless a scene is already on the denser ≤30 min cadence.
 SPARSE_STAGGER_MIN_SEC = 120.0  # 2 min / 5 min
 
 DEFAULT_STAGNANT_FRAMES = 3
