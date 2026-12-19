@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Callable
+from datetime import datetime, timedelta
+from typing import Any, Callable
 
 from .client import J18Client
 from .lifecycle import (
     DEFAULT_STAGNANT_FRAMES,
+    LAST_RACE_GRACE_SEC,
     OFF_MEETING_SLEEP_SEC,
     SPARSE_STAGGER_MIN_SEC,
     annotate_snapshot_lifecycle,
@@ -27,6 +28,7 @@ from .ops import OpsEventLog
 from .parse import (
     HKT,
     parse_helper_schedule,
+    odds_are_usable,
     parse_odds_response,
     parse_rank_lifecycle,
     parse_timely,
@@ -89,6 +91,8 @@ class Poller:
         self.meeting_active: bool = True
         self._was_off_meeting: bool = False
         self.schedule: dict[int, datetime] = {}
+        self.last_running_time: int | None = None
+        self._bootstrapped_date_id: int | None = None
 
     def _init_runtime(self, *, stagger: bool) -> None:
         now = self.clock()
@@ -218,38 +222,52 @@ class Poller:
         except (TypeError, ValueError):
             date_id_i = None
         self._reset_for_date(date_id_i)
+        self.last_running_time = timely.get("last_running_time")
 
         focus = timely.get("focus_scene")
         focus_type = timely.get("focus_type")
         result_scene = timely.get("result_scene")
         written: list[OddsSnapshot] = []
 
-        # Off meeting: timely only; no per-race odds/pools
-        if self.running_status == 0:
+        active, reason = self._resolve_meeting_active(timely, date_id_i)
+        if not active:
             self.meeting_active = False
-            log.info("running_status=0; off-meeting sleep (timely only)")
+            log.info("off-meeting sleep (%s)", reason)
             if not self._was_off_meeting:
                 self.ops.record(
                     "off_meeting",
-                    "休市／非賽馬日（timely only）",
+                    "休市／非賽馬日",
                     date_id=date_id_i,
-                    running_status=0,
+                    running_status=self.running_status,
+                    reason=reason,
                 )
             self._was_off_meeting = True
+            self._bootstrapped_date_id = None
             self.polls_done += 1
             self.ops.mark_poll(ok=True)
             return written
 
-        if self._was_off_meeting:
+        woke = self._was_off_meeting
+        if woke:
             self.ops.record(
                 "meeting_resume",
                 "賽馬日開始／恢復輪詢",
                 date_id=date_id_i,
                 running_status=self.running_status,
+                reason=reason,
             )
+        elif self.running_status == 0:
+            log.info("running_status=0 but %s; meeting active", reason)
         self._was_off_meeting = False
         self.meeting_active = True
         self._ensure_schedule()
+        if date_id_i != self._bootstrapped_date_id:
+            # Date-id reset staggers sparse polls; first active cycle should write now.
+            # Use clock()-large so this works even when monotonic is still < cadence.
+            due_at = self.clock() - 10_000.0
+            for rt in self.runtime.values():
+                rt.last_poll_at = due_at
+            self._bootstrapped_date_id = date_id_i
 
         candidates_dense: list[tuple[int, float]] = []
         candidates_sparse: list[tuple[int, float]] = []
@@ -347,7 +365,6 @@ class Poller:
             self.running_status = int(running) if running is not None else None
         except (TypeError, ValueError):
             self.running_status = None
-        self.meeting_active = self.running_status != 0
 
         date_id = timely.get("date_id")
         try:
@@ -355,8 +372,13 @@ class Poller:
         except (TypeError, ValueError):
             date_id_i = None
         self._reset_for_date(date_id_i)
+        self.last_running_time = timely.get("last_running_time")
         if scene_num not in self.runtime:
             self.runtime[scene_num] = SceneRuntime(scene_num=scene_num)
+        active, _reason = self._resolve_meeting_active(
+            timely, date_id_i, probe_scene=scene_num
+        )
+        self.meeting_active = active
         if self.meeting_active:
             self._ensure_schedule()
 
@@ -370,6 +392,97 @@ class Poller:
             result_scene=result_scene if isinstance(result_scene, int) else None,
             force_odds=True,
         )
+
+    def _wall_now(self) -> datetime:
+        wall = self.wall_clock()
+        if wall.tzinfo is None:
+            return wall.replace(tzinfo=HKT)
+        return wall
+
+    def _past_last_race(self, timely: dict[str, Any]) -> bool:
+        last_ts = timely.get("last_running_time")
+        if last_ts is None:
+            last_ts = self.last_running_time
+        try:
+            last_i = int(last_ts) if last_ts is not None else None
+        except (TypeError, ValueError):
+            last_i = None
+        if last_i is None:
+            return False
+        last_post = datetime.fromtimestamp(last_i, tz=HKT)
+        return self._wall_now() >= last_post + timedelta(seconds=LAST_RACE_GRACE_SEC)
+
+    def _probe_scene_num(
+        self,
+        timely: dict[str, Any],
+        *,
+        probe_scene: int | None = None,
+    ) -> int:
+        if probe_scene is not None:
+            return int(probe_scene)
+        focus = timely.get("focus_scene")
+        try:
+            focus_i = int(focus) if focus is not None else None
+        except (TypeError, ValueError):
+            focus_i = None
+        if focus_i is not None and focus_i in self.runtime:
+            return focus_i
+        if 1 in self.runtime:
+            return 1
+        if self.config.scenes:
+            return int(self.config.scenes[0])
+        return 1
+
+    def _probe_usable_odds(
+        self,
+        *,
+        date_id: int | None,
+        scene_num: int,
+    ) -> bool:
+        if date_id is None:
+            return False
+        try:
+            self._throttle()
+            odds_raw = self.client.fetch_odds(scene_num)
+            self._last_global_poll = self.clock()
+            snap = parse_odds_response(odds_raw, scene_num=scene_num)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("odds probe failed scene=%s: %s", scene_num, exc)
+            self.ops.record(
+                "odds_fail",
+                str(exc),
+                scene_num=scene_num,
+                date_id=date_id,
+            )
+            return False
+        usable = odds_are_usable(snap, date_id=date_id)
+        log.info(
+            "odds probe scene=%s date_id=%s usable=%s WIN=%.0f",
+            scene_num,
+            snap.date_id,
+            usable,
+            snap.pool_win,
+        )
+        return usable
+
+    def _resolve_meeting_active(
+        self,
+        timely: dict[str, Any],
+        date_id: int | None,
+        *,
+        probe_scene: int | None = None,
+    ) -> tuple[bool, str]:
+        """running_status!=0 is live; status 0 still wakes when odds exist."""
+        if self.running_status != 0:
+            return True, "running_status"
+        if date_id is None:
+            return False, "date_id cleared"
+        if self._past_last_race(timely):
+            return False, "last race finished"
+        scene = self._probe_scene_num(timely, probe_scene=probe_scene)
+        if self._probe_usable_odds(date_id=date_id, scene_num=scene):
+            return True, f"odds present scene={scene} date_id={date_id}"
+        return False, "no usable odds"
 
     def _poll_scene(
         self,

@@ -2,6 +2,7 @@ from datetime import datetime
 
 from cashflow.parse import (
     HKT,
+    odds_are_usable,
     parse_helper_schedule,
     parse_helper_title,
     parse_odds_response,
@@ -36,6 +37,49 @@ def test_parse_timely_nested(load_fixture):
     assert timely["focus_scene"] == 4
     assert timely["focus_type"] == 5
     assert timely["result_scene"] == 3
+
+
+def test_parse_timely_idle_lists_and_running_times():
+    timely = parse_timely(
+        {
+            "data": {
+                "data": {
+                    "running_status": 0,
+                    "date_id": 572,
+                    "date_val": "2026-12-20",
+                    "scene_count": 11,
+                    "scene_status": [],
+                    "scene_result": [],
+                    "first_running_time": 1797741000,
+                    "last_running_time": 1797760200,
+                }
+            }
+        }
+    )
+    assert timely["running_status"] == 0
+    assert timely["date_id"] == 572
+    assert timely["focus_scene"] is None
+    assert timely["result_scene"] is None
+    assert timely["first_running_time"] == 1797741000
+    assert timely["last_running_time"] == 1797760200
+
+
+def test_odds_are_usable_requires_win_pla_pool_and_date(load_fixture):
+    snap = parse_odds_response(load_fixture("j18-live-calc-odds-raw-scene1.json"))
+    assert odds_are_usable(snap, date_id=571) is True
+    assert odds_are_usable(snap, date_id=572) is False
+    empty = parse_odds_response(
+        {
+            "data": {
+                "date_id": 571,
+                "scene_num": 1,
+                "win": {},
+                "pla": {},
+                "pool": {},
+            }
+        }
+    )
+    assert odds_are_usable(empty, date_id=571) is False
 
 
 def test_parse_helper_title_happy_valley():

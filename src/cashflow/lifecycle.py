@@ -15,7 +15,10 @@ time_bar.start==1 is NOT a start signal by itself.
 
 Minutes-to-post poll table (preferred when helper post times are known):
 
-  running_status=0     → timely only every 5–15 min (no per-race odds)
+  running_status=0     → probe odds; if usable WIN/PLA+pool for this date_id
+                         and last race has not finished, treat meeting active
+                         and use the minutes-to-post table; otherwise timely
+                         (+ one odds probe) every 5–15 min
   m > 120              → 5 min
   120 >= m > 30        → 2 min
   30  >= m > 15        → 30 s
@@ -47,9 +50,11 @@ CADENCE_SEC: dict[Lifecycle, tuple[float, float]] = {
     Lifecycle.SKIP: (30.0, 60.0),
 }
 
-# Off-meeting timely-only recheck (seconds)
+# Off-meeting recheck (seconds): timely + one odds probe
 OFF_MEETING_CADENCE_SEC: tuple[float, float] = (300.0, 900.0)  # 5–15 min
 OFF_MEETING_SLEEP_SEC = 600.0  # midpoint
+# After last_running_time, keep polling briefly so the last race can seal
+LAST_RACE_GRACE_SEC = 20 * 60
 
 # Sparse schedule buckets that should stagger across scenes
 SPARSE_STAGGER_MIN_SEC = 120.0  # 2 min / 5 min

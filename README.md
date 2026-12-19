@@ -45,7 +45,7 @@ Open `http://127.0.0.1:8080/`.
 **臨場 is display-only:** no 視窗／自動刷新／重新載入 controls on the main board.  
 Window + refresh show as read-only status; cadence follows server lifecycle (`REFRESH_MODE` / `?refresh=` / `?window=` still work).  
 Advanced overrides (window / refresh / reload) live under **運維 → 進階覆寫**.  
-**Off-day** (`running_status=0`): clear 休市 banner; auto Live **off**.  
+**Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
 **Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
@@ -148,7 +148,8 @@ Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list
 
 | Condition | Cadence |
 | --- | --- |
-| `running_status=0` (off meeting) | timely only every **5–15 min**; no per-race odds/pools; UI auto Live off |
+| `running_status=0` and no usable odds / last race done / `date_id` cleared | timely + one odds probe every **5–15 min**; UI auto Live off (休市) |
+| `running_status=0` but WIN/PLA + pool already published for this `date_id` | treat meeting **active**; same minutes-to-post cadence as below; UI not 休市 |
 | minutes_to_post **> 120** | **5 min** (stagger scenes) |
 | **120 ≥ m > 30** | **2 min** (stagger scenes) |
 | **30 ≥ m > 15** | **30 s** |

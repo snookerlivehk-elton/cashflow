@@ -265,7 +265,7 @@ def ops_status_payload(
         "meeting_active": meeting_active,
         "running_status": running_status,
         "poller_running": poller_running,
-        "off_day": meeting_active is False or running_status == 0,
+        "off_day": meeting_active is False,
         "retention": retention or {},
         "summary": event_log.summary(),
         "events": events,

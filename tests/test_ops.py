@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 from cashflow.models import OddsSnapshot
-from cashflow.ops import OpsEventLog, history_days_payload, scan_snapshot_gaps
+from cashflow.ops import (
+    OpsEventLog,
+    history_days_payload,
+    ops_status_payload,
+    scan_snapshot_gaps,
+)
 from cashflow.store import JsonlSnapshotStore
 
 
@@ -59,3 +64,25 @@ def test_scan_snapshot_gaps_and_history(tmp_path):
     assert scene["has_curve"] is True
     assert scene["has_checkpoints"] is True
     assert scene["snapshot_count"] == 2
+
+
+def test_ops_off_day_follows_meeting_active_not_running_status(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    payload = ops_status_payload(
+        event_log=OpsEventLog(),
+        store=store,
+        meeting_active=True,
+        running_status=0,
+        poller_running=True,
+    )
+    assert payload["meeting_active"] is True
+    assert payload["running_status"] == 0
+    assert payload["off_day"] is False
+    idle = ops_status_payload(
+        event_log=OpsEventLog(),
+        store=store,
+        meeting_active=False,
+        running_status=0,
+        poller_running=True,
+    )
+    assert idle["off_day"] is True
