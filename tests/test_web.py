@@ -130,6 +130,10 @@ def test_http_endpoints(tmp_path):
         assert "/api/curves" in html
         assert "checkpointPanel" in html
         assert "/api/checkpoints" in html
+        assert "liveBoardHelp" in html
+        assert "短窗流入排名" in html
+        assert "剛才一小段" in html
+        assert "從臨場窗起點累積到某個檢查點" in html
         assert "封盤" in html
         assert "密封" not in html
         assert "重新載入" not in live_html

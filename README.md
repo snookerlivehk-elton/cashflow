@@ -47,7 +47,8 @@ Window + refresh show as read-only status; cadence follows server lifecycle (`RE
 Advanced overrides (window / refresh / reload) live under **運維 → 進階覆寫**.  
 **Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
 **Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
-Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
+Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.  
+Live board copy: upper list is the short-window inflow rank (default ~60s; falls back to the last two snapshots); lower **檢查點排行榜** is cumulative ΔWIN+ΔPLA from the late-window start to the selected T-N / 封盤 frame.
 
 | Route | Purpose |
 | --- | --- |

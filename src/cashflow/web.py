@@ -171,6 +171,18 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .panel h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.3rem; }
   .panel .hint { color: var(--muted); font-size: 0.78rem; margin: 0 0 0.7rem; }
+  .board-help {
+    margin: 0 0 0.75rem; padding: 0.7rem 0.85rem;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.55);
+  }
+  .board-help h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.35rem; }
+  .board-help p {
+    margin: 0.28rem 0 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5;
+  }
+  .board-help strong { color: var(--text); font-weight: 600; }
+  .panel .hint.help { line-height: 1.5; font-size: 0.8rem; }
+  .panel .hint.help strong { color: var(--text); font-weight: 600; }
   .curve-tools {
     display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center;
     margin-bottom: 0.55rem;
@@ -230,7 +242,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場大額流入</h1>
-      <p class="sub">ΔWIN＋ΔPLA 合計排名 · WIN／PLA 曲線分開比較</p>
+      <p class="sub">上方看剛才一小段誰在進錢 · 下方看臨場以來累積到檢查點 · WIN／PLA 曲線分開比較</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -242,6 +254,11 @@ PAGE_HTML = """<!DOCTYPE html>
   <section class="view" id="view-live">
     <div id="banner" class="banner"></div>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
+    <div class="board-help" id="liveBoardHelp">
+      <h2>短窗流入排名</h2>
+      <p>這張表看<strong>剛才一小段</strong>的投注資金變化。預設約最近 60 秒；若這段時間快照不足兩幀，會改用最後兩幀。每匹馬依 ΔWIN＋ΔPLA 估算流入由大到小排列。</p>
+      <p>上方 <strong>Δ合計</strong> 是這段時間整個獨贏＋位置彩池增加了多少；每列 <strong>合計</strong> 是該馬同期估算流入，<strong>ΔWIN</strong>／<strong>ΔPLA</strong> 分開獨贏與位置。可用來找剛剛突然湧入的馬，以及獨贏或位置哪一邊比較熱、流入是否伴隨賠率縮短。</p>
+    </div>
     <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
@@ -262,7 +279,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="checkpointPanel">
       <h2>檢查點排行榜</h2>
-      <p class="hint">T-30…T-1／封盤</p>
+      <p class="hint help">T-30…T-1／封盤。這張表看<strong>從臨場窗起點累積到某個檢查點</strong>的投注資金（預設約開跑前 45 分鐘起算；尚未封盤時，錨點是目前最後一幀）。切換分頁可比較開跑前 30 分鐘、最後幾分鐘與封盤時，哪些馬持續吸金。<strong>ΔP</strong> 是同期彩池累積增量；每列 <strong>合計</strong> 是該馬由起點累積到該檢查點的 ΔWIN＋ΔPLA。可用來看臨場以來資金往哪幾匹馬堆、後半段有沒有加速、封盤前獨贏／位置累積誰較大。這段累積通常會大於上方短窗的 Δ合計。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>
@@ -281,6 +298,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史檢查點／數字</h2>
+      <p class="hint help">與臨場頁相同：由臨場窗起點累積到所選檢查點。每列合計是該馬到該時刻的 ΔWIN＋ΔPLA；ΔP 是同期彩池累積增量。可回看封盤前資金如何往少數馬集中。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
