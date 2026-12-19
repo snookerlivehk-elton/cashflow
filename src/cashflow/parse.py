@@ -143,6 +143,20 @@ def parse_rank_lifecycle(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _as_mapping(value: Any) -> dict[str, Any]:
+    """timely scene_status / scene_result are dicts in-play and [] when idle."""
+    return value if isinstance(value, dict) else {}
+
+
+def _optional_int(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def parse_timely(payload: dict[str, Any]) -> dict[str, Any]:
     """Normalize delay/timely.txt JSON (often nested under data.data)."""
     root = payload
@@ -151,13 +165,16 @@ def parse_timely(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(root.get("data"), dict):
             root = root["data"]
 
-    scene_status = root.get("scene_status") or {}
-    scene_result = root.get("scene_result") or {}
+    scene_status = _as_mapping(root.get("scene_status"))
+    scene_result = _as_mapping(root.get("scene_result"))
     return {
         "running_status": root.get("running_status"),
         "date_id": root.get("date_id"),
+        "date_val": root.get("date_val"),
         "scene_count": root.get("scene_count"),
         "timely_time": root.get("time"),
+        "first_running_time": _optional_int(root.get("first_running_time")),
+        "last_running_time": _optional_int(root.get("last_running_time")),
         "focus_scene": scene_status.get("scene_num"),
         "focus_type": scene_status.get("type"),
         "result_scene": scene_result.get("scene_num"),
@@ -165,6 +182,20 @@ def parse_timely(payload: dict[str, Any]) -> dict[str, Any]:
         "raw_scene_status": scene_status,
         "raw_scene_result": scene_result,
     }
+
+
+def odds_are_usable(
+    snap: OddsSnapshot,
+    *,
+    date_id: int | None = None,
+) -> bool:
+    """True when WIN/PLA odds and a WIN or PLA pool exist for this meeting."""
+    if date_id is not None:
+        if snap.date_id is None or int(snap.date_id) != int(date_id):
+            return False
+    if not snap.win or not snap.pla:
+        return False
+    return snap.pool_win > 0 or snap.pool_pla > 0
 
 
 def snapshot_from_flat(
