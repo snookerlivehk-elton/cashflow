@@ -173,6 +173,18 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .panel h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.3rem; }
   .panel .hint { color: var(--muted); font-size: 0.78rem; margin: 0 0 0.7rem; }
+  .board-help {
+    margin: 0 0 0.75rem; padding: 0.7rem 0.85rem;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.55);
+  }
+  .board-help h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.35rem; }
+  .board-help p {
+    margin: 0.28rem 0 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5;
+  }
+  .board-help strong { color: var(--text); font-weight: 600; }
+  .panel .hint.help { line-height: 1.5; font-size: 0.8rem; }
+  .panel .hint.help strong { color: var(--text); font-weight: 600; }
   .curve-tools {
     display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center;
     margin-bottom: 0.55rem;
@@ -232,7 +244,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場大額流入</h1>
-      <p class="sub">ΔWIN＋ΔPLA 合計排名 · WIN／PLA 曲線分開比較</p>
+      <p class="sub">各榜時間窗不同 · 金額榜按 ΔWIN＋ΔPLA · 曲線 WIN／PLA 分開</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -244,23 +256,28 @@ PAGE_HTML = """<!DOCTYPE html>
   <section class="view" id="view-live">
     <div id="banner" class="banner"></div>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
+    <div class="board-help" id="liveBoardHelp">
+      <h2>臨場大額流入</h2>
+      <p>顯示<strong>剛才一小段</strong>每匹馬的估算流入：合計、ΔWIN、ΔPLA。時間窗預設約最近 <strong>60 秒</strong>；若這段快照不足兩幀，改用最後兩幀。</p>
+      <p>排名規則：按 <strong>ΔWIN＋ΔPLA</strong> 合計由大到小，只列合計為正且達門檻的前 12 匹。上方 <strong>Δ合計</strong> 是這段獨贏＋位置彩池增量，不是把表上各列相加。</p>
+    </div>
     <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
     <div id="board"><p class="empty">載入中…</p></div>
     <section class="panel" id="countPanel">
       <h2>突發流入次數</h2>
-      <p class="hint">由本場第一幀到現在（直至封盤），按突發次數排名。突發是短間隔內相對自身近期基線或佔全場流入份額的跳升，不是累積金額。</p>
+      <p class="hint help">顯示每匹馬被判定為<strong>突發流入</strong>的次數，以及最新獨贏／位置賠率。時間窗由<strong>本場第一幀到現在，直至封盤</strong>。排名規則：按<strong>突發次數</strong>由多到少，次數相同則較近一次突發在前；不是累積金額。突發指短間隔內該馬 ΔWIN＋ΔPLA 相對自身近期基線、且佔全場流入份額跳升。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
       <h2>即時流入異常</h2>
-      <p class="hint">最新一段間隔剛出現突發跳升的馬。顯示時間、ΔWIN、ΔPLA，以及獨贏賠率有沒有縮短。這一段不再是跳升就會下榜。</p>
+      <p class="hint help">顯示<strong>最新一段短間隔</strong>剛出現突發跳升的馬，並列出時間、ΔWIN、ΔPLA，以及獨贏賠率有沒有縮短。時間窗只看最新一段間隔。這不是金額排名：依<strong>馬號</strong>列出；最新一段不再是跳升就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="curvePanel">
       <h2>臨場累積流入曲線</h2>
-      <p class="hint">ΔWIN 實線 · ΔPLA 虛線 · 封盤後可重播</p>
+      <p class="hint help">顯示各馬由臨場窗起點累積的 <strong>ΔWIN 實線</strong>與 <strong>ΔPLA 虛線</strong>。時間窗預設約開跑前 <strong>45 分鐘</strong>到目前或<strong>封盤</strong>；尚未封盤時錨點是最後一幀。選馬規則：該窗結束時 ΔWIN＋ΔPLA 合計最高的前幾匹（預設 6 匹）。封盤後可重播。</p>
       <div class="curve-tools">
         <label class="inline"><input type="checkbox" id="replayMode"/> 重播</label>
         <label class="inline">時間軸
@@ -274,7 +291,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="checkpointPanel">
       <h2>檢查點排行榜</h2>
-      <p class="hint">T-30…T-1／封盤</p>
+      <p class="hint help">顯示由<strong>臨場窗起點累積到所選檢查點</strong>（T-30…T-1／封盤）的每馬流入。時間窗預設約開跑前 45 分鐘起算；尚未封盤時錨點是目前最後一幀。排名規則：按該檢查點的 <strong>ΔWIN＋ΔPLA</strong> 合計由大到小，只列前 12 匹。<strong>ΔP</strong> 是同期彩池累積增量。這段累積通常大於上方短窗的 Δ合計。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>

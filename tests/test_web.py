@@ -134,8 +134,23 @@ def test_http_endpoints(tmp_path):
         assert "密封" not in html
         assert "突發流入次數" in html
         assert "即時流入異常" in html
+        assert "臨場累積流入曲線" in html
+        assert "檢查點排行榜" in html
+        assert "liveBoardHelp" in html
+        assert "剛才一小段" in html
+        assert "最近 <strong>60 秒</strong>" in html
+        assert "ΔWIN＋ΔPLA" in html
+        assert "本場第一幀到現在，直至封盤" in html
+        assert "突發次數" in html
+        assert "最新一段短間隔" in html
+        assert "依<strong>馬號</strong>列出" in html
+        assert "開跑前 <strong>45 分鐘</strong>" in html
+        assert "臨場窗起點累積到所選檢查點" in html
         assert "不是累積金額" in html
         assert "/api/anomalies" in html
+        assert "countPanel" in html
+        assert "curvePanel" in html
+        assert "checkpointPanel" in html
 
         conn.request("GET", "/api/anomalies?scene=5")
         anomalies = json.loads(conn.getresponse().read())

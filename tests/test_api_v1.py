@@ -175,6 +175,11 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert anomalies["api_version"] == "v1"
         assert anomalies["rank_basis"] == "sudden_inflow_event_count"
         assert anomalies["cumulative_amount_ranked"] is False
+        assert isinstance(anomalies["count_board"], list)
+        assert isinstance(anomalies["live_board"], list)
+        assert "封盤" in (anomalies.get("count_hint_zh") or "")
+        assert "密封" not in (anomalies.get("count_hint_zh") or "")
+        assert "密封" not in (anomalies.get("live_hint_zh") or "")
 
         conn.request("GET", "/api/v1/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
@@ -270,3 +275,18 @@ def test_v1_requires_api_key_when_configured(tmp_path):
     finally:
         httpd.shutdown()
         state.stop_poller()
+
+
+def test_j18_docs_cover_anomaly_pull():
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "docs" / "j18-moneyflow-api.zh-CN.md").read_text(
+        encoding="utf-8"
+    )
+    assert "/api/v1/anomalies" in text
+    assert "count_board" in text
+    assert "live_board" in text
+    assert "突发流入次数" in text
+    assert "即时流入异常" in text
+    assert "封盤" in text
+    assert "密封" not in text
