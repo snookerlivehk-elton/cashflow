@@ -247,6 +247,10 @@ def wrap_checkpoints(
         "label": label,
         "message": payload.get("message"),
         "ranking": ranking_meta(),
+        "rank_basis": (board or {}).get("rank_basis")
+        or "interval_delta_win_plus_delta_pla",
+        "latest_label": (board or {}).get("latest_label"),
+        "rank_curve": (board or {}).get("rank_curve"),
         "board": board,
         "sealed_frame": sealed_frame,
     }

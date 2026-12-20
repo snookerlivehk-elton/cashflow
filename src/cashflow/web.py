@@ -60,7 +60,7 @@ PAGE_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>臨場大額流入</title>
+<title>臨場節點資金排名</title>
 <style>
   :root {
     --bg: #0f1419;
@@ -186,6 +186,10 @@ PAGE_HTML = """<!DOCTYPE html>
     width: 100%; height: 220px; display: block;
     background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
   }
+  #rankCurveCanvas, #histRankCurveCanvas {
+    width: 100%; height: 260px; display: block;
+    background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
+  }
   .legend {
     display: flex; flex-wrap: wrap; gap: 0.55rem 1rem;
     margin-top: 0.5rem; font-size: 0.78rem; color: var(--muted);
@@ -232,8 +236,8 @@ PAGE_HTML = """<!DOCTYPE html>
 <main>
   <div class="top">
     <div>
-      <h1>臨場大額流入</h1>
-      <p class="sub">ΔWIN＋ΔPLA 合計排名 · 列出本場有可用賠率的全部馬匹 · WIN／PLA 曲線分開比較</p>
+      <h1>臨場節點資金排名</h1>
+      <p class="sub">每個檢查點區間的 ΔWIN＋ΔPLA 排名 · 累計只作參考</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -248,21 +252,44 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
-    <p class="hint">按 ΔWIN＋ΔPLA 合計由大到小，列出本場有可用賠率的全部馬匹，包括合計為零或負數的馬。沒有金額的馬排在後面。</p>
-    <div id="board"><p class="empty">載入中…</p></div>
-    <section class="panel" id="countPanel">
-      <h2>突發流入次數</h2>
-      <p class="hint">由本場第一幀到現在（直至封盤），按突發次數排名。突發是短間隔內相對自身近期基線或佔全場流入份額的跳升，不是累積金額。</p>
-      <div id="countBoard"><p class="empty">載入中…</p></div>
+    <section class="panel" id="intervalTopPanel">
+      <h2>最新區間排名</h2>
+      <p class="hint">只排最近一個檢查點區間的 ΔWIN＋ΔPLA。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。</p>
+      <div class="cp-meta" id="liveIntervalMeta"></div>
+      <div id="board"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="liveAnomalyPanel">
-      <h2>即時流入異常</h2>
-      <p class="hint">最新一段間隔剛出現突發跳升的馬。顯示時間、ΔWIN、ΔPLA，以及獨贏賠率有沒有縮短。這一段不再是跳升就會下榜。</p>
-      <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
+    <section class="panel" id="rankCurvePanel">
+      <h2>區間排名曲線</h2>
+      <p class="hint">橫軸是節點 T-30…T-1／封盤，縱軸是該區間名次，第 1 名在頂。點上的金額是該區間合計，用來分辨名次跳動是否只是很少錢。</p>
+      <div class="curve-tools">
+        <label class="inline"><input type="checkbox" id="nodeReplayMode"/> 節點重播</label>
+        <label class="inline">節點
+          <input type="range" id="nodeReplayScrub" min="0" max="8" value="0" disabled/>
+        </label>
+        <span id="nodeReplayLabel" class="hint"></span>
+      </div>
+      <canvas id="rankCurveCanvas" width="900" height="260"></canvas>
+      <div class="legend" id="rankCurveLegend"></div>
+      <div id="nodeReplayBoard"></div>
+    </section>
+    <section class="panel" id="checkpointPanel">
+      <h2>檢查點區間資金／排名</h2>
+      <p class="hint">T-30…T-1／封盤。每個分頁只排該區間，累計金額只作參考，不是排序依據。</p>
+      <div class="cp-tabs" id="cpTabs"></div>
+      <div class="cp-meta" id="cpMeta"></div>
+      <div id="cpBoard"><p class="empty">載入中…</p></div>
+    </section>
+    <section class="panel" id="cumRefPanel">
+      <h2>累計資金參考</h2>
+      <p class="hint">滾動窗與檢查點累計金額只作參考，不是主排名。</p>
+      <div id="cumBoard"><p class="empty">載入中…</p></div>
+      <div class="cp-tabs" id="cumCpTabs"></div>
+      <div class="cp-meta" id="cumCpMeta"></div>
+      <div id="cumCpBoard"></div>
     </section>
     <section class="panel" id="curvePanel">
-      <h2>臨場累積流入曲線</h2>
-      <p class="hint">ΔWIN 實線 · ΔPLA 虛線 · 封盤後可重播</p>
+      <h2>臨場累積流入曲線（參考）</h2>
+      <p class="hint">ΔWIN 實線 · ΔPLA 虛線 · 這是累計金額曲線，不是區間排名曲線。封盤後可重播。</p>
       <div class="curve-tools">
         <label class="inline"><input type="checkbox" id="replayMode"/> 重播</label>
         <label class="inline">時間軸
@@ -274,12 +301,15 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="legend" id="curveLegend"></div>
       <div id="replayBoard"></div>
     </section>
-    <section class="panel" id="checkpointPanel">
-      <h2>檢查點排行榜</h2>
-      <p class="hint">T-30…T-1／封盤。每個檢查點列出該場有可用賠率的全部馬匹，按 ΔWIN＋ΔPLA 合計由大到小；沒有金額的馬排在後面。</p>
-      <div class="cp-tabs" id="cpTabs"></div>
-      <div class="cp-meta" id="cpMeta"></div>
-      <div id="cpBoard"><p class="empty">載入中…</p></div>
+    <section class="panel" id="countPanel">
+      <h2>突發流入次數（參考）</h2>
+      <p class="hint">參考用。主產品是檢查點區間的資金流向與排名，不是突發次數。</p>
+      <div id="countBoard"><p class="empty">載入中…</p></div>
+    </section>
+    <section class="panel" id="liveAnomalyPanel">
+      <h2>即時流入異常（參考）</h2>
+      <p class="hint">最新一段間隔剛出現突發跳升的馬。顯示時間、ΔWIN、ΔPLA，以及獨贏賠率有沒有縮短。這一段不再是跳升就會下榜。</p>
+      <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
   </section>
 
@@ -288,22 +318,43 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="day-nav" id="dayNav"></div>
     <div class="scene-nav" id="histSceneNav"></div>
     <div class="meta" id="histMeta"></div>
-    <section class="panel">
-      <h2>歷史突發流入次數</h2>
-      <p class="hint">由該場第一幀到封盤，按突發次數排名。不是累積金額。</p>
-      <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
+    <section class="panel" id="histRankCurvePanel">
+      <h2>歷史區間排名曲線</h2>
+      <p class="hint">橫軸是節點，縱軸是該區間名次，第 1 名在頂。金額是該區間合計。</p>
+      <div class="curve-tools">
+        <label class="inline"><input type="checkbox" id="histNodeReplayMode"/> 節點重播</label>
+        <label class="inline">節點
+          <input type="range" id="histNodeReplayScrub" min="0" max="8" value="0"/>
+        </label>
+        <span id="histNodeReplayLabel" class="hint"></span>
+      </div>
+      <canvas id="histRankCurveCanvas" width="900" height="260"></canvas>
+      <div class="legend" id="histRankCurveLegend"></div>
+      <div id="histNodeReplayBoard"></div>
     </section>
     <section class="panel">
-      <h2>歷史曲線</h2>
+      <h2>歷史檢查點區間資金／排名</h2>
+      <p class="hint">每個分頁顯示該區間的排名與 ΔWIN／ΔPLA，不是累計金額排名。累計只作參考。</p>
+      <div class="cp-tabs" id="histCpTabs"></div>
+      <div class="cp-meta" id="histCpMeta"></div>
+      <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
+    </section>
+    <section class="panel">
+      <h2>歷史累計資金參考</h2>
+      <p class="hint">累計 ΔWIN＋ΔPLA 只作參考，不是歷史檢查點的排序依據。</p>
+      <div class="cp-tabs" id="histCumCpTabs"></div>
+      <div class="cp-meta" id="histCumCpMeta"></div>
+      <div id="histCumCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
+    </section>
+    <section class="panel">
+      <h2>歷史曲線（累計參考）</h2>
       <canvas id="histCurveCanvas" width="900" height="220"></canvas>
       <div class="legend" id="histCurveLegend"></div>
     </section>
     <section class="panel">
-      <h2>歷史檢查點／數字</h2>
-      <p class="hint">T-30…T-1／封盤。每個檢查點列出該場有可用賠率的全部馬匹，按 ΔWIN＋ΔPLA 合計由大到小；沒有金額的馬排在後面。</p>
-      <div class="cp-tabs" id="histCpTabs"></div>
-      <div class="cp-meta" id="histCpMeta"></div>
-      <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
+      <h2>歷史突發流入次數（參考）</h2>
+      <p class="hint">參考用，不是主排名。</p>
+      <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
   </section>
 
@@ -373,11 +424,13 @@ const state = {
   replayIndex: null,
   checkpoints: null,
   cpLabel: null,
+  nodeReplayIndex: 0,
   histDateId: null,
   histScene: null,
   histCurve: null,
   histCheckpoints: null,
   histCpLabel: null,
+  histNodeReplayIndex: 0,
 };
 
 function qsParam(name) {
@@ -554,12 +607,43 @@ async function boot() {
     if (!btn) return;
     state.cpLabel = btn.getAttribute('data-label');
     renderCheckpoints('cpTabs', 'cpMeta', 'cpBoard', state.checkpoints, state.cpLabel, (l) => { state.cpLabel = l; });
+    syncNodeReplayFromLabel(state.checkpoints, state.cpLabel, false);
   });
   $('histCpTabs').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-label]');
     if (!btn) return;
     state.histCpLabel = btn.getAttribute('data-label');
     renderCheckpoints('histCpTabs', 'histCpMeta', 'histCpBoard', state.histCheckpoints, state.histCpLabel, (l) => { state.histCpLabel = l; });
+    syncNodeReplayFromLabel(state.histCheckpoints, state.histCpLabel, true);
+  });
+  if ($('cumCpTabs')) {
+    $('cumCpTabs').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-label]');
+      if (!btn) return;
+      renderCumulativeCheckpoints('cumCpTabs', 'cumCpMeta', 'cumCpBoard', state.checkpoints, btn.getAttribute('data-label'));
+    });
+  }
+  if ($('histCumCpTabs')) {
+    $('histCumCpTabs').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-label]');
+      if (!btn) return;
+      renderCumulativeCheckpoints('histCumCpTabs', 'histCumCpMeta', 'histCumCpBoard', state.histCheckpoints, btn.getAttribute('data-label'));
+    });
+  }
+  $('nodeReplayMode').addEventListener('change', () => {
+    const on = $('nodeReplayMode').checked;
+    $('nodeReplayScrub').disabled = !on;
+    if (on) armTimer();
+    applyNodeReplay(false);
+  });
+  $('nodeReplayScrub').addEventListener('input', () => {
+    state.nodeReplayIndex = Number($('nodeReplayScrub').value);
+    applyNodeReplay(false);
+  });
+  $('histNodeReplayMode').addEventListener('change', () => applyNodeReplay(true));
+  $('histNodeReplayScrub').addEventListener('input', () => {
+    state.histNodeReplayIndex = Number($('histNodeReplayScrub').value);
+    applyNodeReplay(true);
   });
 
   const page = qsParam('page') || 'live';
@@ -658,6 +742,7 @@ async function pickNextActiveScene(current) {
 
 async function maybeJumpScene() {
   if ($('replayMode') && $('replayMode').checked) return;
+  if ($('nodeReplayMode') && $('nodeReplayMode').checked) return;
   const cur = state.scene;
   if (state.lastJumpedFrom === cur) return;
   const next = await pickNextActiveScene(cur);
@@ -847,6 +932,207 @@ async function loadAnomalies() {
   }
 }
 
+function labelZh(label) {
+  return label === 'SEALED' ? '封盤' : label;
+}
+
+function intervalFromZh(frame) {
+  const from = frame && frame.interval_from;
+  if (!from || from === 'late_window_start') return '晚窗起點';
+  return labelZh(from);
+}
+
+function renderIntervalTable(rows, emptyText) {
+  if (!rows || !rows.length) {
+    return '<p class="empty">' + (emptyText || '此區間尚無可用賠率馬匹') + '</p>';
+  }
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔區間ΔP</th><th>累計參考</th><th>賠率</th></tr></thead><tbody>';
+  rows.forEach((e) => {
+    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
+      + fmt(e.delta_investment_est) + '</td><td class="mono">' + fmt(e.delta_win)
+      + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>' + pct(e.share_of_delta_pool)
+      + '</td><td class="mono">' + fmt(e.cum_combined) + '</td><td>'
+      + (e.odds != null ? e.odds : '—') + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  return html;
+}
+
+function frameByLabel(board, label) {
+  if (!board || !board.frames) return null;
+  return board.frames.find((f) => f.label === label) || board.frames[board.frames.length - 1];
+}
+
+function renderLiveIntervalBoard() {
+  const board = state.checkpoints;
+  const meta = $('liveIntervalMeta');
+  if (!board || !board.frames || !board.frames.length) {
+    if (meta) meta.textContent = '';
+    if (!$('board').querySelector('table')) {
+      $('board').innerHTML = '<p class="empty">尚無區間排名（需要 ≥2 幀快照）</p>';
+    }
+    return;
+  }
+  const label = board.latest_label || (board.sealed ? 'SEALED' : board.frames[board.frames.length - 1].label);
+  const frame = frameByLabel(board, label);
+  if (meta) {
+    meta.textContent = '節點 ' + labelZh(frame.label) + ' · 區間 ' + intervalFromZh(frame)
+      + ' → ' + labelZh(frame.label) + ' · 區間ΔP ' + fmt(frame.delta_pool);
+  }
+  $('board').innerHTML = renderIntervalTable(frame.leaderboard || [], '此區間尚無可用賠率馬匹');
+}
+
+function drawRankCurve(canvasId, legendId, board, selectedIndex) {
+  const canvas = $(canvasId);
+  const legend = $(legendId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (legend) legend.innerHTML = '';
+  const curve = board && board.rank_curve;
+  if (!curve || !curve.points || curve.points.length < 1 || !(curve.horses || []).length) {
+    ctx.fillStyle = '#8b9aab';
+    ctx.font = '14px sans-serif';
+    ctx.fillText('尚無區間排名曲線', 24, H / 2);
+    return;
+  }
+  const horses = curve.horses;
+  const pts = curve.points;
+  let maxRank = 1;
+  horses.forEach((h) => {
+    pts.forEach((p) => {
+      if (p.ranks && p.ranks[h] != null) maxRank = Math.max(maxRank, p.ranks[h]);
+    });
+  });
+  const pad = { l: 40, r: 58, t: 18, b: 32 };
+  const xAt = (i) => pad.l + (pts.length === 1 ? 0 : (i / (pts.length - 1)) * (W - pad.l - pad.r));
+  const yAt = (rank) => pad.t + ((rank - 1) / Math.max(1, maxRank - 1)) * (H - pad.t - pad.b);
+  ctx.strokeStyle = '#2a3542';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad.l, pad.t);
+  ctx.lineTo(pad.l, H - pad.b);
+  ctx.lineTo(W - pad.r, H - pad.b);
+  ctx.stroke();
+  ctx.fillStyle = '#8b9aab';
+  ctx.font = '11px sans-serif';
+  ctx.fillText('1', 18, pad.t + 4);
+  ctx.fillText(String(maxRank), 12, H - pad.b);
+  pts.forEach((p, i) => {
+    ctx.fillText(labelZh(p.label), xAt(i) - 12, H - 8);
+  });
+  horses.forEach((h, hi) => {
+    const color = CURVE_COLORS[hi % CURVE_COLORS.length];
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started = false;
+    pts.forEach((p, i) => {
+      const rank = p.ranks ? p.ranks[h] : null;
+      if (rank == null) return;
+      const x = xAt(i), y = yAt(rank);
+      if (!started) { ctx.moveTo(x, y); started = true; }
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    pts.forEach((p, i) => {
+      const rank = p.ranks ? p.ranks[h] : null;
+      if (rank == null) return;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(xAt(i), yAt(rank), 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  });
+  const sel = selectedIndex != null ? selectedIndex : pts.length - 1;
+  if (sel >= 0 && sel < pts.length) {
+    const x = xAt(sel);
+    ctx.strokeStyle = '#e8eef4';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x, pad.t);
+    ctx.lineTo(x, H - pad.b);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const p = pts[sel];
+    horses.forEach((h, hi) => {
+      const rank = p.ranks ? p.ranks[h] : null;
+      const amt = p.amounts ? p.amounts[h] : null;
+      if (rank == null) return;
+      ctx.fillStyle = CURVE_COLORS[hi % CURVE_COLORS.length];
+      ctx.font = '10px sans-serif';
+      const text = fmt(amt);
+      const tw = ctx.measureText(text).width;
+      const leftSide = sel >= pts.length - 1 || (xAt(sel) + 8 + tw) > (W - 4);
+      const tx = leftSide ? (xAt(sel) - 8 - tw) : (xAt(sel) + 6);
+      ctx.fillText(text, tx, yAt(rank) - 4);
+    });
+  }
+  if (legend) {
+    const p = pts[Math.max(0, Math.min(sel, pts.length - 1))];
+    horses.forEach((h, hi) => {
+      const color = CURVE_COLORS[hi % CURVE_COLORS.length];
+      const rank = p && p.ranks ? p.ranks[h] : null;
+      const amt = p && p.amounts ? p.amounts[h] : null;
+      legend.innerHTML += '<span><i style="background:' + color + '"></i>馬 ' + h
+        + (rank != null ? (' · #' + rank) : '')
+        + (amt != null ? (' · ' + fmt(amt)) : '') + '</span>';
+    });
+  }
+}
+
+function syncNodeReplayFromLabel(board, label, history) {
+  if (!board || !board.frames) return;
+  const idx = board.frames.findIndex((f) => f.label === label);
+  if (idx < 0) return;
+  if (history) {
+    state.histNodeReplayIndex = idx;
+    if ($('histNodeReplayScrub')) $('histNodeReplayScrub').value = String(idx);
+  } else {
+    state.nodeReplayIndex = idx;
+    if ($('nodeReplayScrub')) $('nodeReplayScrub').value = String(idx);
+  }
+  applyNodeReplay(history);
+}
+
+function applyNodeReplay(history) {
+  const board = history ? state.histCheckpoints : state.checkpoints;
+  const canvasId = history ? 'histRankCurveCanvas' : 'rankCurveCanvas';
+  const legendId = history ? 'histRankCurveLegend' : 'rankCurveLegend';
+  const labelId = history ? 'histNodeReplayLabel' : 'nodeReplayLabel';
+  const boardId = history ? 'histNodeReplayBoard' : 'nodeReplayBoard';
+  const scrub = history ? $('histNodeReplayScrub') : $('nodeReplayScrub');
+  if (!board || !board.frames || !board.frames.length) {
+    drawRankCurve(canvasId, legendId, null, null);
+    if ($(labelId)) $(labelId).textContent = '';
+    if ($(boardId)) $(boardId).innerHTML = '';
+    return;
+  }
+  if (scrub) scrub.max = String(board.frames.length - 1);
+  let idx = history ? state.histNodeReplayIndex : state.nodeReplayIndex;
+  const replayOn = history
+    ? ($('histNodeReplayMode') && $('histNodeReplayMode').checked)
+    : ($('nodeReplayMode') && $('nodeReplayMode').checked);
+  if (!replayOn) {
+    const latest = board.latest_label || board.frames[board.frames.length - 1].label;
+    idx = Math.max(0, board.frames.findIndex((f) => f.label === latest));
+  }
+  idx = Math.max(0, Math.min(idx, board.frames.length - 1));
+  if (history) state.histNodeReplayIndex = idx;
+  else state.nodeReplayIndex = idx;
+  if (scrub) scrub.value = String(idx);
+  const frame = board.frames[idx];
+  drawRankCurve(canvasId, legendId, board, idx);
+  if ($(labelId)) {
+    $(labelId).textContent = labelZh(frame.label) + ' · 區間 ' + intervalFromZh(frame)
+      + ' → ' + labelZh(frame.label);
+  }
+  if ($(boardId)) {
+    $(boardId).innerHTML = renderIntervalTable(frame.leaderboard || []);
+  }
+}
+
 async function loadCheckpoints() {
   try {
     const res = await fetch('/api/checkpoints?scene=' + encodeURIComponent(state.scene));
@@ -856,15 +1142,20 @@ async function loadCheckpoints() {
     if (state.checkpoints && state.checkpoints.frames && state.checkpoints.frames.length) {
       const labels = state.checkpoints.frames.map((f) => f.label);
       if (!state.cpLabel || !labels.includes(state.cpLabel)) {
-        state.cpLabel = labels.includes('SEALED') ? 'SEALED' : labels[labels.length - 1];
+        state.cpLabel = state.checkpoints.latest_label
+          || (labels.includes('SEALED') ? 'SEALED' : labels[labels.length - 1]);
       }
     } else state.cpLabel = null;
     renderCheckpoints('cpTabs', 'cpMeta', 'cpBoard', state.checkpoints, state.cpLabel, (l) => { state.cpLabel = l; });
+    renderCumulativeCheckpoints('cumCpTabs', 'cumCpMeta', 'cumCpBoard', state.checkpoints, state.cpLabel);
+    renderLiveIntervalBoard();
+    applyNodeReplay(false);
   } catch (e) {
     state.checkpoints = null;
     $('cpTabs').innerHTML = '';
     $('cpMeta').textContent = '';
     $('cpBoard').innerHTML = '<p class="empty">尚無檢查點資料</p>';
+    drawRankCurve('rankCurveCanvas', 'rankCurveLegend', null, null);
   }
 }
 
@@ -880,7 +1171,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
   }
   tabs.innerHTML = board.frames.map((f) => {
     const active = f.label === selectedLabel ? ' active' : '';
-    const labelText = f.label === 'SEALED' ? '封盤' : f.label;
+    const labelText = labelZh(f.label);
     return '<button type="button" class="' + active.trim() + '" data-label="'
       + f.label + '">' + labelText + '</button>';
   }).join('');
@@ -889,21 +1180,43 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     ? ('偏移 ' + (frame.offset_sec >= 0 ? '+' : '') + Number(frame.offset_sec).toFixed(0) + 's')
     : '';
   meta.textContent = [
+    '區間 ' + intervalFromZh(frame) + ' → ' + labelZh(frame.label),
     '實際時間 ' + shortTime(frame.t),
     off,
-    'ΔP ' + fmt(frame.delta_pool),
+    '區間ΔP ' + fmt(frame.delta_pool),
+    '累計ΔP參考 ' + fmt(frame.cum_delta_pool),
   ].filter(Boolean).join(' · ');
-  const rows = frame.leaderboard || [];
-  if (!rows.length) {
-    box.innerHTML = '<p class="empty">此檢查點尚無可用賠率</p>';
+  box.innerHTML = renderIntervalTable(frame.leaderboard || []);
+}
+
+function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLabel) {
+  const tabs = $(tabsId);
+  const meta = $(metaId);
+  const box = $(boardId);
+  if (!tabs || !meta || !box) return;
+  if (!board || !board.frames || !board.frames.length) {
+    tabs.innerHTML = '';
+    meta.textContent = '';
+    box.innerHTML = '<p class="empty">尚無累計參考</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔ΔP</th><th>賠率</th></tr></thead><tbody>';
+  tabs.innerHTML = board.frames.map((f) => {
+    const active = f.label === selectedLabel ? ' active' : '';
+    return '<button type="button" class="' + active.trim() + '" data-label="'
+      + f.label + '">' + labelZh(f.label) + '</button>';
+  }).join('');
+  const frame = board.frames.find((f) => f.label === selectedLabel) || board.frames[board.frames.length - 1];
+  meta.textContent = '累計參考 · ' + labelZh(frame.label) + ' · 累計ΔP ' + fmt(frame.cum_delta_pool);
+  const rows = frame.cumulative_leaderboard || [];
+  if (!rows.length) {
+    box.innerHTML = '<p class="empty">尚無累計參考</p>';
+    return;
+  }
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>累計合計</th><th>ΔWIN</th><th>ΔPLA</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
       + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
-      + '</td><td>' + fmt(e.delta_pla) + '</td><td>' + pct(e.share_of_delta_pool)
-      + '</td><td>' + (e.odds != null ? e.odds : '—') + '</td></tr>';
+      + '</td><td>' + fmt(e.delta_pla) + '</td></tr>';
   });
   html += '</tbody></table>';
   box.innerHTML = html;
@@ -1011,13 +1324,16 @@ function render(data) {
     : '';
   $('disclaimer').textContent = data.disclaimer
     || 'estimated from WIN+PLA pool + odds; not official per-horse investment';
+  const cumBox = $('cumBoard');
   if (!rows.length) {
-    if (state.meetingActive === false) {
-      $('board').innerHTML = '<p class="empty">休市中。切換至「歷史」可查看保留賽馬日曲線與數字。</p>';
-    } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
-      $('board').innerHTML = '<p class="empty">本場已封盤／開賽，榜面凍結。</p>';
-    } else {
-      $('board').innerHTML = '<p class="empty">尚無上榜資料（需要 ≥2 幀快照）</p>';
+    if (cumBox) {
+      if (state.meetingActive === false) {
+        cumBox.innerHTML = '<p class="empty">休市中。切換至「歷史」可查看保留賽馬日曲線與數字。</p>';
+      } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
+        cumBox.innerHTML = '<p class="empty">滾動窗累計參考已凍結。</p>';
+      } else {
+        cumBox.innerHTML = '<p class="empty">尚無累計參考（需要 ≥2 幀快照）</p>';
+      }
     }
     return;
   }
@@ -1043,7 +1359,7 @@ function render(data) {
       + '</tr>';
   });
   html += '</tbody></table>';
-  $('board').innerHTML = html;
+  if (cumBox) cumBox.innerHTML = html;
 }
 
 async function loadHistory() {
@@ -1138,11 +1454,17 @@ async function loadHistScene() {
       state.histCheckpoints, state.histCpLabel,
       (l) => { state.histCpLabel = l; }
     );
+    renderCumulativeCheckpoints(
+      'histCumCpTabs', 'histCumCpMeta', 'histCumCpBoard',
+      state.histCheckpoints, state.histCpLabel
+    );
+    applyNodeReplay(true);
   } catch (e) {
     state.histCheckpoints = null;
     $('histCpTabs').innerHTML = '';
     $('histCpMeta').textContent = '';
     $('histCpBoard').innerHTML = '<p class="empty">尚無檢查點</p>';
+    drawRankCurve('histRankCurveCanvas', 'histRankCurveLegend', null, null);
   }
   try {
     const ares = await fetch(
@@ -1635,7 +1957,56 @@ class AppState:
         index: int | None = None,
         at: str | None = None,
         date_id: int | None = None,
+        label: str | None = None,
     ) -> dict[str, Any]:
+        cp = ensure_checkpoints_for_scene(
+            self.store,
+            self.checkpoints,
+            scene,
+            date_id=date_id,
+            late_window_sec=self.late_window_sec,
+            min_abs_delta_i=0.0,
+        )
+        if label:
+            if cp is None:
+                return {
+                    "scene_num": scene,
+                    "date_id": date_id,
+                    "error": "no checkpoint nodes",
+                }
+            frame = None
+            for fr in cp.frames:
+                if fr.label == label:
+                    frame = fr
+                    break
+            if frame is None:
+                return {
+                    "scene_num": scene,
+                    "date_id": date_id,
+                    "error": f"unknown checkpoint label: {label}",
+                }
+            labels = [f.label for f in cp.frames]
+            return {
+                "scene_num": scene,
+                "date_id": cp.date_id if date_id is None else date_id,
+                "sealed": cp.sealed,
+                "replay_kind": "checkpoint_node",
+                "label": frame.label,
+                "index": labels.index(frame.label),
+                "t": frame.t,
+                "interval_from": frame.interval_from,
+                "rank_basis": "interval_delta_win_plus_delta_pla",
+                "leaderboard": [h.to_dict() for h in frame.leaderboard],
+                "frame": frame.to_dict(),
+                "rank_curve": cp.to_dict().get("rank_curve"),
+                "checkpoints": {
+                    "labels": labels,
+                    "latest_label": cp.latest_label,
+                    "frames": [f.to_dict() for f in cp.frames],
+                    "post_time": cp.post_time,
+                    "rank_curve": cp.to_dict().get("rank_curve"),
+                },
+            }
         series = ensure_curve_for_scene(
             self.store,
             self.curves,
@@ -1653,19 +2024,15 @@ class AppState:
         out["date_id"] = series.date_id if date_id is None else date_id
         out["sealed"] = series.sealed
         # Attach matching checkpoint frames for sealed replay UI
-        cp = ensure_checkpoints_for_scene(
-            self.store,
-            self.checkpoints,
-            scene,
-            date_id=date_id,
-            late_window_sec=self.late_window_sec,
-            min_abs_delta_i=min(self.min_delta_i, 1.0),
-        )
         if cp is not None:
+            board = cp.to_dict()
             out["checkpoints"] = {
                 "labels": [f.label for f in cp.frames],
-                "frames": [f.to_dict() for f in cp.frames],
+                "latest_label": cp.latest_label,
+                "frames": board.get("frames"),
                 "post_time": cp.post_time,
+                "rank_curve": board.get("rank_curve"),
+                "rank_basis": board.get("rank_basis"),
             }
         return out
 
@@ -1839,9 +2206,10 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                             self._json(400, {"error": "invalid index", "api_version": API_VERSION})
                             return
                     at = (qs.get("at") or [None])[0]
+                    label = (qs.get("label") or [None])[0]
                     payload = wrap_replay(
                         state.replay_payload(
-                            scene, index=index, at=at, date_id=date_id
+                            scene, index=index, at=at, date_id=date_id, label=label
                         )
                     )
                     code = 404 if payload.get("error") else 200
@@ -1929,8 +2297,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         self._json(400, {"error": "invalid index"})
                         return
                 at = (qs.get("at") or [None])[0]
+                label = (qs.get("label") or [None])[0]
                 payload = state.replay_payload(
-                    scene, index=index, at=at, date_id=date_id
+                    scene, index=index, at=at, date_id=date_id, label=label
                 )
                 code = 404 if payload.get("error") else 200
                 self._json(code, payload)

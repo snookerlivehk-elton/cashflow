@@ -1,7 +1,11 @@
-"""Late-window checkpoint leaderboard frames (separate from continuous curves).
+"""Late-window checkpoint interval ranks (separate from continuous curves).
 
 Per scene, store ranking boards at fixed offsets before post:
-T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1 (minutes) and SEALED.
+T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1 (minutes) and SEALED (封盤).
+
+Primary record at each node is THAT interval's money flow:
+ΔWIN, ΔPLA, combined amount, and rank for every horse with usable odds.
+Cumulative amount is stored only as a reference and is not the sort key.
 
 Never mark a frame as missed — if the poller did not hit the exact second,
 pick the nearest sample (or interpolate straddling neighbors). Tolerances
@@ -20,15 +24,7 @@ from typing import Any
 from .attribution import attribute_pla_delta, attribute_win_delta
 from .leaderboard import looks_sealed
 from .models import OddsSnapshot, parse_fetched_at
-from .ranking import (
-    PLA_SCORE_WEIGHT,
-    clip_ranked,
-    combined_amount,
-    horse_sort_key,
-    horses_with_usable_odds,
-    ranking_sort_key,
-    score_horse,
-)
+from .ranking import PLA_SCORE_WEIGHT, combined_amount, score_horse
 
 # Minute offsets before post (negative of minutes-to-post)
 CHECKPOINT_OFFSETS_MIN: tuple[int, ...] = (30, 15, 10, 5, 4, 3, 2, 1)
@@ -47,31 +43,33 @@ TOLERANCE_SEC: dict[str, float] = {
     SEALED_LABEL: 30.0,
 }
 
-DEFAULT_TOP_N = None  # full field; a positive cap is CLI-only
-DEFAULT_MIN_ABS_DELTA_I = 1.0  # unused for inclusion; kept for call-site compatibility
+# 0 = every horse with usable odds (interval boards are full-field).
+DEFAULT_TOP_N = 0
+DEFAULT_MIN_ABS_DELTA_I = 0.0
+RANK_BASIS = "interval_delta_win_plus_delta_pla"
+INTERVAL_START_LABEL = "late_window_start"
 
 
 @dataclass
 class CheckpointHorse:
     rank: int
     horse: str
-    delta_investment_est: float | None  # combined ΔWIN + w·ΔPLA
+    delta_investment_est: float  # interval combined ΔWIN + w·ΔPLA (sort key)
     share_of_delta_pool: float | None
     odds: float | None
     confidence: str
     odds_t0: float | None = None  # WIN odds at late-window start (optional)
-    delta_win: float | None = None
-    delta_pla: float | None = None
+    delta_win: float | None = None  # interval ΔWIN
+    delta_pla: float | None = None  # interval ΔPLA
+    cum_combined: float | None = None  # cumulative reference, not the sort key
+    cum_win: float | None = None
+    cum_pla: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "rank": self.rank,
             "horse": self.horse,
-            "delta_investment_est": (
-                None
-                if self.delta_investment_est is None
-                else round(self.delta_investment_est, 2)
-            ),
+            "delta_investment_est": round(self.delta_investment_est, 2),
             "delta_win": (
                 None if self.delta_win is None else round(self.delta_win, 2)
             ),
@@ -86,6 +84,11 @@ class CheckpointHorse:
             "odds": self.odds,
             "odds_t0": self.odds_t0,
             "confidence": self.confidence,
+            "cum_combined": (
+                None if self.cum_combined is None else round(self.cum_combined, 2)
+            ),
+            "cum_win": None if self.cum_win is None else round(self.cum_win, 2),
+            "cum_pla": None if self.cum_pla is None else round(self.cum_pla, 2),
         }
 
 
@@ -99,10 +102,16 @@ class CheckpointFrame:
     within_tolerance: bool
     tolerance_sec: float
     lifecycle: str | None
-    delta_pool: float
+    delta_pool: float  # interval pool ΔWIN+ΔPLA
     leaderboard: list[CheckpointHorse]
     flags: list[str] = field(default_factory=list)
     source_index: int | None = None
+    interval_from: str = INTERVAL_START_LABEL
+    interval_from_t: str | None = None
+    cum_delta_pool: float = 0.0
+    delta_pool_win: float = 0.0
+    delta_pool_pla: float = 0.0
+    cumulative_leaderboard: list[CheckpointHorse] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -115,46 +124,27 @@ class CheckpointFrame:
             "tolerance_sec": self.tolerance_sec,
             "lifecycle": self.lifecycle,
             "delta_pool": round(self.delta_pool, 2),
+            "delta_pool_win": round(self.delta_pool_win, 2),
+            "delta_pool_pla": round(self.delta_pool_pla, 2),
+            "cum_delta_pool": round(self.cum_delta_pool, 2),
+            "interval_from": self.interval_from,
+            "interval_from_t": self.interval_from_t,
+            "rank_basis": RANK_BASIS,
             "flags": list(self.flags),
             "source_index": self.source_index,
             "leaderboard": [h.to_dict() for h in self.leaderboard],
+            "cumulative_leaderboard": [
+                h.to_dict() for h in self.cumulative_leaderboard
+            ],
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CheckpointFrame:
-        board = []
-        for row in data.get("leaderboard") or []:
-            board.append(
-                CheckpointHorse(
-                    rank=int(row["rank"]),
-                    horse=str(row["horse"]),
-                    delta_investment_est=(
-                        None
-                        if row.get("delta_investment_est") is None
-                        else float(row["delta_investment_est"])
-                    ),
-                    share_of_delta_pool=(
-                        None
-                        if row.get("share_of_delta_pool") is None
-                        else float(row["share_of_delta_pool"])
-                    ),
-                    odds=None if row.get("odds") is None else float(row["odds"]),
-                    confidence=str(row.get("confidence") or "ok"),
-                    odds_t0=(
-                        None if row.get("odds_t0") is None else float(row["odds_t0"])
-                    ),
-                    delta_win=(
-                        None
-                        if row.get("delta_win") is None
-                        else float(row["delta_win"])
-                    ),
-                    delta_pla=(
-                        None
-                        if row.get("delta_pla") is None
-                        else float(row["delta_pla"])
-                    ),
-                )
-            )
+        board = [_horse_from_dict(row) for row in (data.get("leaderboard") or [])]
+        cum_board = [
+            _horse_from_dict(row)
+            for row in (data.get("cumulative_leaderboard") or [])
+        ]
         return cls(
             label=str(data["label"]),
             t=str(data["t"]),
@@ -168,6 +158,12 @@ class CheckpointFrame:
             leaderboard=board,
             flags=list(data.get("flags") or []),
             source_index=data.get("source_index"),
+            interval_from=str(data.get("interval_from") or INTERVAL_START_LABEL),
+            interval_from_t=data.get("interval_from_t"),
+            cum_delta_pool=float(data.get("cum_delta_pool") or 0.0),
+            delta_pool_win=float(data.get("delta_pool_win") or 0.0),
+            delta_pool_pla=float(data.get("delta_pool_pla") or 0.0),
+            cumulative_leaderboard=cum_board,
         )
 
 
@@ -182,6 +178,7 @@ class CheckpointBoard:
     sealed: bool = False
     source_snapshots: int = 0
     tolerance_sec: dict[str, float] = field(default_factory=lambda: dict(TOLERANCE_SEC))
+    latest_label: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -194,9 +191,14 @@ class CheckpointBoard:
             "source_snapshots": self.source_snapshots,
             "tolerance_sec": dict(self.tolerance_sec),
             "labels": [f.label for f in self.frames],
+            "latest_label": self.latest_label,
+            "rank_basis": RANK_BASIS,
+            "cumulative_is_reference": True,
             "frames": [f.to_dict() for f in self.frames],
+            "rank_curve": build_rank_curve(self.frames),
             "disclaimer": (
-                "checkpoint ranking boards from nearest/interpolated samples; "
+                "checkpoint interval ranks from nearest/interpolated samples; "
+                "sort key is this interval's ΔWIN+ΔPLA; cumulative is reference only; "
                 "never marked missed — estimated ΔI, not official per-horse investment"
             ),
         }
@@ -214,6 +216,7 @@ class CheckpointBoard:
             sealed=bool(data.get("sealed")),
             source_snapshots=int(data.get("source_snapshots") or 0),
             tolerance_sec={str(k): float(v) for k, v in tol.items()},
+            latest_label=data.get("latest_label"),
         )
 
 
@@ -446,10 +449,94 @@ def sample_at(
     return p, "nearest", off, abs(off) <= tolerance_sec
 
 
+def _horse_sort_key(horse: str) -> tuple[int, str]:
+    return (int(horse), horse) if horse.isdigit() else (10**9, horse)
+
+
+def _usable_odds(odds: float | None) -> bool:
+    return odds is not None and odds > 0
+
+
+def usable_horses(sample: _CumPoint) -> list[str]:
+    """Every horse with usable WIN or PLA odds at this sample."""
+    horses = set(sample.odds) | set(sample.odds_pla)
+    out = [
+        h
+        for h in horses
+        if _usable_odds(sample.odds.get(h)) or _usable_odds(sample.odds_pla.get(h))
+    ]
+    out.sort(key=_horse_sort_key)
+    return out
+
+
+def _horse_from_dict(row: dict[str, Any]) -> CheckpointHorse:
+    di = row.get("delta_investment_est")
+    if di is None:
+        di = 0.0
+    return CheckpointHorse(
+        rank=int(row["rank"]),
+        horse=str(row["horse"]),
+        delta_investment_est=float(di),
+        share_of_delta_pool=(
+            None
+            if row.get("share_of_delta_pool") is None
+            else float(row["share_of_delta_pool"])
+        ),
+        odds=None if row.get("odds") is None else float(row["odds"]),
+        confidence=str(row.get("confidence") or "ok"),
+        odds_t0=None if row.get("odds_t0") is None else float(row["odds_t0"]),
+        delta_win=(
+            None if row.get("delta_win") is None else float(row["delta_win"])
+        ),
+        delta_pla=(
+            None if row.get("delta_pla") is None else float(row["delta_pla"])
+        ),
+        cum_combined=(
+            None
+            if row.get("cum_combined") is None
+            else float(row["cum_combined"])
+        ),
+        cum_win=None if row.get("cum_win") is None else float(row["cum_win"]),
+        cum_pla=None if row.get("cum_pla") is None else float(row["cum_pla"]),
+    )
+
+
+def _rank_rows(
+    rows: list[tuple[str, float, float, float, float | None, Any, float | None, float | None, float, float, float]],
+    *,
+    top_n: int,
+) -> list[CheckpointHorse]:
+    rows = sorted(rows, key=lambda x: (-x[1], _horse_sort_key(x[0])))
+    if top_n and top_n > 0:
+        rows = rows[:top_n]
+    board: list[CheckpointHorse] = []
+    for i, (horse, di, dw, dp, share, sig, odds_now, odds_t0, cum, cw, cp) in enumerate(
+        rows, start=1
+    ):
+        board.append(
+            CheckpointHorse(
+                rank=i,
+                horse=horse,
+                delta_investment_est=di,
+                share_of_delta_pool=share,
+                odds=odds_now,
+                confidence=sig.confidence,
+                odds_t0=odds_t0,
+                delta_win=dw,
+                delta_pla=dp,
+                cum_combined=cum,
+                cum_win=cw,
+                cum_pla=cp,
+            )
+        )
+    return board
+
+
 def _rank_frame(
     *,
     label: str,
     sample: _CumPoint,
+    prev: _CumPoint,
     target_t: str,
     offset_sec: float,
     method: str,
@@ -457,89 +544,69 @@ def _rank_frame(
     tolerance: float,
     start_pool: float,
     start_odds: dict[str, float],
-    top_n: int | None,
+    top_n: int,
     min_abs_delta_i: float,
     start_pool_pla: float = 0.0,
+    interval_from: str = INTERVAL_START_LABEL,
 ) -> CheckpointFrame:
-    del min_abs_delta_i  # full field includes zero / negative / missing amounts
-    delta_pool_win = sample.pool_win - start_pool
-    delta_pool_pla = sample.pool_pla - start_pool_pla
-    delta_pool = delta_pool_win + PLA_SCORE_WEIGHT * delta_pool_pla
+    """Rank THIS interval's ΔWIN+ΔPLA. Cumulative amounts are reference only."""
+    interval_pool_win = sample.pool_win - prev.pool_win
+    interval_pool_pla = sample.pool_pla - prev.pool_pla
+    interval_pool = interval_pool_win + PLA_SCORE_WEIGHT * interval_pool_pla
+    cum_pool_win = sample.pool_win - start_pool
+    cum_pool_pla = sample.pool_pla - start_pool_pla
+    cum_pool = cum_pool_win + PLA_SCORE_WEIGHT * cum_pool_pla
     duration = max(abs(offset_sec), 1.0)
     board_flags = [f for f in sample.flags if f not in {"closed"}]
-    scored: list[
-        tuple[
-            str,
-            float | None,
-            float | None,
-            float | None,
-            float | None,
-            Any,
-            float | None,
-            float | None,
-        ]
+    interval_scored: list[
+        tuple[str, float, float, float, float | None, Any, float | None, float | None, float, float, float]
     ] = []
-    attributed = set(sample.cum) | set(sample.cum_win) | set(sample.cum_pla)
-    horses = horses_with_usable_odds(sample.odds, sample.odds_pla)
-    for horse in sorted(attributed, key=horse_sort_key):
-        if horse not in horses:
-            horses.append(horse)
+    cum_scored: list[
+        tuple[str, float, float, float, float | None, Any, float | None, float | None, float, float, float]
+    ] = []
+    horses = usable_horses(sample) or usable_horses(prev)
     for horse in horses:
-        has_amount = horse in attributed
-        dw = (
-            float(sample.cum_win[horse])
-            if horse in sample.cum_win
-            else (0.0 if has_amount else None)
-        )
-        dp = (
-            float(sample.cum_pla[horse])
-            if horse in sample.cum_pla
-            else (0.0 if has_amount else None)
-        )
-        if has_amount:
-            di = sample.cum.get(horse)
-            if di is None:
-                di = combined_amount(dw or 0.0, dp or 0.0)
-        else:
-            di = None
-        share = (
-            (di / delta_pool) if di is not None and abs(delta_pool) >= 1e-9 else None
-        )
+        cw = sample.cum_win.get(horse, 0.0)
+        cp = sample.cum_pla.get(horse, 0.0)
+        cum = sample.cum.get(horse)
+        if cum is None:
+            cum = combined_amount(cw, cp)
+        dw = cw - prev.cum_win.get(horse, 0.0)
+        dp = cp - prev.cum_pla.get(horse, 0.0)
+        di = combined_amount(dw, dp)
+        if min_abs_delta_i and abs(di) < min_abs_delta_i:
+            # Full-field boards keep every usable-odds horse; a positive
+            # threshold only drops noise when a caller asks for it.
+            continue
+        share = (di / interval_pool) if abs(interval_pool) >= 1e-9 else None
         odds_now = sample.odds.get(horse)
+        if odds_now is None:
+            odds_now = sample.odds_pla.get(horse)
         odds_t0 = start_odds.get(horse)
-        sig = (
-            None
-            if di is None
-            else score_horse(
-                delta_i=di,
-                share=share,
-                odds_t1=odds_t0,
-                odds_t2=odds_now,
-                lifecycle=sample.lifecycle,
-                duration_sec=max(duration, 60.0),
-                board_flags=board_flags,
-            )
+        sig = score_horse(
+            delta_i=di,
+            share=share,
+            odds_t1=odds_t0,
+            odds_t2=odds_now,
+            lifecycle=sample.lifecycle,
+            duration_sec=max(duration, 60.0),
+            board_flags=board_flags,
         )
-        scored.append((horse, di, dw, dp, share, sig, odds_now, odds_t0))
-
-    # Sort by combined amount (ΔWIN+ΔPLA); missing amounts last
-    scored.sort(key=lambda x: ranking_sort_key(x[0], x[1]))
-    leaderboard: list[CheckpointHorse] = []
-    for i, (horse, di, dw, dp, share, sig, odds_now, odds_t0) in enumerate(
-        clip_ranked(scored, top_n), start=1
-    ):
-        leaderboard.append(
-            CheckpointHorse(
-                rank=i,
-                horse=horse,
-                delta_investment_est=di,
-                share_of_delta_pool=share,
-                odds=odds_now,
-                confidence=sig.confidence if sig else "ok",
-                odds_t0=odds_t0,
-                delta_win=dw,
-                delta_pla=dp,
-            )
+        interval_scored.append(
+            (horse, di, dw, dp, share, sig, odds_now, odds_t0, cum, cw, cp)
+        )
+        cum_share = (cum / cum_pool) if abs(cum_pool) >= 1e-9 else None
+        cum_sig = score_horse(
+            delta_i=cum,
+            share=cum_share,
+            odds_t1=odds_t0,
+            odds_t2=odds_now,
+            lifecycle=sample.lifecycle,
+            duration_sec=max(duration, 60.0),
+            board_flags=board_flags,
+        )
+        cum_scored.append(
+            (horse, cum, cw, cp, cum_share, cum_sig, odds_now, odds_t0, cum, cw, cp)
         )
 
     return CheckpointFrame(
@@ -551,11 +618,83 @@ def _rank_frame(
         within_tolerance=within,
         tolerance_sec=tolerance,
         lifecycle=sample.lifecycle,
-        delta_pool=delta_pool,
-        leaderboard=leaderboard,
+        delta_pool=interval_pool,
+        leaderboard=_rank_rows(interval_scored, top_n=top_n),
         flags=board_flags,
         source_index=sample.snap_index,
+        interval_from=interval_from,
+        interval_from_t=prev.t,
+        cum_delta_pool=cum_pool,
+        delta_pool_win=interval_pool_win,
+        delta_pool_pla=interval_pool_pla,
+        cumulative_leaderboard=_rank_rows(cum_scored, top_n=top_n),
     )
+
+
+def build_rank_curve(frames: list[CheckpointFrame]) -> dict[str, Any]:
+    """x = checkpoint node, y = interval rank (1 at the top), plus interval amount."""
+    labels = [f.label for f in frames]
+    horses: list[str] = []
+    seen: set[str] = set()
+    for frame in frames:
+        for row in frame.leaderboard:
+            if row.horse not in seen:
+                seen.add(row.horse)
+                horses.append(row.horse)
+    horses.sort(key=_horse_sort_key)
+    points = []
+    for frame in frames:
+        by_horse = {row.horse: row for row in frame.leaderboard}
+        points.append(
+            {
+                "label": frame.label,
+                "t": frame.t,
+                "ranks": {
+                    h: by_horse[h].rank for h in horses if h in by_horse
+                },
+                "amounts": {
+                    h: round(by_horse[h].delta_investment_est, 2)
+                    for h in horses
+                    if h in by_horse
+                },
+            }
+        )
+    return {
+        "labels": labels,
+        "horses": horses,
+        "rank_one_at": "top",
+        "points": points,
+    }
+
+
+def latest_interval_label(
+    frames: list[CheckpointFrame],
+    *,
+    last_snapshot_t: str,
+    sealed: bool,
+) -> str | None:
+    """Most recently reached checkpoint node; 封盤 when the race is sealed."""
+    if not frames:
+        return None
+    if sealed:
+        for frame in frames:
+            if frame.label == SEALED_LABEL:
+                return SEALED_LABEL
+        return frames[-1].label
+    last_dt = parse_fetched_at(last_snapshot_t)
+    reached: list[str] = []
+    for frame in frames:
+        if frame.label == SEALED_LABEL:
+            continue
+        try:
+            target = parse_fetched_at(frame.target_t)
+        except ValueError:
+            target = parse_fetched_at(frame.t)
+        if target <= last_dt:
+            reached.append(frame.label)
+    if reached:
+        return reached[-1]
+    return frames[0].label
 
 
 def build_checkpoint_board(
@@ -563,7 +702,7 @@ def build_checkpoint_board(
     *,
     post_time: datetime | None = None,
     late_window_sec: float | None = None,
-    top_n: int | None = DEFAULT_TOP_N,
+    top_n: int = DEFAULT_TOP_N,
     min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
     offsets_min: tuple[int, ...] = CHECKPOINT_OFFSETS_MIN,
     tolerance_sec: dict[str, float] | None = None,
@@ -601,6 +740,8 @@ def build_checkpoint_board(
     late_start = series[0].t
 
     frames: list[CheckpointFrame] = []
+    prev_sample = series[0]
+    prev_label = INTERVAL_START_LABEL
     for minutes in offsets_min:
         label = _label_for_offset(minutes)
         target = post_dt - timedelta(minutes=minutes)
@@ -612,6 +753,7 @@ def build_checkpoint_board(
             _rank_frame(
                 label=label,
                 sample=sample,
+                prev=prev_sample,
                 target_t=target.isoformat(),
                 offset_sec=offset,
                 method=method,
@@ -622,8 +764,11 @@ def build_checkpoint_board(
                 top_n=top_n,
                 min_abs_delta_i=min_abs_delta_i,
                 start_pool_pla=start_pool_pla,
+                interval_from=prev_label,
             )
         )
+        prev_sample = sample
+        prev_label = label
 
     # 封盤 frame: first sealed/closed point, else last point
     sealed_pt = None
@@ -643,6 +788,7 @@ def build_checkpoint_board(
         _rank_frame(
             label=SEALED_LABEL,
             sample=sealed_pt,
+            prev=prev_sample,
             target_t=post_iso,
             offset_sec=sealed_offset,
             method="nearest",
@@ -654,10 +800,14 @@ def build_checkpoint_board(
             top_n=top_n,
             min_abs_delta_i=min_abs_delta_i,
             start_pool_pla=start_pool_pla,
+            interval_from=prev_label,
         )
     )
 
     sealed = looks_sealed(snaps) or snaps[-1].lifecycle in {"SEALED", "CLOSED"}
+    latest = latest_interval_label(
+        frames, last_snapshot_t=snaps[-1].fetched_at, sealed=sealed
+    )
     return CheckpointBoard(
         scene_num=snaps[-1].scene_num,
         date_id=snaps[-1].date_id,
@@ -668,6 +818,7 @@ def build_checkpoint_board(
         sealed=sealed,
         source_snapshots=len(windowed),
         tolerance_sec=tol,
+        latest_label=latest,
     )
 
 

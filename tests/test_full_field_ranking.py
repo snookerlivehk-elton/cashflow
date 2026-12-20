@@ -232,7 +232,7 @@ def test_ui_and_v1_return_full_field(tmp_path):
         conn = HTTPConnection("127.0.0.1", port, timeout=5)
         conn.request("GET", "/")
         html = conn.getresponse().read().decode()
-        assert "全部馬匹" in html
+        assert "每一匹有可用賠率" in html
         assert "前 12" not in html
         assert "top 12" not in html.lower()
         assert "封盤" in html
@@ -246,6 +246,8 @@ def test_ui_and_v1_return_full_field(tmp_path):
         ui_cp = json.loads(conn.getresponse().read())
         sealed = next(f for f in ui_cp["board"]["frames"] if f["label"] == "SEALED")
         _assert_full_field(sealed["leaderboard"])
+        if sealed.get("cumulative_leaderboard"):
+            _assert_full_field(sealed["cumulative_leaderboard"])
 
         conn.request("GET", "/api/v1/leaderboard?scene=5&window=60")
         v1_board = json.loads(conn.getresponse().read())
@@ -257,6 +259,8 @@ def test_ui_and_v1_return_full_field(tmp_path):
         v1_sealed = next(f for f in v1_cp["board"]["frames"] if f["label"] == "SEALED")
         _assert_full_field(v1_sealed["leaderboard"])
         _assert_amount_sort(v1_sealed["leaderboard"])
+        if v1_sealed.get("cumulative_leaderboard"):
+            _assert_full_field(v1_sealed["cumulative_leaderboard"])
     finally:
         httpd.shutdown()
         state.stop_poller()
