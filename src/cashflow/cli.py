@@ -240,7 +240,8 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
         top = f.leaderboard[0].horse if f.leaderboard else "—"
         print(
             f"  {f.label:>7}  t={f.t}  method={f.sample_method}  "
-            f"offset={f.offset_sec:+.0f}s  top={top}  ΔP={f.delta_pool:,.0f}"
+            f"offset={f.offset_sec:+.0f}s  interval_top={top}  "
+            f"interval_ΔP={f.delta_pool:,.0f}"
         )
     return 0
 

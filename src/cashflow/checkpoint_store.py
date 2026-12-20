@@ -105,6 +105,11 @@ def ensure_checkpoints_for_scene(
     snaps = snap_store.load_scene(scene_num, date_id=date_id)
     if len(snaps) < 2:
         return checkpoint_store.load(scene_num, date_id=date_id)
+    # Interval ranking is full-field; ignore a leftover min threshold from
+    # callers that still pass the live-board cutoff.
+    min_abs_delta_i = 0.0
+    if not top_n:
+        top_n = 0
 
     board = checkpoint_store.upsert_from_snapshots(
         snaps,
