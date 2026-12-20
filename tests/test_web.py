@@ -136,6 +136,8 @@ def test_http_endpoints(tmp_path):
         assert "/api/checkpoints" in html
         assert "封盤" in html
         assert "密封" not in html
+        assert "前 12" not in html
+        assert "每一匹有可用賠率" in html
         assert "突發流入次數" in html
         assert "即時流入異常" in html
         assert "參考用" in html

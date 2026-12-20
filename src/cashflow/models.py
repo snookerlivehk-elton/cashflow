@@ -115,7 +115,7 @@ class WinAttributionDelta:
 class LeaderboardEntry:
     rank: int
     horse: str
-    delta_investment_est: float  # combined ranking amount (ΔWIN + w·ΔPLA)
+    delta_investment_est: float | None  # combined ranking amount (ΔWIN + w·ΔPLA)
     share_of_delta_pool: float | None
     odds_t1: float | None
     odds_t2: float | None
@@ -156,7 +156,11 @@ class Leaderboard:
                 {
                     "rank": e.rank,
                     "horse": e.horse,
-                    "delta_investment_est": round(e.delta_investment_est, 2),
+                    "delta_investment_est": (
+                        None
+                        if e.delta_investment_est is None
+                        else round(e.delta_investment_est, 2)
+                    ),
                     "delta_win": (
                         None if e.delta_win is None else round(e.delta_win, 2)
                     ),

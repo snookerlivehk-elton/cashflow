@@ -45,6 +45,7 @@ from .leaderboard import (
     looks_sealed,
     race_state_for,
 )
+from .ranking import field_horses_from_snapshots
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .parse import parse_timely
@@ -1626,7 +1627,7 @@ def leaderboard_payload(
     window: float = 60.0,
     min_delta_i: float = 100.0,
     min_delta_p: float = 100.0,
-    top: int = 12,
+    top: int | None = None,
     minutes_to_post: float | None = None,
     meeting_active: bool = True,
     running_status: int | None = None,
@@ -1684,6 +1685,7 @@ def leaderboard_payload(
                 min_abs_delta_i=min_delta_i,
                 min_delta_p=min_delta_p,
                 top_n=top,
+                field_horses=field_horses_from_snapshots(snaps),
             )
             if win_deltas
             else None
