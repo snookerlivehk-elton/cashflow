@@ -14,7 +14,7 @@ from .attribution import attribute_pla_delta, attribute_win_delta
 from .leaderboard import looks_sealed, race_state_for
 from .lifecycle import should_attribute
 from .models import OddsSnapshot, parse_fetched_at
-from .ranking import SHORTEN_EPS
+from .ranking import PLA_SCORE_WEIGHT, SHORTEN_EPS, combined_amount
 
 DISCLAIMER = (
     "estimated from WIN+PLA pool + odds; not official per-horse investment"
@@ -33,6 +33,8 @@ COUNT_HINT_ZH = (
     "由本場第一幀到現在（直至封盤），按突發流入次數排名。"
     "突發指短間隔內該馬 ΔWIN+ΔPLA 相對自身近期基線，或佔全場流入份額的跳升。"
     "門檻是相對的，不是固定金額。此榜不是累積金額排名。"
+    "獨贏賠率若為本場當前最短（大熱；並列最短則全部標紅），以紅底標示。"
+    "累計資金排名為本場第一幀到現在或封盤的 ΔWIN+ΔPLA 名次；前四名以不同顏色標出。"
 )
 LIVE_HINT_ZH = (
     "最新一段間隔剛出現突發跳升的馬。顯示時間、ΔWIN、ΔPLA，"
@@ -175,6 +177,70 @@ def _win_shortened(odds_t1: float | None, odds_t2: float | None) -> bool:
     return odds_t2 < odds_t1 * (1.0 - SHORTEN_EPS)
 
 
+def _usable_win_odds(odds: float | None) -> bool:
+    return odds is not None and odds > 0
+
+
+def _favorite_win_odds(win: dict[str, float]) -> float | None:
+    """Shortest current WIN odds in the scene; ties share the same favorite mark."""
+    prices = [float(o) for o in win.values() if _usable_win_odds(o)]
+    if not prices:
+        return None
+    return min(prices)
+
+
+def _is_favorite_odds(odds: float | None, favorite_odds: float | None) -> bool:
+    if not _usable_win_odds(odds) or favorite_odds is None:
+        return False
+    return abs(float(odds) - float(favorite_odds)) <= 1e-9
+
+
+def _scene_cumulative_amounts(
+    snaps: list[OddsSnapshot],
+    *,
+    pla_weight: float = PLA_SCORE_WEIGHT,
+) -> dict[str, float]:
+    """Cumulative ΔWIN+ΔPLA from the first snapshot through now / 封盤."""
+    cum_win: dict[str, float] = {}
+    cum_pla: dict[str, float] = {}
+    for t1, t2 in zip(snaps, snaps[1:]):
+        if t2.lifecycle in {"SEALED", "CLOSED"}:
+            break
+        d_win = attribute_win_delta(t1, t2)
+        d_pla = attribute_pla_delta(t1, t2)
+        if (
+            d_win is not None
+            and "field_changed" not in d_win.flags
+            and "odds_lag" not in d_win.flags
+        ):
+            for h in d_win.horses:
+                cum_win[h.horse] = cum_win.get(h.horse, 0.0) + h.delta_investment_est
+        if (
+            d_pla is not None
+            and "field_changed" not in d_pla.flags
+            and "odds_lag" not in d_pla.flags
+        ):
+            for h in d_pla.horses:
+                cum_pla[h.horse] = cum_pla.get(h.horse, 0.0) + h.delta_investment_est
+    horses = set(cum_win) | set(cum_pla)
+    if snaps:
+        horses |= set(snaps[-1].win)
+    return {
+        h: combined_amount(
+            cum_win.get(h, 0.0), cum_pla.get(h, 0.0), pla_weight=pla_weight
+        )
+        for h in horses
+    }
+
+
+def _scene_cumulative_ranks(amounts: dict[str, float]) -> dict[str, int]:
+    ordered = sorted(
+        amounts.items(),
+        key=lambda item: (-float(item[1]), _horse_key(str(item[0]))),
+    )
+    return {horse: i for i, (horse, _amt) in enumerate(ordered, start=1)}
+
+
 def build_anomaly_boards(
     snapshots: list[OddsSnapshot],
     *,
@@ -232,17 +298,28 @@ def build_anomaly_boards(
                 prior.append(cur)
 
     last = snaps[-1] if snaps else None
+    favorite_odds = None if last is None else _favorite_win_odds(last.win)
+    cum_amounts = _scene_cumulative_amounts(snaps)
+    cum_ranks = _scene_cumulative_ranks(cum_amounts)
     ranked = []
     for horse, evs in events.items():
         if not evs:
             continue
+        odds_win = None if last is None else last.win.get(horse)
+        cum_rank = cum_ranks.get(horse)
         ranked.append(
             {
                 "horse": horse,
                 "event_count": len(evs),
                 "last_event_at": evs[-1]["t"],
-                "odds_win": None if last is None else last.win.get(horse),
+                "odds_win": odds_win,
                 "odds_pla": None if last is None else last.pla.get(horse),
+                "favorite": _is_favorite_odds(odds_win, favorite_odds),
+                "cum_rank": cum_rank,
+                "cum_amount": (
+                    None if horse not in cum_amounts else round(cum_amounts[horse], 2)
+                ),
+                "cum_top4": bool(cum_rank is not None and cum_rank <= 4),
             }
         )
     ranked.sort(
@@ -282,6 +359,23 @@ def build_anomaly_boards(
         "count_hint_zh": COUNT_HINT_ZH,
         "live_hint_zh": LIVE_HINT_ZH,
         "count_board": count_board,
+        "favorite_win_odds": favorite_odds,
+        "favorite_horses": (
+            []
+            if last is None or favorite_odds is None
+            else [
+                horse
+                for horse, odds in sorted(
+                    last.win.items(), key=lambda kv: _horse_key(str(kv[0]))
+                )
+                if _is_favorite_odds(odds, favorite_odds)
+            ]
+        ),
+        "cum_top4": [
+            horse
+            for horse, rank in sorted(cum_ranks.items(), key=lambda kv: kv[1])
+            if rank <= 4
+        ],
         "live_board": live_board,
         "latest_interval": (
             None

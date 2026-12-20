@@ -64,6 +64,59 @@ def _series() -> list[OddsSnapshot]:
     return out
 
 
+def _marked_series(*, tied_favorites: bool = False) -> list[OddsSnapshot]:
+    """Eight-horse scene: cold horses burst more; favorites keep the money rank.
+
+    Count leaders are 9 then 8. Cumulative top 4 includes 1, 2, and 3, which
+    sit below those count leaders. Horse 1 is the shortest WIN price unless
+    ``tied_favorites`` puts 1 and 2 on the same last odds.
+    """
+    times = [f"2026-12-20T10:{m:02d}:00+08:00" for m in range(0, 60, 5)]
+    win = {
+        "1": 2.4,
+        "2": 2.4 if tied_favorites else 6.5,
+        "3": 8.0,
+        "4": 10.0,
+        "5": 14.0,
+        "6": 18.0,
+        "8": 32.0,
+        "9": 42.0,
+    }
+    bursts = {4: "9", 5: "8", 6: "9", 7: "8", 8: "9", 9: "1", 10: "2", 11: "3"}
+    pw, pp = 1_000_000, 400_000
+    frames = [(dict(win), pw, pp)]
+    for i in range(1, len(times)):
+        horse = bursts.get(i)
+        if horse:
+            win[horse] = round(win[horse] * 0.72, 2)
+            pw += 90_000
+            pp += 40_000
+        else:
+            if not tied_favorites:
+                win["1"] = round(max(2.1, win["1"] - 0.02), 2)
+            pw += 40_000
+            pp += 16_000
+        frames.append((dict(win), pw, pp))
+    out = []
+    for t, (w, pool_w, pool_p) in zip(times, frames):
+        pla = {h: max(1.1, round(o * 0.35, 2)) for h, o in w.items()}
+        out.append(_snap(t, win=w, pla=pla, pool_win=pool_w, pool_pla=pool_p))
+    if tied_favorites:
+        last = out[-1]
+        tied = dict(last.win)
+        tied["1"] = 2.2
+        tied["2"] = 2.2
+        pla = {h: max(1.1, round(o * 0.35, 2)) for h, o in tied.items()}
+        out[-1] = _snap(
+            last.fetched_at,
+            win=tied,
+            pla=pla,
+            pool_win=last.pool_win,
+            pool_pla=last.pool_pla,
+        )
+    return out
+
+
 def test_count_board_ranks_bursts_not_cumulative_amount():
     boards = build_anomaly_boards(_series())
     assert boards["rank_basis"] == "sudden_inflow_event_count"
@@ -154,3 +207,52 @@ def test_counts_continue_through_seal_and_use_raw_snaps(tmp_path):
     assert payload["live_board"] == []
     assert "密封" not in (payload.get("count_hint_zh") or "")
     assert "封盤" in payload["count_hint_zh"]
+
+
+def test_count_board_marks_favorite_odds_and_keeps_count_rank():
+    boards = build_anomaly_boards(_marked_series())
+    assert boards["rank_basis"] == "sudden_inflow_event_count"
+    assert boards["cumulative_amount_ranked"] is False
+    rows = boards["count_board"]
+    assert [r["horse"] for r in rows[:2]] == ["9", "8"]
+    assert rows[0]["event_count"] > rows[-1]["event_count"]
+    assert boards["favorite_horses"] == ["1"]
+    assert boards["favorite_win_odds"] == rows[-1]["odds_win"]
+    fav = next(r for r in rows if r["horse"] == "1")
+    assert fav["favorite"] is True
+    assert fav["rank"] > 2
+    assert all(r["favorite"] is False for r in rows if r["horse"] != "1")
+    hint = boards["count_hint_zh"]
+    assert "大熱" in hint
+    assert "紅底" in hint
+    assert "密封" not in hint
+
+
+def test_tied_shortest_win_odds_all_marked_favorite():
+    boards = build_anomaly_boards(_marked_series(tied_favorites=True))
+    assert set(boards["favorite_horses"]) == {"1", "2"}
+    marked = {r["horse"] for r in boards["count_board"] if r["favorite"]}
+    assert marked == {"1", "2"}
+    assert boards["rank_basis"] == "sudden_inflow_event_count"
+
+
+def test_count_board_marks_cum_top4_without_reordering():
+    boards = build_anomaly_boards(_marked_series())
+    rows = boards["count_board"]
+    assert boards["cum_top4"][:3] == ["1", "2", "3"]
+    assert len(boards["cum_top4"]) == 4
+    # Money ranks 1–3 are not the count leaders.
+    money_horses = set(boards["cum_top4"])
+    assert {"1", "2", "3"} <= money_horses
+    count_leaders = {rows[0]["horse"], rows[1]["horse"]}
+    assert {"1", "2", "3"}.isdisjoint(count_leaders)
+    by_horse = {r["horse"]: r for r in rows}
+    for horse in ("1", "2", "3"):
+        assert by_horse[horse]["cum_top4"] is True
+        assert by_horse[horse]["cum_rank"] <= 4
+        assert by_horse[horse]["rank"] > 2
+    for row in rows:
+        assert row["cum_rank"] is not None
+        assert row["cum_top4"] is (row["cum_rank"] <= 4)
+    assert "累計資金排名" in boards["count_hint_zh"]
+    assert "封盤" in boards["count_hint_zh"]

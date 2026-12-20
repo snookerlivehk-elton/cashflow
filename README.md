@@ -242,7 +242,7 @@ UI: **檢查點排行榜** tabs by label (SEALED shown as **封盤**); 封盤 re
 
 Additional boards, computed from **raw** adjacent snapshots for every horse (not the cumulative leaderboard, downsampled curves, or interpolated checkpoints). Ranking is **event count**, not cumulative ΔWIN+ΔPLA.
 
-- **突發流入次數:** first snapshot of the scene through 封盤. An event is a short-interval jump in that horse’s ΔWIN+ΔPLA versus its own recent baseline and/or its share of the field’s inflow. Relative threshold, so a smooth favorite does not win just by absorbing more money. Shows count and latest odds.
+- **突發流入次數:** first snapshot of the scene through 封盤. An event is a short-interval jump in that horse’s ΔWIN+ΔPLA versus its own recent baseline and/or its share of the field’s inflow. Relative threshold, so a smooth favorite does not win just by absorbing more money. Shows count and latest odds. The board stays ranked by sudden-inflow count. WIN odds of the scene’s current shortest price (大熱; every horse tied for shortest) use a red background. Each row also shows the scene cumulative ΔWIN+ΔPLA rank from the first snapshot through now / 封盤; ranks 1–4 are marked in distinct colors.
 - **即時流入異常:** horses whose latest short interval is such a jump. Shows time, ΔWIN, ΔPLA, and whether WIN odds shortened. Drops off when the latest interval is no longer a jump.
 
 Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).

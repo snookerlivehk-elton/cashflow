@@ -135,6 +135,11 @@ def test_http_endpoints(tmp_path):
         assert "突發流入次數" in html
         assert "即時流入異常" in html
         assert "不是累積金額" in html
+        assert "大熱" in html
+        assert "紅底" in html
+        assert "累計資金排名" in html
+        assert "odds-favorite" in html
+        assert "cum-rank-1" in html
         assert "/api/anomalies" in html
 
         conn.request("GET", "/api/anomalies?scene=5")
@@ -144,6 +149,9 @@ def test_http_endpoints(tmp_path):
         assert anomalies["cumulative_amount_ranked"] is False
         assert isinstance(anomalies["count_board"], list)
         assert isinstance(anomalies["live_board"], list)
+        assert "favorite_horses" in anomalies
+        assert "cum_top4" in anomalies
+        assert "大熱" in anomalies["count_hint_zh"]
         assert "重新載入" not in live_html
         assert "視窗（秒）" not in live_html
 

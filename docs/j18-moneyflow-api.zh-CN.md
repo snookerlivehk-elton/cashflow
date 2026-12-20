@@ -41,7 +41,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
 | GET | `/api/v1/curves?scene=&date_id=` | 降采样累计 WIN/PLA 曲线（历史可带 `date_id`） |
 | GET | `/api/v1/checkpoints?scene=&label=&date_id=` | T-30…SEALED；`label` 可筛单帧 |
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
-| GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入次数榜 + 最新一段异常（原始快照；按次数，不是累计金额） |
+| GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入次数榜 + 最新一段异常（原始快照；按次数，不是累计金额）。`count_board` 仍按突发次数排序；每行另给 `favorite`（本场当前最短独赢赔率，并列全标）与 `cum_rank`（本场第一帧到现在或封盘的 ΔWIN+ΔPLA 名次，前四为 `cum_top4`） |
 
 ## 响应示例
 

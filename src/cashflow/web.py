@@ -225,6 +225,21 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   footer { margin-top: 1rem; font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
   .mono { font-variant-numeric: tabular-nums; }
+  td.odds-favorite {
+    background: #c62828; color: #fff; font-weight: 700;
+  }
+  .cum-rank {
+    display: inline-block; min-width: 1.4rem; padding: 0.08rem 0.38rem;
+    border-radius: 999px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  .cum-rank-1 { background: #d4a017; color: #1a1404; }
+  .cum-rank-2 { background: #c5ced8; color: #121820; }
+  .cum-rank-3 { background: #c47a3a; color: #1a1008; }
+  .cum-rank-4 { background: #3d8fbf; color: #061018; }
+  tr.cum-top4-1 td:first-child { box-shadow: inset 3px 0 0 #d4a017; }
+  tr.cum-top4-2 td:first-child { box-shadow: inset 3px 0 0 #c5ced8; }
+  tr.cum-top4-3 td:first-child { box-shadow: inset 3px 0 0 #c47a3a; }
+  tr.cum-top4-4 td:first-child { box-shadow: inset 3px 0 0 #3d8fbf; }
 </style>
 </head>
 <body>
@@ -250,7 +265,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div id="board"><p class="empty">載入中…</p></div>
     <section class="panel" id="countPanel">
       <h2>突發流入次數</h2>
-      <p class="hint">由本場第一幀到現在（直至封盤），按突發次數排名。突發是短間隔內相對自身近期基線或佔全場流入份額的跳升，不是累積金額。</p>
+      <p class="hint">由本場第一幀到現在（直至封盤），按突發次數排名。突發是短間隔內相對自身近期基線或佔全場流入份額的跳升，不是累積金額。大熱（本場當前最短獨贏賠率；並列最短則全部）以紅底標示。累計資金排名為第一幀至現在或封盤的 ΔWIN+ΔPLA 名次，前四名用不同顏色標出，本表仍按突發次數排序。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
@@ -288,7 +303,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="histMeta"></div>
     <section class="panel">
       <h2>歷史突發流入次數</h2>
-      <p class="hint">由該場第一幀到封盤，按突發次數排名。不是累積金額。</p>
+      <p class="hint">由該場第一幀到封盤，按突發次數排名。不是累積金額。大熱（本場最短獨贏賠率；並列最短則全部）以紅底標示。累計資金排名為第一幀至封盤的 ΔWIN+ΔPLA 名次，前四名用不同顏色標出。</p>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel">
@@ -805,11 +820,23 @@ function renderCountBoard(targetId, rows) {
     box.innerHTML = '<p class="empty">尚無突發流入次數（需要較短間隔的連續快照）</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>次數</th><th>獨贏賠率</th><th>位置賠率</th></tr></thead><tbody>';
+  let html = '<table class="count-board"><thead><tr><th>#</th><th>馬</th><th>次數</th><th>獨贏賠率</th><th>位置賠率</th><th>累計排名</th></tr></thead><tbody>';
   rows.forEach((e) => {
-    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
-      + e.event_count + '</td><td>' + (e.odds_win != null ? e.odds_win : '—')
-      + '</td><td>' + (e.odds_pla != null ? e.odds_pla : '—') + '</td></tr>';
+    const favClass = e.favorite ? ' odds-favorite' : '';
+    const favTitle = e.favorite ? ' title="大熱（本場最短獨贏賠率）"' : '';
+    let cumCell = '—';
+    let rowClass = '';
+    if (e.cum_rank != null) {
+      const top = e.cum_rank >= 1 && e.cum_rank <= 4;
+      if (top) rowClass = ' class="cum-top4 cum-top4-' + e.cum_rank + '"';
+      cumCell = '<span class="cum-rank' + (top ? (' cum-rank-' + e.cum_rank) : '') + '">'
+        + e.cum_rank + '</span>';
+    }
+    html += '<tr' + rowClass + '><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
+      + e.event_count + '</td><td class="odds-win' + favClass + '"' + favTitle + '>'
+      + (e.odds_win != null ? e.odds_win : '—')
+      + '</td><td>' + (e.odds_pla != null ? e.odds_pla : '—') + '</td><td>'
+      + cumCell + '</td></tr>';
   });
   html += '</tbody></table>';
   box.innerHTML = html;
