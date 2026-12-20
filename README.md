@@ -1,6 +1,6 @@
-# cashflow — 臨場大額資金流入排行 (MVP)
+# cashflow — 臨場節點資金排名 (MVP)
 
-Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). Late rank score = **ΔWIN + ΔPLA** (HKD amounts); UI keeps WIN and PLA curves separate. Lifecycle-aware polling; leaderboard CLI + minimal web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
+Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The primary record is each checkpoint interval’s money flow and rank at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤**. Interval rank uses **ΔWIN + ΔPLA for that interval only**. Cumulative amount is stored as reference, not as the sort key. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
 
 > Estimates only — not official per-horse investment.
 
@@ -48,7 +48,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
 **Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.  
-Live board copy: upper list is the short-window inflow rank (default ~60s; falls back to the last two snapshots); lower **檢查點排行榜** is cumulative ΔWIN+ΔPLA from the late-window start to the selected T-N / 封盤 frame.
+Live board copy: **最新區間排名** is the latest checkpoint interval’s ΔWIN+ΔPLA; **檢查點區間資金／排名** is each T-N / 封盤 interval; **累計資金參考** keeps the rolling-window and late-window cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
@@ -56,8 +56,10 @@ Live board copy: upper list is the short-window inflow rank (default ~60s; falls
 | `GET /api/health` | Health check |
 | `GET /api/leaderboard?scene=&window=` | Rank from store |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
-| `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 frames |
+| `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
+| `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
+| `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
 | `GET /api/history` | Retained race days + per-scene curve/checkpoint flags |
 | `GET /api/ops` | Lean ops: event ring + snapshot gaps + retention |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
@@ -75,8 +77,10 @@ Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoin
 | `GET /api/v1/ops` | Ops events + dense-window snapshot gaps |
 | `GET /api/v1/leaderboard?scene=&window=` | Late-money board (combined + WIN/PLA breakdown) |
 | `GET /api/v1/curves?scene=&date_id=` | Lean late-window cum WIN/PLA series |
-| `GET /api/v1/checkpoints?scene=&label=&date_id=` | T-30…T-1 + SEALED frames (`label` optional filter) |
+| `GET /api/v1/checkpoints?scene=&label=&date_id=` | T-30…T-1 + SEALED interval rank/flow (`label` optional filter) |
 | `GET /api/v1/replay?scene=&index=&date_id=` | Curve scrub slice |
+| `GET /api/v1/replay?scene=&label=&date_id=` | Replay one checkpoint node (`label=T-5` or `SEALED`) |
+| `GET /api/v1/anomalies?scene=&date_id=` | Sudden-inflow count + live jump boards |
 
 **Auth:** set env `CASHFLOW_API_KEY`. When set, v1 routes (except `/api/v1/health`) require `X-API-Key: <key>`, `Authorization: Bearer <key>`, or `?api_key=<key>`. Empty/unset → open. Legacy `/api/*` UI routes stay open so the browser UI keeps working.
 
@@ -145,14 +149,14 @@ ssh -i ~/.ssh/<your-aliyun-key> -p "${ALIYUN_PORT:-22}" "${ALIYUN_USER}@${ALIYUN
 
 ### Live poller → JSONL snapshots
 
-Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences (scenes staggered on sparse buckets). Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). If helper parse fails, falls back to `time_bar` / lifecycle.
+Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. The denser late cadence (30 minutes and nearer) is unchanged: while any scene is on that late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). If helper parse fails, falls back to `time_bar` / lifecycle.
 
 | Condition | Cadence |
 | --- | --- |
 | `running_status=0` and no usable odds / last race done / `date_id` cleared | timely + one odds probe every **5–15 min**; UI auto Live off (休市) |
 | `running_status=0` but WIN/PLA + pool already published for this `date_id` | treat meeting **active**; same minutes-to-post cadence as below; UI not 休市 |
-| minutes_to_post **> 120** | **5 min** (stagger scenes) |
-| **120 ≥ m > 30** | **2 min** (stagger scenes) |
+| minutes_to_post **> 120** | **5 min** (every due scene) |
+| **120 ≥ m > 30** | **2 min** (every due scene) |
 | **30 ≥ m > 15** | **30 s** |
 | **15 ≥ m > 10** | **15 s** |
 | **10 ≥ m > 5** | **10 s** |
@@ -212,11 +216,13 @@ Within the retention window, **raw odds/pool snapshots** are kept for all scenes
 cashflow retain --store data/snapshots.jsonl --keep-days 10
 ```
 
-### Checkpoint ranking boards (T-N + 封盤)
+### Checkpoint interval ranking boards (T-N + 封盤)
 
-Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **封盤** (internal label `SEALED`; pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points. Ranking uses combined ΔWIN+ΔPLA.
+Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **封盤** (internal label `SEALED`; pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points.
 
-Each frame: label, timestamp used, horse ranks with cumulative / attributed inflow, share of ΔP, odds, confidence.
+Primary sort at each node is **that interval’s** ΔWIN+ΔPLA for every horse with usable odds. Each horse also stores interval ΔWIN, ΔPLA, combined amount, interval rank, and cumulative amount as reference only. The rank curve uses node on x and interval rank on y (rank 1 at the top), with the interval amount kept visible.
+
+Each frame: label, interval start, timestamp used, full-field interval ranks, share of interval ΔP, odds, confidence, plus a cumulative reference board.
 
 **Never marked missed.** If the poller did not hit the exact second, the builder picks the nearest sample (or interpolates when neighbors straddle the target). Soft quality tolerances (still emit outside them):
 
@@ -235,7 +241,16 @@ cashflow checkpoints --store data/snapshots.jsonl --scene 5
 cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --json
 ```
 
-UI: **檢查點排行榜** tabs by label (SEALED shown as **封盤**); 封盤 replay payloads also include these frames.
+UI: live top board is the latest interval rank; **檢查點區間資金／排名** tabs by label (SEALED shown as **封盤**); live and history can replay by node. Cumulative boards remain as reference.
+
+### 突發流入次數 / 即時流入異常
+
+Reference boards only. Computed from **raw** adjacent snapshots for every horse (not the interval rank boards, downsampled curves, or interpolated checkpoints). Ranking is **event count**, not cumulative ΔWIN+ΔPLA.
+
+- **突發流入次數:** first snapshot of the scene through 封盤. An event is a short-interval jump in that horse’s ΔWIN+ΔPLA versus its own recent baseline and/or its share of the field’s inflow. Relative threshold, so a smooth favorite does not win just by absorbing more money. Shows count and latest odds.
+- **即時流入異常:** horses whose latest short interval is such a jump. Shows time, ΔWIN, ΔPLA, and whether WIN odds shortened. Drops off when the latest interval is no longer a jump.
+
+Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).
 
 ## Package layout
 
@@ -253,6 +268,7 @@ src/cashflow/
   lifecycle.py         # OPEN→…→SEALED→CLOSED
   attribution.py       # WIN/PLA implied share → ΔI
   ranking.py           # PLA_SCORE_WEIGHT=1.0 (backup 0.5 comment only)
+  anomalies.py         # sudden-inflow count + live jump boards from raw snaps
   leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1

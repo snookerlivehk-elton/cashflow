@@ -204,6 +204,19 @@ class Poller:
             time_bar=time_bar,
         )
 
+    def _dense_cadence_active(self) -> bool:
+        """True when any open scene is on the ≤30 min (sub-2-min) cadence."""
+        for scene_num, rt in self.runtime.items():
+            try:
+                life = Lifecycle(rt.lifecycle)
+            except ValueError:
+                life = Lifecycle.OPEN
+            if life == Lifecycle.CLOSED:
+                continue
+            if self._scene_cadence(scene_num, life) < SPARSE_STAGGER_MIN_SEC:
+                return True
+        return False
+
     def poll_once(self) -> list[OddsSnapshot]:
         self._throttle()
         timely_raw = self.client.fetch_timely()
@@ -312,11 +325,9 @@ class Poller:
                 continue
 
             item = (scene_num, cad)
-            if cad >= SPARSE_STAGGER_MIN_SEC and life not in {
-                Lifecycle.LATE,
-                Lifecycle.NEAR,
-                Lifecycle.AT_POST,
-            }:
+            # Bucket by minutes-to-post cadence. Rank status NEAR on a far
+            # scene must not pull a 5 min / 2 min scene into the dense path.
+            if cad >= SPARSE_STAGGER_MIN_SEC:
                 candidates_sparse.append(item)
             else:
                 candidates_dense.append(item)
@@ -324,14 +335,28 @@ class Poller:
         # Always include focus scene when running
         if isinstance(focus, int) and focus in self.runtime:
             if focus not in [c[0] for c in candidates_dense + candidates_sparse]:
-                candidates_dense.append(
-                    (focus, self._scene_cadence(focus, Lifecycle.NEAR))
-                )
+                focus_life = Lifecycle.OPEN
+                try:
+                    focus_life = Lifecycle(self.runtime[focus].lifecycle)
+                except ValueError:
+                    pass
+                focus_cad = self._scene_cadence(focus, focus_life)
+                focus_item = (focus, focus_cad)
+                if focus_cad >= SPARSE_STAGGER_MIN_SEC:
+                    candidates_sparse.append(focus_item)
+                else:
+                    candidates_dense.append(focus_item)
 
         candidates_dense.sort(key=lambda x: x[1])
         candidates_sparse.sort(key=lambda x: (self.runtime[x[0]].last_poll_at, x[1]))
-        # Stagger: at most one sparse (2/5 min) scene per cycle
-        candidates = candidates_dense + candidates_sparse[:1]
+        # Far (>120 min, 5 min) and mid (120–30 min, 2 min): poll every due
+        # scene on its own interval. One sparse scene per cycle made 11 open
+        # scenes update about every 56 min. Keep the one-sparse cap only while
+        # a scene is on the denser late cadence (≤30 min), so late polls stay tight.
+        if self._dense_cadence_active():
+            candidates = candidates_dense + candidates_sparse[:1]
+        else:
+            candidates = candidates_dense + candidates_sparse
 
         for scene_num, _ in candidates:
             snap = self._poll_scene(

@@ -247,6 +247,10 @@ def wrap_checkpoints(
         "label": label,
         "message": payload.get("message"),
         "ranking": ranking_meta(),
+        "rank_basis": (board or {}).get("rank_basis")
+        or "interval_delta_win_plus_delta_pla",
+        "latest_label": (board or {}).get("latest_label"),
+        "rank_curve": (board or {}).get("rank_curve"),
         "board": board,
         "sealed_frame": sealed_frame,
     }
@@ -271,6 +275,17 @@ def wrap_history(payload: dict[str, Any]) -> dict[str, Any]:
 
 def wrap_ops(payload: dict[str, Any]) -> dict[str, Any]:
     return {"api_version": API_VERSION, **payload}
+
+
+def wrap_anomalies(payload: dict[str, Any]) -> dict[str, Any]:
+    sealed = payload.get("race_state") == "sealed" or payload.get("lifecycle") == "SEALED"
+    return {
+        "api_version": API_VERSION,
+        "ranking": ranking_meta(),
+        **payload,
+        "sealed": sealed,
+        "sealed_zh": SEALED_ZH if sealed else None,
+    }
 
 
 def parse_query(raw_query: str) -> dict[str, list[str]]:
