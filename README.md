@@ -64,7 +64,7 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 
 ### J18 pull API (`/api/v1`)
 
-Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoint builders as the UI. Ranking amount = **ΔWIN + ΔPLA**; each horse also exposes `delta_win` / `delta_pla`. 封盤 = `lifecycle=SEALED` / `race_state=sealed` / `sealed=true`.
+Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoint builders as the UI. Ranking amount = **ΔWIN + ΔPLA**; each horse also exposes `delta_win` / `delta_pla`. Leaderboard and checkpoint frames list every horse with usable odds (including zero / negative inflow). 封盤 = `lifecycle=SEALED` / `race_state=sealed` / `sealed=true`.
 
 | Route | Purpose |
 | --- | --- |
@@ -215,7 +215,7 @@ cashflow retain --store data/snapshots.jsonl --keep-days 10
 
 ### Checkpoint ranking boards (T-N + 封盤)
 
-Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **封盤** (internal label `SEALED`; pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points. Ranking uses combined ΔWIN+ΔPLA.
+Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **封盤** (internal label `SEALED`; pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points. Ranking uses combined ΔWIN+ΔPLA and lists the full field with usable odds.
 
 Each frame: label, timestamp used, horse ranks with cumulative / attributed inflow, share of ΔP, odds, confidence.
 

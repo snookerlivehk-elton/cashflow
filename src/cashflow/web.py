@@ -45,6 +45,7 @@ from .leaderboard import (
     looks_sealed,
     race_state_for,
 )
+from .ranking import field_horses_from_snapshots
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .parse import parse_timely
@@ -232,7 +233,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場大額流入</h1>
-      <p class="sub">ΔWIN＋ΔPLA 合計排名 · WIN／PLA 曲線分開比較</p>
+      <p class="sub">ΔWIN＋ΔPLA 合計排名 · 列出本場有可用賠率的全部馬匹 · WIN／PLA 曲線分開比較</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -247,6 +248,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
+    <p class="hint">按 ΔWIN＋ΔPLA 合計由大到小，列出本場有可用賠率的全部馬匹，包括合計為零或負數的馬。沒有金額的馬排在後面。</p>
     <div id="board"><p class="empty">載入中…</p></div>
     <section class="panel" id="countPanel">
       <h2>突發流入次數</h2>
@@ -274,7 +276,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="checkpointPanel">
       <h2>檢查點排行榜</h2>
-      <p class="hint">T-30…T-1／封盤</p>
+      <p class="hint">T-30…T-1／封盤。每個檢查點列出該場有可用賠率的全部馬匹，按 ΔWIN＋ΔPLA 合計由大到小；沒有金額的馬排在後面。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>
@@ -298,6 +300,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史檢查點／數字</h2>
+      <p class="hint">T-30…T-1／封盤。每個檢查點列出該場有可用賠率的全部馬匹，按 ΔWIN＋ΔPLA 合計由大到小；沒有金額的馬排在後面。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -892,7 +895,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
   ].filter(Boolean).join(' · ');
   const rows = frame.leaderboard || [];
   if (!rows.length) {
-    box.innerHTML = '<p class="empty">此檢查點尚無正流入</p>';
+    box.innerHTML = '<p class="empty">此檢查點尚無可用賠率</p>';
     return;
   }
   let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔ΔP</th><th>賠率</th></tr></thead><tbody>';
@@ -1302,7 +1305,7 @@ def leaderboard_payload(
     window: float = 60.0,
     min_delta_i: float = 100.0,
     min_delta_p: float = 100.0,
-    top: int = 12,
+    top: int | None = None,
     minutes_to_post: float | None = None,
     meeting_active: bool = True,
     running_status: int | None = None,
@@ -1360,6 +1363,7 @@ def leaderboard_payload(
                 min_abs_delta_i=min_delta_i,
                 min_delta_p=min_delta_p,
                 top_n=top,
+                field_horses=field_horses_from_snapshots(snaps),
             )
             if win_deltas
             else None

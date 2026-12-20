@@ -22,6 +22,7 @@ from .leaderboard import (
     looks_sealed,
 )
 from .poller import Poller, PollerConfig
+from .ranking import field_horses_from_snapshots
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore
 
@@ -95,6 +96,7 @@ def cmd_rank(args: argparse.Namespace) -> int:
             min_abs_delta_i=args.min_delta_i,
             min_delta_p=args.min_delta_p,
             top_n=args.top,
+            field_horses=field_horses_from_snapshots(snaps),
         )
 
     if board is None:
@@ -341,7 +343,12 @@ def build_parser() -> argparse.ArgumentParser:
     rank.add_argument("--window", type=float, default=60.0, help="rolling seconds; 0=last adjacent")
     rank.add_argument("--min-delta-i", type=float, default=500.0)
     rank.add_argument("--min-delta-p", type=float, default=1000.0)
-    rank.add_argument("--top", type=int, default=12)
+    rank.add_argument(
+        "--top",
+        type=int,
+        default=0,
+        help="max rows; 0 = every horse with usable odds (default)",
+    )
     rank.add_argument("--include-sealed", action="store_true")
     rank.add_argument("--json", action="store_true")
     rank.set_defaults(func=cmd_rank)
@@ -352,7 +359,12 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--window", type=float, default=60.0)
     replay.add_argument("--min-delta-i", type=float, default=500.0)
     replay.add_argument("--min-delta-p", type=float, default=1000.0)
-    replay.add_argument("--top", type=int, default=12)
+    replay.add_argument(
+        "--top",
+        type=int,
+        default=0,
+        help="max rows; 0 = every horse with usable odds (default)",
+    )
     replay.add_argument("--json", action="store_true")
     replay.set_defaults(func=cmd_replay)
 
