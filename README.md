@@ -111,7 +111,7 @@ Suggested env vars:
 | `WINDOW_SECONDS` | `60` | Rolling window for ranking |
 | `ENABLE_POLLER` | `0` | `1` = background lifecycle poller thread |
 | `REFRESH_MODE` | `auto` | UI default: `auto` \| `5` \| `8` \| `10` \| `20` \| `30` \| `off` |
-| `MIN_INTERVAL` | `2` | Global throttle seconds |
+| `MIN_INTERVAL` | `2` | Per-scene snapshot floor in seconds; timely/rank/odds for the same frame may run together |
 | `BASE_URL` | `https://api.j18.hk` | j18 API base |
 | `MIN_DELTA_I` | `100` | Min \|ΔI\| to list (trial-friendly) |
 | `MIN_DELTA_P` | `100` | Flag small Δ pool |
@@ -148,7 +148,7 @@ ssh -i ~/.ssh/<your-aliyun-key> -p "${ALIYUN_PORT:-22}" "${ALIYUN_USER}@${ALIYUN
 
 ### Live poller → JSONL snapshots
 
-Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. The denser late cadence (30 minutes and nearer) is unchanged: while any scene is on that late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). If helper parse fails, falls back to `time_bar` / lifecycle.
+Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. From 30 minutes before post the late scene tightens toward a 2-second floor. The floor applies to one scene snapshot: timely, rank, and odds for the same frame may run together, and the next snapshot of that scene waits at least 2 seconds. Scenes are not all polled every 2 seconds. While any scene is on the late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). If helper parse fails, falls back to `time_bar` / lifecycle.
 
 | Condition | Cadence |
 | --- | --- |
@@ -156,12 +156,11 @@ Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list
 | `running_status=0` but WIN/PLA + pool already published for this `date_id` | treat meeting **active**; same minutes-to-post cadence as below; UI not 休市 |
 | minutes_to_post **> 120** | **5 min** (every due scene) |
 | **120 ≥ m > 30** | **2 min** (every due scene) |
-| **30 ≥ m > 15** | **30 s** |
-| **15 ≥ m > 10** | **15 s** |
-| **10 ≥ m > 5** | **10 s** |
+| **30 ≥ m > 15** | **15 s** |
+| **15 ≥ m > 5** | **10 s** |
 | **5 ≥ m > 3** | **5 s** |
-| **3 ≥ m** until sealed | **2 s** |
-| SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (sealed = ΔWIN≈0 for ≥3 frames after at_post; **not** type=5 alone) |
+| **3 ≥ m** until 封盤 | **2 s** |
+| SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (封盤 = ΔWIN≈0 for ≥3 frames after at_post; **not** type=5 alone) |
 
 Post time source: helper title e.g. `2026年12月16日 18:40 跑馬地…` per scene.
 

@@ -21,12 +21,14 @@ Minutes-to-post poll table (preferred when helper post times are known):
                          (+ one odds probe) every 5–15 min
   m > 120              → 5 min
   120 >= m > 30        → 2 min
-  30  >= m > 15        → 30 s
-  15  >= m > 10        → 15 s
-  10  >= m > 5         → 10 s
+  30  >= m > 15        → 15 s
+  15  >= m > 5         → 10 s
   5   >= m > 3         → 5 s
-  3   >= m until seal  → 2 s
+  3   >= m until 封盤  → 2 s
   SEALED / CLOSED      → 20–45 s confirm / skip
+
+The 2 s value is a floor for one scene snapshot. Requests that make up
+the same frame (timely, rank, odds) may run together.
 """
 
 from __future__ import annotations
@@ -201,14 +203,12 @@ def cadence_for_minutes_to_post(
     if m > 30:
         return 120.0  # 2 min
     if m > 15:
-        return 30.0
-    if m > 10:
         return 15.0
     if m > 5:
         return 10.0
     if m > 3:
         return 5.0
-    return 2.0  # 3 >= m until sealed (incl. past post)
+    return 2.0  # 3 >= m until 封盤 (incl. past post)
 
 
 # UI auto-refresh defaults (lifecycle fallback when minutes unknown)
