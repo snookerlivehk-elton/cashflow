@@ -103,7 +103,11 @@ def test_http_endpoints(tmp_path):
 
         conn.request("GET", "/")
         html = conn.getresponse().read().decode()
-        assert "臨場大額流入" in html
+        assert "臨場節點資金排名" in html
+        assert "區間排名曲線" in html
+        assert "節點重播" in html
+        assert "rankCurveCanvas" in html
+        assert "最新區間排名" in html
         assert "pageNav" in html
         assert "sceneNav" in html
         assert 'data-page="history"' in html
@@ -134,7 +138,8 @@ def test_http_endpoints(tmp_path):
         assert "密封" not in html
         assert "突發流入次數" in html
         assert "即時流入異常" in html
-        assert "不是累積金額" in html
+        assert "參考用" in html
+        assert "累計資金參考" in html
         assert "/api/anomalies" in html
 
         conn.request("GET", "/api/anomalies?scene=5")
@@ -191,16 +196,28 @@ def test_http_endpoints(tmp_path):
         assert len(cps["board"]["frames"]) == 9
         assert cps["board"]["frames"][0]["label"] == "T-30"
         assert cps["board"]["frames"][-1]["label"] == "SEALED"
+        assert cps["board"]["rank_basis"] == "interval_delta_win_plus_delta_pla"
+        assert cps["board"]["rank_curve"]["rank_one_at"] == "top"
         for fr in cps["board"]["frames"]:
             assert "missed" not in (fr.get("flags") or [])
             assert fr.get("sample_method") in {"nearest", "interpolate"}
             assert fr.get("t")
+            assert fr.get("rank_basis") == "interval_delta_win_plus_delta_pla"
+            horses = [row["horse"] for row in fr["leaderboard"]]
+            assert set(horses) == {"1", "2", "7"}
 
         conn.request("GET", "/api/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
         assert replay["index"] == 0
         assert "cum" in replay
         assert "checkpoints" in replay
+
+        conn.request("GET", "/api/replay?scene=5&label=T-10")
+        node_replay = json.loads(conn.getresponse().read())
+        assert node_replay["replay_kind"] == "checkpoint_node"
+        assert node_replay["label"] == "T-10"
+        assert node_replay["leaderboard"]
+        assert node_replay["rank_curve"]["points"]
 
         conn.request("GET", "/api/history")
         history = json.loads(conn.getresponse().read())
