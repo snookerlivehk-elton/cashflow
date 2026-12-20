@@ -66,7 +66,7 @@ Live boards stay on the page. Each has a short Traditional Chinese note for what
 
 ### J18 pull API (`/api/v1`)
 
-Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoint builders as the UI. Ranking amount = **ΔWIN + ΔPLA**; each horse also exposes `delta_win` / `delta_pla`. 封盤 = `lifecycle=SEALED` / `race_state=sealed` / `sealed=true`.
+Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoint builders as the UI. Ranking amount = **ΔWIN + ΔPLA**; each horse also exposes `delta_win` / `delta_pla`. Leaderboard and checkpoint frames list every horse with usable odds (including zero / negative inflow). 封盤 = `lifecycle=SEALED` / `race_state=sealed` / `sealed=true`.
 
 | Route | Purpose |
 | --- | --- |

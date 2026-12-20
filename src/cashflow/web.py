@@ -45,6 +45,7 @@ from .leaderboard import (
     looks_sealed,
     race_state_for,
 )
+from .ranking import field_horses_from_snapshots
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .parse import parse_timely
@@ -265,7 +266,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="flags" id="flags"></div>
     <section class="panel" id="intervalTopPanel">
       <h2>最新區間排名</h2>
-      <p class="hint help">顯示<strong>最近一個檢查點區間</strong>每匹有可用賠率的馬的區間 ΔWIN、ΔPLA 與合計，包括零與負流入。時間窗是上一節點到目前最新節點（T-30 的上一點是晚窗起點；尚未封盤時錨點是最後一幀）。排名規則：按該區間 <strong>ΔWIN＋ΔPLA</strong> 合計由大到小，名次 1 在最上。累計參考欄不是排序依據。</p>
+      <p class="hint help">顯示<strong>最近一個檢查點區間</strong>每一匹有可用賠率的馬的區間 ΔWIN、ΔPLA 與合計，包括零與負流入。時間窗是上一節點到目前最新節點（T-30 的上一點是晚窗起點；尚未封盤時錨點是最後一幀）。排名規則：按該區間 <strong>ΔWIN＋ΔPLA</strong> 合計由大到小，名次 1 在最上。累計參考欄不是排序依據。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
@@ -292,7 +293,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="cumRefPanel">
       <h2>累計資金參考</h2>
-      <p class="hint help">顯示累計金額，只作參考，不是主排名。上方滾動窗預設約最近 <strong>60 秒</strong>；不足兩幀則用最後兩幀，按 ΔWIN＋ΔPLA 合計排列。下方是由晚窗起點累積到所選檢查點的累計 ΔWIN＋ΔPLA。</p>
+      <p class="hint help">顯示累計金額，只作參考，不是主排名。上方滾動窗預設約最近 <strong>60 秒</strong>；不足兩幀則用最後兩幀，按 ΔWIN＋ΔPLA 合計排列，列出全場有可用賠率的馬。下方是由晚窗起點累積到所選檢查點的累計 ΔWIN＋ΔPLA，同樣列出全場。</p>
       <div id="cumBoard"><p class="empty">載入中…</p></div>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
@@ -1638,7 +1639,7 @@ def leaderboard_payload(
     window: float = 60.0,
     min_delta_i: float = 100.0,
     min_delta_p: float = 100.0,
-    top: int = 12,
+    top: int | None = None,
     minutes_to_post: float | None = None,
     meeting_active: bool = True,
     running_status: int | None = None,
@@ -1696,6 +1697,7 @@ def leaderboard_payload(
                 min_abs_delta_i=min_delta_i,
                 min_delta_p=min_delta_p,
                 top_n=top,
+                field_horses=field_horses_from_snapshots(snaps),
             )
             if win_deltas
             else None

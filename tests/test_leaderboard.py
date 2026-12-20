@@ -33,12 +33,13 @@ def test_leaderboard_from_retest(load_fixture):
     assert board.leaderboard
     horses = [e.horse for e in board.leaderboard]
     assert "1" in horses  # shortened horse appears on inflow board
-    # Ranked by combined amount (ΔWIN+ΔPLA); shorten flag still on horse 1
-    assert board.leaderboard == sorted(
-        board.leaderboard,
-        key=lambda e: e.delta_investment_est,
-        reverse=True,
-    )
+    # Ranked by combined amount (ΔWIN+ΔPLA); horses with no amount sit last
+    ranked = [e for e in board.leaderboard if e.delta_investment_est is not None]
+    missing = [e for e in board.leaderboard if e.delta_investment_est is None]
+    assert ranked == sorted(ranked, key=lambda e: e.delta_investment_est, reverse=True)
+    if missing:
+        assert board.leaderboard[-len(missing) :] == missing
+    # Shorten flag still on horse 1
     assert any(e.rate_per_sec is not None for e in board.leaderboard)
     assert any(e.horse == "1" and e.shortened for e in board.leaderboard)
     assert board.pool == "WIN+PLA"
