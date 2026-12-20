@@ -338,7 +338,7 @@ def test_poller_late_cadence_still_caps_sparse_scenes(tmp_path, fixtures_dir):
         PollerConfig(scenes=[1, 2, 5], global_min_interval=0.0),
         sleep_fn=lambda _s: None,
         clock=lambda: 1000.0,
-        # Scene 1 is 20 min from post (30s cadence); 2 and 5 are still sparse.
+        # Scene 1 is 20 min from post (15s cadence); 2 and 5 are still sparse.
         wall_clock=lambda: datetime(2026, 12, 16, 18, 20, tzinfo=HKT),
     )
     written = poller.poll_once()
@@ -346,4 +346,74 @@ def test_poller_late_cadence_still_caps_sparse_scenes(tmp_path, fixtures_dir):
     assert 1 in scenes
     assert poller.minutes_to_post(1) <= 30
     assert len(scenes) < 3
-    assert poller.next_sleep_seconds() == 30.0
+    assert poller.next_sleep_seconds() == 15.0
+
+
+def test_snapshot_floor_is_per_scene_not_per_http_call(tmp_path, fixtures_dir):
+    """timely/rank/odds for one frame may run together; same scene waits 2s."""
+    store = JsonlSnapshotStore(tmp_path / "out.jsonl")
+    client = FakeClient(fixtures_dir)
+    clock = _Clock(1000.0)
+    sleeps: list[float] = []
+
+    def sleep_fn(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock.t += seconds
+
+    poller = Poller(
+        client,
+        store,
+        PollerConfig(scenes=[1, 2], global_min_interval=2.0),
+        sleep_fn=sleep_fn,
+        clock=clock,
+        # Scene 1 posts 18:40 → 2 min before post → 2s cadence.
+        wall_clock=lambda: datetime(2026, 12, 16, 18, 38, tzinfo=HKT),
+    )
+    written = poller.poll_once()
+    first_scenes = {s.scene_num for s in written}
+    assert 1 in first_scenes
+    assert poller.minutes_to_post(1) <= 3
+    # One frame is timely + rank + odds. A per-call 2s gap would sleep here.
+    assert sleeps == []
+    assert client.rank_calls == len(written)
+    assert client.odds_calls == len(written)
+    first_count = store.count()
+
+    written_again = poller.poll_once()
+    assert written_again == []
+    assert store.count() == first_count
+
+    clock.t += 2.0
+    written_later = poller.poll_once()
+    assert {s.scene_num for s in written_later} == {1}
+    assert store.count() == first_count + 1
+    assert poller.next_sleep_seconds() == 2.0
+
+
+def test_far_scenes_are_not_polled_every_two_seconds(tmp_path, fixtures_dir):
+    store = JsonlSnapshotStore(tmp_path / "out.jsonl")
+    client = FakeClient(fixtures_dir)
+    clock = _Clock(1000.0)
+    poller = Poller(
+        client,
+        store,
+        PollerConfig(scenes=[1, 2], global_min_interval=2.0),
+        sleep_fn=lambda _s: None,
+        clock=clock,
+        wall_clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=HKT),
+    )
+    written = poller.poll_once()
+    assert {s.scene_num for s in written} == {1, 2}
+    assert poller.minutes_to_post(1) > 120
+    assert poller.minutes_to_post(2) > 120
+
+    # Same instant: even the focus scene stays inside the 2s snapshot floor.
+    assert poller.poll_once() == []
+    assert store.count() == 2
+
+    clock.t += 2.0
+    written2 = poller.poll_once()
+    # Fixture focus is scene 1, so focus may refresh it after the floor.
+    # Scene 2 is not due on the 5-minute far cadence.
+    assert 2 not in {s.scene_num for s in written2}
+    assert poller.next_sleep_seconds() == 300.0
