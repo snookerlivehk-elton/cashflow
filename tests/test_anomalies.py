@@ -225,7 +225,12 @@ def test_large_inflow_is_amount_over_four_times_threshold():
     live = next(r for r in boards["live_board"] if r["horse"] == "1")
     assert live["large_inflow"] is True
     assert live["amount"] > 4 * live["threshold"]
+    assert row["last_large_amount"] == live["amount"]
+    assert row["max_large_amount"] == live["amount"]
     assert boards["large_board"][0]["horse"] == "1"
+    assert boards["large_board"][0]["last_large_amount"] == live["amount"]
+    assert boards["nominal_thresholds"]["120"] == 25_000.0
+    assert boards["latest_interval"]["threshold"] * 4 == 100_000.0
 
 
 def test_exactly_four_times_threshold_is_sudden_but_not_large():

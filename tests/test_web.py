@@ -105,8 +105,14 @@ def test_http_endpoints(tmp_path):
         html = conn.getresponse().read().decode()
         assert "臨場節點資金排名" in html
         assert "區間排名曲線" in html
+        assert "歷史區間排名曲線" in html
         assert "節點重播" in html
         assert "rankCurveCanvas" in html
+        assert "rankCurvePicks" in html
+        assert "histRankCurvePicks" in html
+        assert "RANK_CURVE_DEFAULT_N = 6" in html
+        assert "預設只畫此圖旁邊排名的前 6 匹" in html
+        assert "排名表仍列出全場" in html
         assert "最新區間排名" in html
         assert "上一幀到這一幀" in html
         assert "保留約 15 個賽馬日" in html
@@ -139,9 +145,14 @@ def test_http_endpoints(tmp_path):
         assert "/api/checkpoints" in html
         assert "封盤" in html
         assert "密封" not in html
+        assert "syncSceneNavActive" in html
+        assert "syncSceneNavActive(targetId, picked)" in html
+        assert "syncSceneNavActive('histSceneNav', scene)" in html
+        assert "syncSceneNavActive('sceneNav', scene)" in html
         assert "前 12" not in html
         assert "每一匹有可用賠率" in html
         assert "突發流入次數" in html
+        assert "大額金額" in html
         assert "即時流入異常" in html
         assert "不是累積金額" in html
         assert "大熱" in html
@@ -212,6 +223,7 @@ def test_http_endpoints(tmp_path):
         assert cps["board"]["frames"][-1]["label"] == "SEALED"
         assert cps["board"]["rank_basis"] == "interval_delta_win_plus_delta_pla"
         assert cps["board"]["rank_curve"]["rank_one_at"] == "top"
+        assert cps["board"]["rank_curve"]["horses"]
         for fr in cps["board"]["frames"]:
             assert "missed" not in (fr.get("flags") or [])
             assert fr.get("sample_method") in {"nearest", "interpolate"}
@@ -298,3 +310,30 @@ def test_refresh_skips_live_when_sealed(tmp_path):
     finally:
         httpd.shutdown()
         state.stop_poller()
+
+
+def test_scene_picker_highlight_follows_shown_scene():
+    """History used to load the picked scene while the green frame stayed put."""
+    from cashflow.web import PAGE_HTML
+
+    assert "function syncSceneNavActive(" in PAGE_HTML
+    assert "b.classList.toggle('active'" in PAGE_HTML
+    pick = PAGE_HTML[
+        PAGE_HTML.find("el.onclick = (ev) => {") : PAGE_HTML.find("function syncOverrideControls")
+    ]
+    assert "syncSceneNavActive(targetId, picked)" in pick
+    assert pick.find("syncSceneNavActive(targetId, picked)") < pick.find("onPick(picked)")
+    hist_pick = PAGE_HTML[
+        PAGE_HTML.find("renderSceneNav('histSceneNav'") : PAGE_HTML.find("await loadHistScene()")
+    ]
+    assert "syncSceneNavActive('histSceneNav', n)" in hist_pick
+    hist_load = PAGE_HTML[
+        PAGE_HTML.find("async function loadHistScene()") : PAGE_HTML.find("async function loadOps()")
+    ]
+    assert "syncSceneNavActive('histSceneNav', scene)" in hist_load
+    live_load = PAGE_HTML[
+        PAGE_HTML.find("async function load(live)") : PAGE_HTML.find("function render(data)")
+    ]
+    assert "syncSceneNavActive('sceneNav', scene)" in live_load
+    assert "密封" not in PAGE_HTML
+    assert "封盤" in PAGE_HTML
