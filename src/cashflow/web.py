@@ -194,6 +194,25 @@ PAGE_HTML = """<!DOCTYPE html>
     display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px;
     margin-right: 0.3rem; vertical-align: -0.05rem;
   }
+  .rank-picks {
+    display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;
+    margin: 0.15rem 0 0.55rem;
+  }
+  .rank-picks .pick-label {
+    font-size: 0.78rem; color: var(--muted); margin-right: 0.15rem;
+  }
+  .rank-picks button {
+    font: inherit; font-weight: 600; font-size: 0.78rem;
+    min-width: 2.4rem; min-height: 2.1rem; padding: 0.28rem 0.5rem;
+    border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--muted); cursor: pointer;
+  }
+  .rank-picks button.on {
+    background: var(--accent); color: #04140c; border-color: transparent;
+  }
+  .rank-picks button.reset {
+    font-weight: 500; min-width: auto;
+  }
   .cp-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.7rem; }
   .cp-tabs button {
     background: var(--panel); color: var(--muted); border: 1px solid var(--line);
@@ -256,7 +275,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="rankCurvePanel">
       <h2>區間排名曲線</h2>
-      <p class="hint">橫軸是節點 T-30…T-1／封盤，縱軸是該區間名次，第 1 名在頂。點上的金額是該區間合計，用來分辨名次跳動是否只是很少錢。</p>
+      <p class="hint">橫軸是節點 T-30…T-1／封盤，縱軸是該區間名次，第 1 名在頂。點上的金額是該區間合計，用來分辨名次跳動是否只是很少錢。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。</p>
       <div class="curve-tools">
         <label class="inline"><input type="checkbox" id="nodeReplayMode"/> 節點重播</label>
         <label class="inline">節點
@@ -264,6 +283,7 @@ PAGE_HTML = """<!DOCTYPE html>
         </label>
         <span id="nodeReplayLabel" class="hint"></span>
       </div>
+      <div class="rank-picks" id="rankCurvePicks" aria-label="曲線顯示馬匹"></div>
       <canvas id="rankCurveCanvas" width="900" height="260"></canvas>
       <div class="legend" id="rankCurveLegend"></div>
       <div id="nodeReplayBoard"></div>
@@ -316,7 +336,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="histMeta"></div>
     <section class="panel" id="histRankCurvePanel">
       <h2>歷史區間排名曲線</h2>
-      <p class="hint">橫軸是節點，縱軸是該區間名次，第 1 名在頂。金額是該區間合計。</p>
+      <p class="hint">橫軸是節點，縱軸是該區間名次，第 1 名在頂。金額是該區間合計。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。</p>
       <div class="curve-tools">
         <label class="inline"><input type="checkbox" id="histNodeReplayMode"/> 節點重播</label>
         <label class="inline">節點
@@ -324,6 +344,7 @@ PAGE_HTML = """<!DOCTYPE html>
         </label>
         <span id="histNodeReplayLabel" class="hint"></span>
       </div>
+      <div class="rank-picks" id="histRankCurvePicks" aria-label="歷史曲線顯示馬匹"></div>
       <canvas id="histRankCurveCanvas" width="900" height="260"></canvas>
       <div class="legend" id="histRankCurveLegend"></div>
       <div id="histNodeReplayBoard"></div>
@@ -392,7 +413,8 @@ PAGE_HTML = """<!DOCTYPE html>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-const CURVE_COLORS = ['#3d9a6a','#5b8def','#c9a227','#c45c5c','#9b7bde','#2aa8a0'];
+const CURVE_COLORS = ['#3d9a6a','#5b8def','#c9a227','#c45c5c','#9b7bde','#2aa8a0','#e07a3d','#6ec6ff','#d46bb3','#8fbf4a','#d4c36a','#7f8cff','#ef8f8f','#4ecdc4'];
+const RANK_CURVE_DEFAULT_N = 6;
 const LIFE_ZH = {
   OPEN: '開盤', LATE: '臨場', NEAR: '近開', AT_POST: '開跑',
   SEALED: '封盤', CLOSED: '完賽', SKIP: '—'
@@ -418,12 +440,14 @@ const state = {
   checkpoints: null,
   cpLabel: null,
   nodeReplayIndex: 0,
+  rankCurveHorses: null,
   histDateId: null,
   histScene: null,
   histCurve: null,
   histCheckpoints: null,
   histCpLabel: null,
   histNodeReplayIndex: 0,
+  histRankCurveHorses: null,
 };
 
 function qsParam(name) {
@@ -635,6 +659,18 @@ async function boot() {
     state.histNodeReplayIndex = Number($('histNodeReplayScrub').value);
     applyNodeReplay(true);
   });
+  $('rankCurvePicks').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button');
+    if (!btn) return;
+    if (btn.getAttribute('data-reset')) resetRankCurveHorses(false);
+    else if (btn.getAttribute('data-horse')) toggleRankCurveHorse(false, btn.getAttribute('data-horse'));
+  });
+  $('histRankCurvePicks').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button');
+    if (!btn) return;
+    if (btn.getAttribute('data-reset')) resetRankCurveHorses(true);
+    else if (btn.getAttribute('data-horse')) toggleRankCurveHorse(true, btn.getAttribute('data-horse'));
+  });
 
   const page = qsParam('page') || 'live';
   if (page === 'history' || page === 'ops') setPage(page);
@@ -657,6 +693,7 @@ async function refreshSceneStatus() {
   renderSceneNav('sceneNav', scenes, state.scene, (n) => {
     state.scene = n;
     state.lastJumpedFrom = null;
+    state.rankCurveHorses = null;
     setQs({ scene: n });
     load(false).then(armTimer);
   }, state.scenesStatus);
@@ -739,6 +776,7 @@ async function maybeJumpScene() {
   if (next == null || Number(next) === Number(cur)) return;
   state.lastJumpedFrom = cur;
   state.scene = next;
+  state.rankCurveHorses = null;
   setQs({ scene: next });
   showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
   await refreshSceneStatus();
@@ -960,7 +998,71 @@ function renderLiveIntervalBoard() {
   /* Live board is painted from the adjacent-frame leaderboard, not checkpoint nodes. */
 }
 
-function drawRankCurve(canvasId, legendId, board, selectedIndex) {
+function rankingHorses(frame) {
+  return (frame && frame.leaderboard ? frame.leaderboard : []).map((r) => String(r.horse));
+}
+
+function defaultRankCurveHorses(frame) {
+  return rankingHorses(frame).slice(0, RANK_CURVE_DEFAULT_N);
+}
+
+function selectedRankCurveHorses(history, frame, curveHorses) {
+  const pick = history ? state.histRankCurveHorses : state.rankCurveHorses;
+  const field = rankingHorses(frame);
+  const allowed = new Set((field.length ? field : (curveHorses || []).map(String)));
+  const source = pick == null ? defaultRankCurveHorses(frame) : pick.map(String);
+  return source.filter((h) => allowed.has(h));
+}
+
+function horseCurveColor(horse) {
+  const n = parseInt(horse, 10);
+  const idx = Number.isFinite(n) && n > 0 ? n - 1 : 0;
+  return CURVE_COLORS[idx % CURVE_COLORS.length];
+}
+
+function renderRankCurvePicks(history, frame) {
+  const box = $(history ? 'histRankCurvePicks' : 'rankCurvePicks');
+  if (!box) return;
+  const ranked = rankingHorses(frame);
+  if (!ranked.length) {
+    box.innerHTML = '';
+    return;
+  }
+  const selected = new Set(selectedRankCurveHorses(history, frame, ranked));
+  const pickOn = history ? state.histRankCurveHorses != null : state.rankCurveHorses != null;
+  box.innerHTML = '<span class="pick-label">曲線顯示</span>'
+    + ranked.map((h) => {
+      const on = selected.has(h) ? ' on' : '';
+      return '<button type="button" class="rank-pick' + on + '" data-horse="' + h
+        + '" aria-pressed="' + (selected.has(h) ? 'true' : 'false') + '">馬 ' + h + '</button>';
+    }).join('')
+    + (pickOn ? '<button type="button" class="reset" data-reset="1">前 6</button>' : '');
+}
+
+function toggleRankCurveHorse(history, horse) {
+  const board = history ? state.histCheckpoints : state.checkpoints;
+  if (!board || !board.frames || !board.frames.length) return;
+  let idx = history ? state.histNodeReplayIndex : state.nodeReplayIndex;
+  idx = Math.max(0, Math.min(idx, board.frames.length - 1));
+  const frame = board.frames[idx];
+  const current = selectedRankCurveHorses(history, frame, rankingHorses(frame));
+  const next = new Set(current);
+  if (next.has(String(horse))) next.delete(String(horse));
+  else next.add(String(horse));
+  const ranked = rankingHorses(frame);
+  const chosen = ranked.filter((h) => next.has(h));
+  if (history) state.histRankCurveHorses = chosen;
+  else state.rankCurveHorses = chosen;
+  applyNodeReplay(history);
+}
+
+function resetRankCurveHorses(history) {
+  if (history) state.histRankCurveHorses = null;
+  else state.rankCurveHorses = null;
+  applyNodeReplay(history);
+}
+
+function drawRankCurve(canvasId, legendId, board, selectedIndex, visibleHorses) {
   const canvas = $(canvasId);
   const legend = $(legendId);
   if (!canvas) return;
@@ -970,15 +1072,24 @@ function drawRankCurve(canvasId, legendId, board, selectedIndex) {
   if (legend) legend.innerHTML = '';
   const curve = board && board.rank_curve;
   if (!curve || !curve.points || curve.points.length < 1 || !(curve.horses || []).length) {
+    canvas.removeAttribute('data-visible-horses');
     ctx.fillStyle = '#8b9aab';
     ctx.font = '14px sans-serif';
     ctx.fillText('尚無區間排名曲線', 24, H / 2);
     return;
   }
-  const horses = curve.horses;
+  const allHorses = curve.horses.map(String);
+  const horses = (visibleHorses || []).map(String).filter((h) => allHorses.includes(h));
+  canvas.setAttribute('data-visible-horses', horses.join(','));
   const pts = curve.points;
+  if (!horses.length) {
+    ctx.fillStyle = '#8b9aab';
+    ctx.font = '14px sans-serif';
+    ctx.fillText('請點選要顯示的馬', 24, H / 2);
+    return;
+  }
   let maxRank = 1;
-  horses.forEach((h) => {
+  allHorses.forEach((h) => {
     pts.forEach((p) => {
       if (p.ranks && p.ranks[h] != null) maxRank = Math.max(maxRank, p.ranks[h]);
     });
@@ -1000,8 +1111,8 @@ function drawRankCurve(canvasId, legendId, board, selectedIndex) {
   pts.forEach((p, i) => {
     ctx.fillText(labelZh(p.label), xAt(i) - 12, H - 8);
   });
-  horses.forEach((h, hi) => {
-    const color = CURVE_COLORS[hi % CURVE_COLORS.length];
+  horses.forEach((h) => {
+    const color = horseCurveColor(h);
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1034,11 +1145,11 @@ function drawRankCurve(canvasId, legendId, board, selectedIndex) {
     ctx.stroke();
     ctx.setLineDash([]);
     const p = pts[sel];
-    horses.forEach((h, hi) => {
+    horses.forEach((h) => {
       const rank = p.ranks ? p.ranks[h] : null;
       const amt = p.amounts ? p.amounts[h] : null;
       if (rank == null) return;
-      ctx.fillStyle = CURVE_COLORS[hi % CURVE_COLORS.length];
+      ctx.fillStyle = horseCurveColor(h);
       ctx.font = '10px sans-serif';
       const text = fmt(amt);
       const tw = ctx.measureText(text).width;
@@ -1049,8 +1160,8 @@ function drawRankCurve(canvasId, legendId, board, selectedIndex) {
   }
   if (legend) {
     const p = pts[Math.max(0, Math.min(sel, pts.length - 1))];
-    horses.forEach((h, hi) => {
-      const color = CURVE_COLORS[hi % CURVE_COLORS.length];
+    horses.forEach((h) => {
+      const color = horseCurveColor(h);
       const rank = p && p.ranks ? p.ranks[h] : null;
       const amt = p && p.amounts ? p.amounts[h] : null;
       legend.innerHTML += '<span><i style="background:' + color + '"></i>馬 ' + h
@@ -1082,7 +1193,8 @@ function applyNodeReplay(history) {
   const boardId = history ? 'histNodeReplayBoard' : 'nodeReplayBoard';
   const scrub = history ? $('histNodeReplayScrub') : $('nodeReplayScrub');
   if (!board || !board.frames || !board.frames.length) {
-    drawRankCurve(canvasId, legendId, null, null);
+    renderRankCurvePicks(history, null);
+    drawRankCurve(canvasId, legendId, null, null, []);
     if ($(labelId)) $(labelId).textContent = '';
     if ($(boardId)) $(boardId).innerHTML = '';
     return;
@@ -1101,7 +1213,13 @@ function applyNodeReplay(history) {
   else state.nodeReplayIndex = idx;
   if (scrub) scrub.value = String(idx);
   const frame = board.frames[idx];
-  drawRankCurve(canvasId, legendId, board, idx);
+  const visible = selectedRankCurveHorses(
+    history,
+    frame,
+    (board.rank_curve && board.rank_curve.horses) || []
+  );
+  renderRankCurvePicks(history, frame);
+  drawRankCurve(canvasId, legendId, board, idx, visible);
   if ($(labelId)) {
     $(labelId).textContent = labelZh(frame.label) + ' · 區間 ' + intervalFromZh(frame)
       + ' → ' + labelZh(frame.label);
@@ -1133,7 +1251,8 @@ async function loadCheckpoints() {
     $('cpTabs').innerHTML = '';
     $('cpMeta').textContent = '';
     $('cpBoard').innerHTML = '<p class="empty">尚無檢查點資料</p>';
-    drawRankCurve('rankCurveCanvas', 'rankCurveLegend', null, null);
+    renderRankCurvePicks(false, null);
+    drawRankCurve('rankCurveCanvas', 'rankCurveLegend', null, null, []);
   }
 }
 
@@ -1378,6 +1497,7 @@ async function loadHistory() {
       if (!btn) return;
       state.histDateId = Number(btn.getAttribute('data-day'));
       state.histScene = null;
+      state.histRankCurveHorses = null;
       loadHistory();
     };
     const day = days.find((d) => d.date_id === state.histDateId) || days[0];
@@ -1392,6 +1512,7 @@ async function loadHistory() {
     }
     renderSceneNav('histSceneNav', sceneNums, state.histScene, (n) => {
       state.histScene = n;
+      state.histRankCurveHorses = null;
       loadHistScene();
     }, day.scenes.map((s) => ({
       scene_num: s.scene_num,
@@ -1452,7 +1573,8 @@ async function loadHistScene() {
     $('histCpTabs').innerHTML = '';
     $('histCpMeta').textContent = '';
     $('histCpBoard').innerHTML = '<p class="empty">尚無檢查點</p>';
-    drawRankCurve('histRankCurveCanvas', 'histRankCurveLegend', null, null);
+    renderRankCurvePicks(true, null);
+    drawRankCurve('histRankCurveCanvas', 'histRankCurveLegend', null, null, []);
   }
   try {
     const ares = await fetch(
