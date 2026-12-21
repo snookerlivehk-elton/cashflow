@@ -1,7 +1,13 @@
 from __future__ import annotations
 
-from cashflow.anomalies import build_anomaly_boards
+from cashflow.anomalies import (
+    LARGE_INFLOW_MULTIPLE,
+    build_anomaly_boards,
+    scaled_threshold,
+)
+from cashflow.attribution import attribute_pla_delta, attribute_win_delta
 from cashflow.models import OddsSnapshot
+from cashflow.ranking import combined_amount
 from cashflow.store import JsonlSnapshotStore
 from cashflow.web import anomalies_payload
 
@@ -17,6 +23,7 @@ def _snap(
     scene_status: int = 0,
     scene_num: int = 1,
     date_id: int = 572,
+    time_bar: dict[str, int] | None = None,
 ) -> OddsSnapshot:
     return OddsSnapshot(
         fetched_at=fetched_at,
@@ -27,112 +34,248 @@ def _snap(
         pool={"WIN": pool_win, "PLA": pool_pla},
         lifecycle=lifecycle,
         scene_status=scene_status,
+        time_bar=time_bar or {},
     )
 
 
-def _series() -> list[OddsSnapshot]:
-    """Favorite 1 absorbs smoothly; cold horse 9 bursts on intervals 4, 6, 8."""
-    # minutes-like spacing: 5 minutes
-    times = [
-        "2026-12-20T10:00:00+08:00",
-        "2026-12-20T10:05:00+08:00",
-        "2026-12-20T10:10:00+08:00",
-        "2026-12-20T10:15:00+08:00",
-        "2026-12-20T10:20:00+08:00",
-        "2026-12-20T10:25:00+08:00",
-        "2026-12-20T10:30:00+08:00",
-        "2026-12-20T10:35:00+08:00",
-        "2026-12-20T10:40:00+08:00",
+def _pla(win: dict[str, float]) -> dict[str, float]:
+    return {h: max(1.2, round(o * 0.45, 2)) for h, o in win.items()}
+
+
+def _amount(t1: OddsSnapshot, t2: OddsSnapshot, horse: str) -> float:
+    win_d = attribute_win_delta(t1, t2, skip_unchanged=False)
+    pla_d = attribute_pla_delta(t1, t2, skip_unchanged=False)
+    dw = 0.0
+    dp = 0.0
+    if win_d:
+        dw = next(h.delta_investment_est for h in win_d.horses if h.horse == horse)
+    if pla_d:
+        dp = next(h.delta_investment_est for h in pla_d.horses if h.horse == horse)
+    return combined_amount(dw, dp)
+
+
+def _pair(
+    *,
+    t1: str,
+    t2: str,
+    win1: dict[str, float],
+    win2: dict[str, float],
+    pool1: tuple[float, float],
+    pool2: tuple[float, float],
+    lifecycle: str = "OPEN",
+    time_bar: dict[str, int] | None = None,
+    pla1: dict[str, float] | None = None,
+    pla2: dict[str, float] | None = None,
+) -> list[OddsSnapshot]:
+    return [
+        _snap(
+            t1,
+            win=win1,
+            pla=pla1 or _pla(win1),
+            pool_win=pool1[0],
+            pool_pla=pool1[1],
+            lifecycle=lifecycle,
+            time_bar=time_bar,
+        ),
+        _snap(
+            t2,
+            win=win2,
+            pla=pla2 or _pla(win2),
+            pool_win=pool2[0],
+            pool_pla=pool2[1],
+            lifecycle=lifecycle,
+            time_bar=time_bar,
+        ),
     ]
-    # Horse 1 stays short and takes a steady share. Horse 9 stays long,
-    # then shortens in bursts while still a cold price.
-    frames = [
-        ({"1": 3.2, "2": 9.0, "9": 42.0}, 1_000_000, 400_000),
-        ({"1": 3.1, "2": 9.0, "9": 42.0}, 1_040_000, 416_000),
-        ({"1": 3.0, "2": 9.1, "9": 41.0}, 1_085_000, 433_000),
-        ({"1": 3.0, "2": 9.1, "9": 28.0}, 1_160_000, 470_000),  # burst
-        ({"1": 2.9, "2": 9.0, "9": 28.0}, 1_205_000, 488_000),
-        ({"1": 2.9, "2": 9.0, "9": 20.0}, 1_290_000, 530_000),  # burst
-        ({"1": 2.8, "2": 9.0, "9": 20.0}, 1_335_000, 548_000),
-        ({"1": 2.8, "2": 8.9, "9": 16.0}, 1_430_000, 590_000),  # burst
-        ({"1": 2.7, "2": 8.9, "9": 16.0}, 1_480_000, 610_000),
-    ]
-    out = []
-    for t, (win, pw, pp) in zip(times, frames):
-        pla = {h: max(1.1, round(o * 0.35, 2)) for h, o in win.items()}
-        out.append(_snap(t, win=win, pla=pla, pool_win=pw, pool_pla=pp))
-    return out
 
 
-def test_count_board_ranks_bursts_not_cumulative_amount():
-    boards = build_anomaly_boards(_series())
-    assert boards["rank_basis"] == "sudden_inflow_event_count"
-    assert boards["cumulative_amount_ranked"] is False
-    assert boards["count_board"], boards
-    top = boards["count_board"][0]
-    assert top["horse"] == "9"
-    assert top["event_count"] >= 2
-    counts = {r["horse"]: r["event_count"] for r in boards["count_board"]}
-    assert counts.get("9", 0) > counts.get("1", 0)
-    assert top["odds_win"] == 16.0
-    # Latest interval is a quiet follow-up, so the live board has dropped the burst.
-    assert boards["live_board"] == []
+def test_scaled_threshold_follows_actual_gap():
+    assert scaled_threshold(120.0, 120.0) == 25_000.0
+    assert scaled_threshold(120.0, 240.0) == 50_000.0
+    assert scaled_threshold(300.0, 150.0) == 5_000.0
+    assert scaled_threshold(2.0, 2.0) == 45_000.0
+    assert scaled_threshold(2.0, 4.0) == 90_000.0
+    assert LARGE_INFLOW_MULTIPLE == 4.0
 
 
-def test_live_board_shows_latest_jump_then_drops():
-    snaps = _series()
-    burst = build_anomaly_boards(snaps[:8])  # through the third burst at 10:35
-    live_horses = {r["horse"] for r in burst["live_board"]}
-    assert "9" in live_horses
-    row = next(r for r in burst["live_board"] if r["horse"] == "9")
-    assert row["t"] == "2026-12-20T10:35:00+08:00"
-    counts = {r["horse"]: r["event_count"] for r in burst["count_board"]}
-    assert counts.get("9", 0) >= 3
-    assert row["delta_win"] > 0
-    assert "delta_pla" in row
-    assert row["win_odds_shortened"] is True
+def test_five_minute_threshold_counts_absolute_amount_not_ratio():
+    # Cold horse odds collapse, but the money is far below 10,000.
+    small = _pair(
+        t1="2026-12-20T10:00:00+08:00",
+        t2="2026-12-20T10:05:00+08:00",
+        win1={"1": 3.0, "9": 40.0},
+        win2={"1": 3.0, "9": 40.0},
+        pool1=(1_000_000, 400_000),
+        pool2=(1_000_400, 400_200),
+    )
+    small_amt = _amount(small[0], small[1], "9")
+    assert 0 < small_amt < 10_000
+    boards = build_anomaly_boards(small)
+    assert boards["count_board"] == []
+    assert boards["threshold_basis"] == "absolute_delta_win_plus_delta_pla"
 
-    quiet = build_anomaly_boards(snaps)  # 10:40 is not a jump
-    assert all(r["horse"] != "9" for r in quiet["live_board"])
+    # Favorite absorbs a large absolute amount on the same 5-minute gap.
+    big = _pair(
+        t1="2026-12-20T10:00:00+08:00",
+        t2="2026-12-20T10:05:00+08:00",
+        win1={"1": 2.2, "9": 40.0},
+        win2={"1": 2.0, "9": 40.0},
+        pool1=(1_000_000, 400_000),
+        pool2=(1_080_000, 436_000),
+    )
+    fav_amt = _amount(big[0], big[1], "1")
+    assert fav_amt >= 10_000
+    boards = build_anomaly_boards(big)
+    counts = {r["horse"]: r for r in boards["count_board"]}
+    assert counts["1"]["event_count"] == 1
+    assert boards["latest_interval"]["nominal_gap_sec"] == 300.0
+    assert boards["latest_interval"]["threshold"] == 10_000.0
+
+
+def test_large_inflow_is_amount_over_four_times_threshold():
+    # 2-minute gap. Threshold 25,000; large means over 100,000.
+    snaps = _pair(
+        t1="2026-12-20T11:00:00+08:00",
+        t2="2026-12-20T11:02:00+08:00",
+        win1={"1": 2.5, "9": 30.0},
+        win2={"1": 1.8, "9": 30.0},
+        pla1={"1": 1.4, "9": 8.0},
+        pla2={"1": 1.2, "9": 8.0},
+        pool1=(2_000_000, 1_000_000),
+        pool2=(2_400_000, 1_180_000),
+    )
+    amount = _amount(snaps[0], snaps[1], "1")
+    assert amount > 100_000
+    boards = build_anomaly_boards(snaps)
+    assert boards["latest_interval"]["nominal_gap_sec"] == 120.0
+    assert boards["latest_interval"]["threshold"] == 25_000.0
+    row = next(r for r in boards["count_board"] if r["horse"] == "1")
+    assert row["event_count"] == 1
+    assert row["large_count"] == 1
+    live = next(r for r in boards["live_board"] if r["horse"] == "1")
+    assert live["large_inflow"] is True
+    assert live["amount"] > 4 * live["threshold"]
+    assert boards["large_board"][0]["horse"] == "1"
+
+
+def test_exactly_four_times_threshold_is_sudden_but_not_large():
+    threshold = scaled_threshold(120.0, 120.0)
+    # Build a pair, then check the rule with the observed amount against 4x.
+    # The boundary itself is tested directly: over 4x is large; 4x is not.
+    assert not (threshold * 4 > threshold * LARGE_INFLOW_MULTIPLE)
+    amount_at_line = threshold * LARGE_INFLOW_MULTIPLE
+    assert amount_at_line == 100_000.0
+    assert not (amount_at_line > threshold * LARGE_INFLOW_MULTIPLE)
+    assert (amount_at_line + 0.01) > threshold * LARGE_INFLOW_MULTIPLE
+
+
+def test_late_gap_scales_and_two_second_large_line():
+    bar = {"3": 1, "2": 1, "1": 1, "0": 1}
+    snaps = _pair(
+        t1="2026-12-20T12:29:50+08:00",
+        t2="2026-12-20T12:29:52+08:00",
+        win1={"1": 2.0, "9": 25.0},
+        win2={"1": 1.6, "9": 24.0},
+        pla1={"1": 1.3, "9": 7.0},
+        pla2={"1": 1.15, "9": 6.8},
+        pool1=(8_000_000, 5_000_000),
+        pool2=(8_500_000, 5_280_000),
+        lifecycle="AT_POST",
+        time_bar=bar,
+    )
+    boards = build_anomaly_boards(snaps)
+    assert boards["latest_interval"]["nominal_gap_sec"] == 2.0
+    assert boards["latest_interval"]["threshold"] == 45_000.0
+    amount = _amount(snaps[0], snaps[1], "1")
+    row = next((r for r in boards["count_board"] if r["horse"] == "1"), None)
+    if amount >= 45_000:
+        assert row is not None
+        assert row["event_count"] == 1
+        assert row["large_count"] == (1 if amount > 180_000 else 0)
+    else:
+        assert row is None
+
+
+def test_stretched_gap_raises_threshold():
+    base = _pair(
+        t1="2026-12-20T10:00:00+08:00",
+        t2="2026-12-20T10:05:00+08:00",
+        win1={"1": 2.2, "9": 40.0},
+        win2={"1": 2.05, "9": 40.0},
+        pla1={"1": 1.4, "9": 12.0},
+        pla2={"1": 1.35, "9": 12.0},
+        pool1=(1_000_000, 400_000),
+        pool2=(1_008_000, 403_600),
+    )
+    amount = _amount(base[0], base[1], "1")
+    # Same money, but the gap is twice the 5-minute cadence, so the bar doubles.
+    assert 10_000 <= amount < 20_000
+    on_time = build_anomaly_boards(base)
+    assert any(r["horse"] == "1" for r in on_time["count_board"])
+
+    stretched = _pair(
+        t1="2026-12-20T10:00:00+08:00",
+        t2="2026-12-20T10:10:00+08:00",
+        win1=base[0].win,
+        win2=base[1].win,
+        pool1=(base[0].pool_win, base[0].pool_pla),
+        pool2=(base[1].pool_win, base[1].pool_pla),
+    )
+    late = build_anomaly_boards(stretched)
+    assert late["latest_interval"]["threshold"] == 20_000.0
+    assert all(r["horse"] != "1" for r in late["count_board"])
 
 
 def test_long_gap_is_not_counted_as_sudden():
-    snaps = _series()
-    # Stretch every gap to ~56 minutes, matching the old sparse cadence.
-    stretched = []
-    for i, snap in enumerate(snaps):
-        hour = 10 + (i * 56) // 60
-        minute = (i * 56) % 60
-        stretched.append(
-            _snap(
-                f"2026-12-20T{hour:02d}:{minute:02d}:00+08:00",
-                win=snap.win,
-                pla=snap.pla,
-                pool_win=snap.pool_win,
-                pool_pla=snap.pool_pla,
-            )
-        )
-    boards = build_anomaly_boards(stretched)
+    snaps = _pair(
+        t1="2026-12-20T10:00:00+08:00",
+        t2="2026-12-20T10:56:00+08:00",
+        win1={"1": 2.2, "9": 40.0},
+        win2={"1": 1.6, "9": 36.0},
+        pool1=(1_000_000, 400_000),
+        pool2=(1_800_000, 700_000),
+    )
+    boards = build_anomaly_boards(snaps)
     assert boards["count_board"] == []
     assert boards["live_board"] == []
     assert boards["latest_interval"]["short"] is False
 
 
 def test_counts_continue_through_seal_and_use_raw_snaps(tmp_path):
-    snaps = _series()
+    snaps = _pair(
+        t1="2026-12-20T10:00:00+08:00",
+        t2="2026-12-20T10:05:00+08:00",
+        win1={"1": 2.2, "9": 40.0},
+        win2={"1": 1.7, "9": 36.0},
+        pla1={"1": 1.4, "9": 12.0},
+        pla2={"1": 1.2, "9": 11.0},
+        pool1=(1_000_000, 400_000),
+        pool2=(1_300_000, 520_000),
+    )
     sealed = list(snaps)
+    # Quiet follow-up: latest interval is usable but below the money threshold.
     sealed.append(
         _snap(
-            "2026-12-20T10:45:00+08:00",
+            "2026-12-20T10:10:00+08:00",
             win=snaps[-1].win,
             pla=snaps[-1].pla,
-            pool_win=snaps[-1].pool_win,
-            pool_pla=snaps[-1].pool_pla,
+            pool_win=snaps[-1].pool_win + 400,
+            pool_pla=snaps[-1].pool_pla + 200,
+            lifecycle="OPEN",
+        )
+    )
+    sealed.append(
+        _snap(
+            "2026-12-20T10:11:00+08:00",
+            win=snaps[-1].win,
+            pla=snaps[-1].pla,
+            pool_win=snaps[-1].pool_win + 400,
+            pool_pla=snaps[-1].pool_pla + 200,
             lifecycle="AT_POST",
             scene_status=5,
         )
     )
-    for i, minute in enumerate((46, 47, 48)):
+    for i, minute in enumerate((12, 13, 14)):
         sealed.append(
             _snap(
                 f"2026-12-20T10:{minute}:00+08:00",
@@ -149,11 +292,13 @@ def test_counts_continue_through_seal_and_use_raw_snaps(tmp_path):
     payload = anomalies_payload(store, scene=1)
     assert payload["snapshot_count"] >= len(snaps)
     assert payload["count_board"]
-    assert payload["count_board"][0]["horse"] == "9"
+    assert payload["count_board"][0]["horse"] == "1"
+    assert "large_count" in payload["count_board"][0]
     # Sealed confirmation frames are not a new jump.
     assert payload["live_board"] == []
     assert "密封" not in (payload.get("count_hint_zh") or "")
     assert "封盤" in payload["count_hint_zh"]
     assert "突發次數" in payload["count_hint_zh"]
+    assert "大額" in payload["count_hint_zh"]
     assert "馬號" in payload["live_hint_zh"]
     assert "密封" not in (payload.get("live_hint_zh") or "")

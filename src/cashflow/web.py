@@ -311,12 +311,12 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="countPanel">
       <h2>突發流入次數（參考）</h2>
-      <p class="hint help">參考用。顯示每匹馬被判定為<strong>突發流入</strong>的次數，以及最新獨贏／位置賠率。時間窗由<strong>本場第一幀到現在，直至封盤</strong>。排名規則：按<strong>突發次數</strong>由多到少，次數相同則較近一次突發在前；不是累積金額，也不是區間主排名。突發指短間隔內該馬 ΔWIN＋ΔPLA 相對自身近期基線、且佔全場流入份額跳升。</p>
+      <p class="hint help">參考用。顯示每匹馬的<strong>突發流入次數</strong>、大額流入次數，以及最新獨贏／位置賠率。時間窗由<strong>本場第一幀到現在，直至封盤</strong>。排名規則：按<strong>突發次數</strong>由多到少，次數相同則大額次數較多者在前；不是累積金額，也不是區間主排名。突發指相鄰兩幀之間該馬 ΔWIN＋ΔPLA 達到按更新間距縮放後的金額門檻；同一段超過該門檻 4 倍，另記大額流入。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
       <h2>即時流入異常（參考）</h2>
-      <p class="hint help">參考用。顯示<strong>最新一段短間隔</strong>剛出現突發跳升的馬，並列出時間、ΔWIN、ΔPLA，以及獨贏賠率有沒有縮短。時間窗只看最新一段間隔。這不是金額排名：依<strong>馬號</strong>列出；最新一段不再是跳升就會下榜。</p>
+      <p class="hint help">參考用。顯示<strong>最新一段間隔</strong>剛達到突發金額門檻的馬，並列出時間、ΔWIN、ΔPLA、合計，以及是否大額流入、獨贏賠率有沒有縮短。時間窗只看最新一段間隔。這不是金額排名：依<strong>馬號</strong>列出；最新一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
   </section>
@@ -361,7 +361,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史突發流入次數（參考）</h2>
-      <p class="hint">參考用，不是主排名。</p>
+      <p class="hint">參考用，不是主排名。次數與大額都按該段金額門檻計算。</p>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
   </section>
@@ -895,10 +895,11 @@ function renderCountBoard(targetId, rows) {
     box.innerHTML = '<p class="empty">尚無突發流入次數（需要較短間隔的連續快照）</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>次數</th><th>獨贏賠率</th><th>位置賠率</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>次數</th><th>大額</th><th>獨贏賠率</th><th>位置賠率</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
-      + e.event_count + '</td><td>' + (e.odds_win != null ? e.odds_win : '—')
+      + e.event_count + '</td><td class="mono">' + (e.large_count != null ? e.large_count : 0)
+      + '</td><td>' + (e.odds_win != null ? e.odds_win : '—')
       + '</td><td>' + (e.odds_pla != null ? e.odds_pla : '—') + '</td></tr>';
   });
   html += '</tbody></table>';
@@ -908,13 +909,15 @@ function renderCountBoard(targetId, rows) {
 function renderLiveAnomalies(rows) {
   const box = $('liveAnomalyBoard');
   if (!rows || !rows.length) {
-    box.innerHTML = '<p class="empty">最新一段沒有突發跳升</p>';
+    box.innerHTML = '<p class="empty">最新一段沒有達到突發金額門檻</p>';
     return;
   }
-  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>ΔWIN</th><th>ΔPLA</th><th>獨贏縮短</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>大額</th><th>獨贏縮短</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.horse + '</td><td>' + shortTime(e.t) + '</td><td class="mono">'
+      + fmt(e.amount) + '</td><td class="mono">'
       + fmt(e.delta_win) + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>'
+      + (e.large_inflow ? '是' : '否') + '</td><td>'
       + (e.win_odds_shortened ? '是' : '否') + '</td></tr>';
   });
   html += '</tbody></table>';

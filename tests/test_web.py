@@ -153,7 +153,9 @@ def test_http_endpoints(tmp_path):
         assert "ΔWIN＋ΔPLA" in html
         assert "本場第一幀到現在，直至封盤" in html
         assert "突發次數" in html
-        assert "最新一段短間隔" in html
+        assert "最新一段間隔" in html
+        assert "金額門檻" in html
+        assert "大額流入" in html
         assert "依<strong>馬號</strong>列出" in html
         assert "開跑前 <strong>45 分鐘</strong>" in html
         assert "不是累積金額" in html

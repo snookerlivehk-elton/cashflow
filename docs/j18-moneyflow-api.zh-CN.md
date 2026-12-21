@@ -42,7 +42,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 | GET | `/api/v1/checkpoints?scene=&label=&date_id=` | T-30…封盤全场区间 ΔWIN/ΔPLA 与该区间排名；累计金额仅参考；`label` 可筛单帧 |
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
 | GET | `/api/v1/replay?scene=&label=&date_id=` | 按检查点节点回放该区间排名（`label=T-5` 或 `SEALED`，界面显示「封盤」） |
-| GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入次数榜 + 即时流入异常（原始快照；按次数，不是累计金额） |
+| GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入次数榜 + 大额流入 + 即时流入异常（原始快照；按相邻帧 ΔWIN+ΔPLA 金额门槛，门槛随更新间距缩放；超过该门槛 4 倍另记大额。不是累计金额，也不是该马自身基数的比例） |
 
 ## 响应示例
 
@@ -190,10 +190,11 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 同一接口同时返回两张榜，均由原始相邻快照计算，不读曲线或检查点。历史场次可带 `date_id`。`count_hint_zh` / `live_hint_zh` 为繁体产品文案。
 
-- `count_board`：**突发流入次数**。时间窗为本场第一帧到现在，直至封盘。按 `event_count` 从高到低；次数相同则较近一次突发在前。`rank_basis=sudden_inflow_event_count`，`cumulative_amount_ranked=false`。
-- `live_board`：**即时流入异常**。只看最新一段短间隔；该段出现突发跳升的马列入。按马号排列，不是金额排名。最新一段不再是跳升则该马下榜（可为空数组）。
-- 突发判定：短间隔内该马 ΔWIN+ΔPLA 相对自身近期基线、且占全场流入份额跳升。间隔过长不算突发。需要足够的安静间隔作基线。
-- `latest_interval`：最新一段的起止时间与是否为短间隔。
+- `count_board`：**突发流入次数**。时间窗为本场第一帧到现在，直至封盘。按 `event_count` 从高到低；次数相同则 `large_count` 较多者在前，再比最近一次。`rank_basis=sudden_inflow_event_count`，`cumulative_amount_ranked=false`。
+- `live_board`：**即时流入异常**。只看最新一段间隔；该段 ΔWIN+ΔPLA 达到金额门槛的马列入。按马号排列，不是金额排名。最新一段不再达标则该马下榜（可为空数组）。
+- `large_board`：大额流入次数榜。同一段金额超过缩放后门槛 4 倍记一次大额。
+- 突发判定：相邻两帧之间该马 ΔWIN+ΔPLA 达到按更新间距缩放后的绝对金额门槛（5 分钟 10000、2 分钟 25000、15 秒 20000、10 秒 25000、5 秒 30000、2 秒 45000；实际间距不同则按实际秒数／名义秒数缩放）。不是该马自身基数的比例。间隔过长不算突发。
+- `latest_interval`：最新一段的起止时间、是否为短间隔，以及该段门槛。
 
 ```json
 {
@@ -208,8 +209,8 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
   "interval_count": 41,
   "rank_basis": "sudden_inflow_event_count",
   "cumulative_amount_ranked": false,
-  "count_hint_zh": "顯示每匹馬被判定為突發流入的次數…直至封盤…",
-  "live_hint_zh": "顯示最新一段短間隔剛出現突發跳升的馬…",
+  "count_hint_zh": "顯示每匹馬的突發流入次數、大額流入次數…直至封盤…",
+  "live_hint_zh": "顯示最新一段間隔剛達到突發金額門檻的馬…",
   "count_board": [
     {
       "rank": 1,

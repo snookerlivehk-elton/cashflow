@@ -1,20 +1,28 @@
 """Sudden inflow events from raw adjacent snapshots.
 
-Ranks horses by how often a short interval jumped versus that horse's own
-recent baseline and its share of the field — not by cumulative amount.
+Ranks horses by how often one adjacent interval's ΔWIN+ΔPLA reaches an
+absolute money threshold. The threshold follows the nominal poll gap and
+scales when the actual gap differs. A large-inflow warning is the same
+interval exceeding four times that scaled threshold.
+
 Curves, checkpoints, and the cumulative leaderboard are not inputs.
+The trigger is not a ratio of the horse's own recent baseline.
 """
 
 from __future__ import annotations
 
-from statistics import median
+from datetime import timedelta
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
 from .leaderboard import looks_sealed, race_state_for
-from .lifecycle import should_attribute
+from .lifecycle import (
+    cadence_for_minutes_to_post,
+    estimate_minutes_from_time_bar,
+    should_attribute,
+)
 from .models import OddsSnapshot, parse_fetched_at
-from .ranking import SHORTEN_EPS
+from .ranking import SHORTEN_EPS, combined_amount
 
 DISCLAIMER = (
     "estimated from WIN+PLA pool + odds; not official per-horse investment"
@@ -23,30 +31,34 @@ DISCLAIMER = (
 # Intervals longer than this are too coarse to call a jump "sudden".
 # Far cadence is 5 min; allow slack for throttle and one missed cycle.
 MAX_SHORT_INTERVAL_SEC = 12 * 60
-BASELINE_LOOKBACK = 4
-MIN_BASELINE = 2
-SELF_RATE_RATIO = 2.0
-SHARE_RATIO = 2.0
-SHARE_LIFT = 0.03
+
+# Nominal poll gap (seconds) → absolute ΔWIN+ΔPLA threshold.
+NOMINAL_THRESHOLDS: dict[float, float] = {
+    300.0: 10_000.0,  # 5 min, before T-120
+    120.0: 25_000.0,  # 2 min, T-120 to T-30
+    15.0: 20_000.0,  # T-30 to T-15
+    10.0: 25_000.0,  # T-15 to T-5
+    5.0: 30_000.0,  # T-5 to T-3
+    2.0: 45_000.0,  # T-3 until 封盤
+}
+LARGE_INFLOW_MULTIPLE = 4.0
+# Before T-30, time_bar is often all off. Split 5 min vs 2 min by gap length
+# only when the scene has not yet shown the 30-minute flag.
+SPARSE_GAP_SPLIT_SEC = 210.0
 
 COUNT_HINT_ZH = (
-    "顯示每匹馬被判定為突發流入的次數，以及最新獨贏／位置賠率。"
+    "顯示每匹馬的突發流入次數、大額流入次數，以及最新獨贏／位置賠率。"
     "時間窗由本場第一幀到現在，直至封盤。"
-    "排名按突發次數由多到少，次數相同則較近一次突發在前；不是累積金額。"
-    "突發指短間隔內該馬 ΔWIN+ΔPLA 相對自身近期基線、且佔全場流入份額跳升。"
-    "門檻是相對的，不是固定金額。"
+    "排名按突發次數由多到少，次數相同則大額次數較多者在前，再比最近一次；不是累積金額。"
+    "突發指相鄰兩幀之間該馬 ΔWIN+ΔPLA 達到按更新間距縮放後的金額門檻。"
+    "同一段金額超過該門檻 4 倍，另記大額流入。"
+    "門檻是絕對金額，不是該馬自己基數的比例。"
 )
 LIVE_HINT_ZH = (
-    "顯示最新一段短間隔剛出現突發跳升的馬，並列出時間、ΔWIN、ΔPLA，"
-    "以及獨贏賠率有沒有縮短。時間窗只看最新一段間隔。"
-    "這不是金額排名：依馬號列出；最新一段不再是跳升就會下榜。"
+    "顯示最新一段間隔剛達到突發金額門檻的馬，並列出時間、ΔWIN、ΔPLA、合計，"
+    "以及是否大額流入、獨贏賠率有沒有縮短。時間窗只看最新一段間隔。"
+    "這不是金額排名：依馬號列出；最新一段不再達標就會下榜。"
 )
-
-
-def _median(values: list[float]) -> float:
-    if not values:
-        return 0.0
-    return float(median(values))
 
 
 def _horse_key(horse: str) -> tuple[int, str]:
@@ -92,6 +104,66 @@ def _through_seal(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
     return out
 
 
+def scheduled_post_time(snapshots: list[OddsSnapshot]):
+    """Estimate post time from the first time_bar 30-minute flag, else None."""
+    for snap in snapshots:
+        flag = (snap.time_bar or {}).get("30")
+        if flag is not None and int(flag) == 1:
+            try:
+                return parse_fetched_at(snap.fetched_at) + timedelta(minutes=30)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def nominal_gap_sec(
+    snap: OddsSnapshot,
+    duration_sec: float,
+    *,
+    post_dt=None,
+) -> float:
+    """Nominal poll gap for this frame, in seconds."""
+    minutes: float | None = None
+    if post_dt is not None:
+        try:
+            minutes = (post_dt - parse_fetched_at(snap.fetched_at)).total_seconds() / 60.0
+        except (TypeError, ValueError):
+            minutes = None
+    if minutes is None:
+        minutes = estimate_minutes_from_time_bar(snap.time_bar)
+    if minutes is not None:
+        gap = float(
+            cadence_for_minutes_to_post(
+                minutes, lifecycle=snap.lifecycle, time_bar=snap.time_bar
+            )
+        )
+        if gap in NOMINAL_THRESHOLDS:
+            return gap
+    life = snap.lifecycle or ""
+    if life == "AT_POST":
+        return 2.0
+    if life == "NEAR":
+        return 5.0
+    if life == "LATE":
+        return 10.0
+    # OPEN, and T-30 has not been observed yet: 5 min vs 2 min.
+    if duration_sec >= SPARSE_GAP_SPLIT_SEC:
+        return 300.0
+    return 120.0
+
+
+def scaled_threshold(nominal_sec: float, actual_sec: float) -> float:
+    """Scale the nominal money threshold by actual gap / nominal gap."""
+    base = NOMINAL_THRESHOLDS.get(float(nominal_sec))
+    if base is None:
+        # Nearest known cadence, so an unexpected gap still gets a money bar.
+        nominal_sec = min(NOMINAL_THRESHOLDS, key=lambda g: abs(g - float(nominal_sec)))
+        base = NOMINAL_THRESHOLDS[nominal_sec]
+    if nominal_sec <= 0 or actual_sec <= 0:
+        return float(base)
+    return float(base) * (float(actual_sec) / float(nominal_sec))
+
+
 def _interval_rows(
     t1: OddsSnapshot, t2: OddsSnapshot
 ) -> dict[str, Any] | None:
@@ -122,8 +194,9 @@ def _interval_rows(
     for horse in horses:
         dw = win_by[horse].delta_investment_est if horse in win_by else 0.0
         dp = pla_by[horse].delta_investment_est if horse in pla_by else 0.0
-        inflow = max(dw, 0.0) + max(dp, 0.0)
-        field_inflow += inflow
+        # Same combined amount as interval ranking: signed ΔWIN+ΔPLA.
+        inflow = combined_amount(dw, dp)
+        field_inflow += max(inflow, 0.0)
         odds_t1 = t1.win.get(horse)
         odds_t2 = t2.win.get(horse)
         rows[horse] = {
@@ -135,9 +208,6 @@ def _interval_rows(
         }
     if field_inflow <= 0:
         return None
-    for horse, row in rows.items():
-        row["share"] = row["inflow"] / field_inflow
-        row["rate"] = row["inflow"] / max(duration, 1.0)
     return {
         "t1": t1.fetched_at,
         "t2": t2.fetched_at,
@@ -147,29 +217,6 @@ def _interval_rows(
         "horses": rows,
         "flags": flags,
     }
-
-
-def _is_jump(
-    current: dict[str, float],
-    history: list[dict[str, float]],
-) -> bool:
-    if current["inflow"] <= 0 or len(history) < MIN_BASELINE:
-        return False
-    recent = history[-BASELINE_LOOKBACK:]
-    share_base = _median([h["share"] for h in recent])
-    rate_base = _median([h["rate"] for h in recent])
-    share = current["share"]
-    rate = current["rate"]
-    # Share versus the horse's own recent share stops a smooth favorite, and a
-    # field-wide pool tick, from counting. Rate versus the horse's own baseline
-    # catches a short burst even when the absolute amount stays smaller than
-    # the favorite's ordinary inflow.
-    share_jump = share >= max(share_base * SHARE_RATIO, share_base + SHARE_LIFT)
-    if rate_base <= 0:
-        rate_jump = current["inflow"] > 0
-    else:
-        rate_jump = rate >= rate_base * SELF_RATE_RATIO
-    return bool(share_jump and rate_jump)
 
 
 def _win_shortened(odds_t1: float | None, odds_t2: float | None) -> bool:
@@ -193,11 +240,8 @@ def build_anomaly_boards(
     if snaps and looks_sealed(snaps) and life != "CLOSED":
         life = "SEALED"
     race_state, message = race_state_for(life, snaps) if snaps else ("unknown", None)
+    post_dt = scheduled_post_time(snaps)
 
-    # Quiet intervals only: prior bursts must not raise the baseline and hide
-    # the next sudden jump on the same horse.
-    quiet: dict[str, list[dict[str, float]]] = {}
-    seen: dict[str, int] = {}
     events: dict[str, list[dict[str, Any]]] = {}
     intervals: list[dict[str, Any]] = []
 
@@ -205,34 +249,37 @@ def build_anomaly_boards(
         row = _interval_rows(t1, t2)
         if row is None:
             continue
+        nominal = nominal_gap_sec(t2, float(row["duration_sec"]), post_dt=post_dt)
+        threshold = scaled_threshold(nominal, float(row["duration_sec"]))
+        row["nominal_gap_sec"] = nominal
+        row["threshold"] = threshold
         intervals.append(row)
         if not row["short"]:
             # Long collapsed gaps cannot support a sudden-jump count.
-            for horse, cur in row["horses"].items():
-                quiet.setdefault(horse, []).append(cur)
-                seen[horse] = seen.get(horse, 0) + 1
             continue
         for horse, cur in row["horses"].items():
-            prior = quiet.setdefault(horse, [])
-            seen[horse] = seen.get(horse, 0) + 1
-            # Need MIN_BASELINE earlier intervals before a jump can be judged.
-            ready = seen[horse] > MIN_BASELINE and len(prior) >= MIN_BASELINE
-            if ready and _is_jump(cur, prior):
-                odds_t1 = t1.win.get(horse)
-                odds_t2 = t2.win.get(horse)
-                events.setdefault(horse, []).append(
-                    {
-                        "horse": horse,
-                        "t": row["t2"],
-                        "delta_win": round(cur["delta_win"], 2),
-                        "delta_pla": round(cur["delta_pla"], 2),
-                        "win_odds_shortened": _win_shortened(odds_t1, odds_t2),
-                        "odds_win_t1": odds_t1,
-                        "odds_win_t2": odds_t2,
-                    }
-                )
-            else:
-                prior.append(cur)
+            amount = float(cur["inflow"])
+            if amount < threshold:
+                continue
+            large = amount > threshold * LARGE_INFLOW_MULTIPLE
+            odds_t1 = t1.win.get(horse)
+            odds_t2 = t2.win.get(horse)
+            events.setdefault(horse, []).append(
+                {
+                    "horse": horse,
+                    "t": row["t2"],
+                    "delta_win": round(cur["delta_win"], 2),
+                    "delta_pla": round(cur["delta_pla"], 2),
+                    "amount": round(amount, 2),
+                    "threshold": round(threshold, 2),
+                    "nominal_gap_sec": nominal,
+                    "duration_sec": round(float(row["duration_sec"]), 3),
+                    "large_inflow": large,
+                    "win_odds_shortened": _win_shortened(odds_t1, odds_t2),
+                    "odds_win_t1": odds_t1,
+                    "odds_win_t2": odds_t2,
+                }
+            )
 
     last = snaps[-1] if snaps else None
     ranked = []
@@ -243,6 +290,7 @@ def build_anomaly_boards(
             {
                 "horse": horse,
                 "event_count": len(evs),
+                "large_count": sum(1 for e in evs if e["large_inflow"]),
                 "last_event_at": evs[-1]["t"],
                 "odds_win": None if last is None else last.win.get(horse),
                 "odds_pla": None if last is None else last.pla.get(horse),
@@ -251,6 +299,7 @@ def build_anomaly_boards(
     ranked.sort(
         key=lambda r: (
             -int(r["event_count"]),
+            -int(r["large_count"]),
             -(
                 parse_fetched_at(r["last_event_at"]).timestamp()
                 if r["last_event_at"]
@@ -272,6 +321,28 @@ def build_anomaly_boards(
                 live_board.append(evs[-1])
         live_board.sort(key=lambda r: _horse_key(str(r["horse"])))
 
+    large_board = [
+        {
+            "rank": i,
+            "horse": row["horse"],
+            "large_count": row["large_count"],
+            "event_count": row["event_count"],
+            "odds_win": row["odds_win"],
+            "odds_pla": row["odds_pla"],
+        }
+        for i, row in enumerate(
+            sorted(
+                (r for r in count_board if int(r["large_count"]) > 0),
+                key=lambda r: (
+                    -int(r["large_count"]),
+                    -int(r["event_count"]),
+                    _horse_key(str(r["horse"])),
+                ),
+            ),
+            start=1,
+        )
+    ]
+
     return {
         "scene_num": snaps[-1].scene_num if snaps else None,
         "date_id": resolved_date,
@@ -282,9 +353,15 @@ def build_anomaly_boards(
         "interval_count": len(intervals),
         "rank_basis": "sudden_inflow_event_count",
         "cumulative_amount_ranked": False,
+        "threshold_basis": "absolute_delta_win_plus_delta_pla",
+        "large_inflow_multiple": LARGE_INFLOW_MULTIPLE,
+        "nominal_thresholds": {
+            str(int(gap)): amount for gap, amount in NOMINAL_THRESHOLDS.items()
+        },
         "count_hint_zh": COUNT_HINT_ZH,
         "live_hint_zh": LIVE_HINT_ZH,
         "count_board": count_board,
+        "large_board": large_board,
         "live_board": live_board,
         "latest_interval": (
             None
@@ -294,6 +371,12 @@ def build_anomaly_boards(
                 "t2": latest["t2"],
                 "duration_sec": round(float(latest["duration_sec"]), 3),
                 "short": bool(latest["short"]),
+                "nominal_gap_sec": latest.get("nominal_gap_sec"),
+                "threshold": (
+                    None
+                    if latest.get("threshold") is None
+                    else round(float(latest["threshold"]), 2)
+                ),
             }
         ),
         "disclaimer": DISCLAIMER,
