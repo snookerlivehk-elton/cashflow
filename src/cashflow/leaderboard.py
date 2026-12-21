@@ -207,6 +207,80 @@ def deltas_from_snapshots(
     return out
 
 
+def _snapshot_pair_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:
+    if abs(t2.pool_win - t1.pool_win) >= 1e-9 or abs(t2.pool_pla - t1.pool_pla) >= 1e-9:
+        return True
+    return t1.win != t2.win or t1.pla != t2.pla
+
+
+def live_interval_pair(
+    snapshots: list[OddsSnapshot],
+) -> tuple[OddsSnapshot, OddsSnapshot] | None:
+    """One adjacent pair for the live board.
+
+    Before 封盤: previous snapshot → latest snapshot.
+    After 封盤: the last changed interval at or before the first sealed
+    snapshot. Seal is confirmed only after stagnant frames, so the pair
+    that first carries lifecycle SEALED is usually a zero confirmation
+    step; the live result stays on the last interval before that.
+    Never sums later confirmation frames.
+    """
+    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    if len(snaps) < 2:
+        return None
+    sealed = looks_sealed(snaps) or snaps[-1].lifecycle in {"SEALED", "CLOSED"}
+    if not sealed:
+        return snaps[-2], snaps[-1]
+
+    end_i = len(snaps) - 1
+    for i, snap in enumerate(snaps):
+        if snap.lifecycle in {"SEALED", "CLOSED"}:
+            end_i = i
+            break
+    for i in range(end_i, 0, -1):
+        if _snapshot_pair_changed(snaps[i - 1], snaps[i]):
+            return snaps[i - 1], snaps[i]
+    start = max(end_i - 1, 0)
+    return snaps[start], snaps[end_i]
+
+
+def build_live_leaderboard(
+    snapshots: list[OddsSnapshot],
+    *,
+    min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
+    min_delta_p: float = DEFAULT_MIN_DELTA_P,
+    top_n: int | None = None,
+    pla_weight: float = PLA_SCORE_WEIGHT,
+) -> Leaderboard | None:
+    """Rank the full field by one adjacent ΔWIN+ΔPLA interval. No rolling sum."""
+    pair = live_interval_pair(snapshots)
+    if pair is None:
+        return None
+    t1, t2 = pair
+    win_delta = attribute_win_delta(t1, t2, skip_unchanged=False)
+    pla_delta = attribute_pla_delta(t1, t2, skip_unchanged=False)
+    if win_delta is None:
+        return None
+    board = build_leaderboard_from_delta(
+        win_delta,
+        pla_delta=pla_delta,
+        min_abs_delta_i=min_abs_delta_i,
+        min_delta_p=min_delta_p,
+        top_n=top_n,
+        pla_weight=pla_weight,
+        field_horses=field_horses_from_snapshots(snapshots),
+    )
+    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    life = snaps[-1].lifecycle
+    if looks_sealed(snaps) and life != "CLOSED":
+        life = "SEALED"
+    state, message = race_state_for(life, snaps)
+    board.lifecycle = life
+    board.race_state = state
+    board.message = message
+    return board
+
+
 def build_rolling_leaderboard(
     snapshots: list[OddsSnapshot],
     *,

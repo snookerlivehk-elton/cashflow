@@ -57,7 +57,7 @@ def test_scan_snapshot_gaps_and_history(tmp_path):
         store,
         curve_index=[(571, 5)],
         checkpoint_index=[(571, 5)],
-        keep_race_days=10,
+        keep_race_days=15,
     )
     assert hist["date_ids"] == [571]
     scene = hist["days"][0]["scenes"][0]

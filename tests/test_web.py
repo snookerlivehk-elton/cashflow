@@ -108,6 +108,9 @@ def test_http_endpoints(tmp_path):
         assert "節點重播" in html
         assert "rankCurveCanvas" in html
         assert "最新區間排名" in html
+        assert "上一幀到這一幀" in html
+        assert "保留約 15 個賽馬日" in html
+        assert "密封" not in html
         assert "pageNav" in html
         assert "sceneNav" in html
         assert 'data-page="history"' in html
@@ -144,9 +147,9 @@ def test_http_endpoints(tmp_path):
         assert "檢查點區間資金／排名" in html
         assert "累計資金參考" in html
         assert "參考用" in html
-        assert "最近一個檢查點區間" in html
+        assert "上一幀到這一幀" in html
         assert "該區間" in html
-        assert "最近 <strong>60 秒</strong>" in html
+        assert "晚窗起點到所選節點" in html
         assert "ΔWIN＋ΔPLA" in html
         assert "本場第一幀到現在，直至封盤" in html
         assert "突發次數" in html
