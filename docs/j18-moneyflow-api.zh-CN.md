@@ -42,7 +42,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 | GET | `/api/v1/checkpoints?scene=&label=&date_id=` | T-30…封盤全场区间 ΔWIN/ΔPLA 与该区间排名；累计金额仅参考；`label` 可筛单帧 |
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
 | GET | `/api/v1/replay?scene=&label=&date_id=` | 按检查点节点回放该区间排名（`label=T-5` 或 `SEALED`，界面显示「封盤」） |
-| GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入次数榜 + 最新一段异常（原始快照；按次数，不是累计金额） |
+| GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入次数榜 + 大额流入 + 最新一段异常（原始快照；按相邻帧 ΔWIN+ΔPLA 金额门槛，门槛随更新间距缩放；超过该门槛 4 倍另记大额。不是累计金额，也不是该马自身基数的比例） |
 
 ## 响应示例
 
