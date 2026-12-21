@@ -25,7 +25,7 @@ export HOST=http://47.83.164.64:8888
 export KEY=…   # 与服务器上 CASHFLOW_API_KEY 相同
 
 curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/meeting"
-curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
+curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 ```
 
 ## 接口一览
@@ -35,9 +35,9 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
 | GET | `/api/v1/health` | `{ok, api_version, auth_required}` — 免 key |
 | GET | `/api/v1/meeting` | 当日会议 + 全部场次 |
 | GET | `/api/v1/scenes` | 仅场次列表 |
-| GET | `/api/v1/history` | 保留约 10 个赛马日 + 每场曲线/检查点有无 |
+| GET | `/api/v1/history` | 保留约 15 个赛马日 + 每场曲线/检查点有无 |
 | GET | `/api/v1/ops` | 运维事件环 + 临场间隔缺口（代理/协调覆盘用） |
-| GET | `/api/v1/leaderboard?scene=&window=` | 临场榜（全场有可用赔率的马；`window` 默认用服务端配置） |
+| GET | `/api/v1/leaderboard?scene=&window=` | 临场榜：该场上一帧到最新一帧的 ΔWIN+ΔPLA（全场有可用赔率的马）。`window` 已忽略，不再做 60 秒滚动加总。封盘后只返回封盘前最后一个间隔。 |
 | GET | `/api/v1/curves?scene=&date_id=` | 降采样累计 WIN/PLA 曲线（历史可带 `date_id`） |
 | GET | `/api/v1/checkpoints?scene=&label=&date_id=` | T-30…封盤全场区间 ΔWIN/ΔPLA 与该区间排名；累计金额仅参考；`label` 可筛单帧 |
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
@@ -63,7 +63,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
   "focus_scene": 5,
   "poller_running": true,
   "default_scene": 5,
-  "default_window_sec": 60,
+  "default_window_sec": 0,
   "late_window_sec": 2700,
   "ranking": {
     "score_basis": "delta_win + pla_weight * delta_pla",
@@ -95,13 +95,13 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
 }
 ```
 
-### `GET /api/v1/leaderboard?scene=5&window=60`（节选）
+### `GET /api/v1/leaderboard?scene=5`（节选）
 
 ```json
 {
   "api_version": "v1",
   "scene_num": 5,
-  "window_sec": 60,
+  "window_sec": 0,
   "lifecycle": "NEAR",
   "race_state": "open",
   "sealed": false,
@@ -133,9 +133,10 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
 
 字段要点：
 
-- `leaderboard`：列出该场有可用赔率的全部马匹（含合计为 0 或负数）；按 ΔWIN+ΔPLA 由大到小。没有金额的马排在后面，对应金额字段为 `null`
-- `delta_investment_est` / `score`：临场合计增量（ΔWIN+ΔPLA）
-- `delta_win` / `delta_pla`：分池增量
+- `leaderboard`：列出该场有可用赔率的全部马匹（含合计为 0 或负数）；按这一段相邻快照的 ΔWIN+ΔPLA 由大到小。没有金额的马排在后面，对应金额字段为 `null`
+- `delta_investment_est` / `score`：这一段相邻间隔的合计增量（ΔWIN+ΔPLA），不是 60 秒加总，也不是累计金额
+- `delta_win` / `delta_pla`：同一间隔的分池增量
+- `window.kind`：`adjacent`。封盘后 `t1`/`t2` 停在封盘前最后一个有变化的间隔
 - `suggested_refresh_sec`：建议轮询间隔（秒）
 
 ### `GET /api/v1/curves?scene=5`（节选）
@@ -188,8 +189,8 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5&window=60"
 ## 建议的 J18 轮询流程
 
 1. `GET /api/v1/meeting`（或 `/scenes`）→ 选开放／临场场次；跳过 `sealed` / `finished`。
-2. 按接近 `suggested_refresh_sec` 的节奏请求 `GET /api/v1/leaderboard?scene=N&window=60`（LATE/NEAR 可用 5–10 秒）。榜面含该场有可用赔率的全部马匹。
-3. 需要图表或 T-N 区间榜时再拉 `curves` / `checkpoints`。`checkpoints` 主排序是该节点区间的 ΔWIN+ΔPLA，不是累计金额；每帧返回全场马匹。按节点回放用 `replay?label=`。
+2. 按接近 `suggested_refresh_sec` 的节奏请求 `GET /api/v1/leaderboard?scene=N`。每次新快照后，榜面是上一帧到这一帧的 ΔWIN+ΔPLA，不是 60 秒滚动加总。榜面含该场有可用赔率的全部马匹。封盘后该接口只返回封盘前最后一个间隔，不加总、不改成累计。
+3. 需要图表或 T-N 区间榜时再拉 `curves` / `checkpoints`。`checkpoints` 仍保留 T-30 到封盘的节点区间，主排序是该节点区间的 ΔWIN+ΔPLA，不是累计金额；每帧返回全场马匹。按节点回放用 `replay?label=`。
 4. 当 `sealed=true` 时冻结该场，再从 `/meeting` 切到下一开放场次。
 
 ## 部署说明

@@ -60,7 +60,7 @@ class PollerConfig:
     off_meeting_sleep_sec: float = OFF_MEETING_SLEEP_SEC
     curve_dir: str | None = None
     checkpoint_dir: str | None = None
-    retention_race_days: int = 10
+    retention_race_days: int = 15
 
 
 class Poller:

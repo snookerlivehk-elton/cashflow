@@ -108,6 +108,9 @@ def test_http_endpoints(tmp_path):
         assert "節點重播" in html
         assert "rankCurveCanvas" in html
         assert "最新區間排名" in html
+        assert "上一幀到這一幀" in html
+        assert "保留約 15 個賽馬日" in html
+        assert "密封" not in html
         assert "pageNav" in html
         assert "sceneNav" in html
         assert 'data-page="history"' in html

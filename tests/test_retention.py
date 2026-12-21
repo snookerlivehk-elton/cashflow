@@ -1,4 +1,4 @@
-"""~10 race-day retention for snapshots + curve/checkpoint JSON."""
+"""~15 race-day retention for snapshots + curve/checkpoint JSON."""
 
 from __future__ import annotations
 
@@ -27,10 +27,10 @@ def _snap(date_id: int, scene: int = 1, pool: float = 1000.0) -> OddsSnapshot:
 
 
 def test_date_ids_to_keep_newest():
-    assert date_ids_to_keep(range(560, 575), keep_race_days=10) == list(
-        range(565, 575)
+    assert date_ids_to_keep(range(560, 580), keep_race_days=15) == list(
+        range(565, 580)
     )
-    assert DEFAULT_RETENTION_RACE_DAYS == 10
+    assert DEFAULT_RETENTION_RACE_DAYS == 15
 
 
 def test_apply_retention_prunes_old_snapshots_and_json(tmp_path):
@@ -39,7 +39,7 @@ def test_apply_retention_prunes_old_snapshots_and_json(tmp_path):
     cp_dir = tmp_path / "checkpoints"
     cp_dir.mkdir()
 
-    for did in range(560, 575):
+    for did in range(560, 580):
         store.append(_snap(did))
         store.append(_snap(did, scene=2, pool=2000))
         series = CurveSeries(
@@ -58,19 +58,19 @@ def test_apply_retention_prunes_old_snapshots_and_json(tmp_path):
             '{"scene_num":1,"date_id":%s,"frames":[]}\n' % did, encoding="utf-8"
         )
 
-    assert list_date_ids(store) == list(range(560, 575))
+    assert list_date_ids(store) == list(range(560, 580))
     report = apply_retention(
         store,
         curve_dir=curves.directory,
         checkpoint_dir=cp_dir,
-        keep_race_days=10,
+        keep_race_days=15,
     )
-    assert report.kept_date_ids == list(range(565, 575))
+    assert report.kept_date_ids == list(range(565, 580))
     assert report.dropped_date_ids == list(range(560, 565))
     assert report.snapshots_removed == 10  # 5 days × 2 scenes
     assert store.load_scene(1, date_id=560) == []
-    assert len(store.load_scene(1, date_id=574)) == 1
+    assert len(store.load_scene(1, date_id=579)) == 1
     assert curves.load(1, date_id=560) is None
-    assert curves.load(1, date_id=574) is not None
+    assert curves.load(1, date_id=579) is not None
     assert not (cp_dir / "560_scene1.json").exists()
-    assert (cp_dir / "574_scene1.json").exists()
+    assert (cp_dir / "579_scene1.json").exists()

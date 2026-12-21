@@ -1,6 +1,6 @@
 # cashflow — 臨場節點資金排名 (MVP)
 
-Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The primary record is each checkpoint interval’s money flow and rank at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤**. Interval rank uses **ΔWIN + ΔPLA for that interval only**. Cumulative amount is stored as reference, not as the sort key. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
+Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The live board ranks the full field by the change from that scene’s previous snapshot to the latest one (**ΔWIN + ΔPLA**). After 封盤 it keeps the last interval before 封盤 and does not sum later frames. Checkpoint nodes **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤** remain for replay. Cumulative amount is reference only. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
 
 > Estimates only — not official per-horse investment.
 
@@ -29,7 +29,7 @@ pytest -q
 
 ## Web UI (local)
 
-Three surfaces under one SPA: **臨場** (primary live board) · **歷史** (~10 race days) · **運維** (missed polls / errors). Scene strip navigates all races (no dropdown). Prefers JSONL store; background poller fills it when enabled.
+Three surfaces under one SPA: **臨場** (primary live board) · **歷史** (~15 race days) · **運維** (missed polls / errors). Scene strip navigates all races (no dropdown). Prefers JSONL store; background poller fills it when enabled.
 
 ```bash
 # optional: seed snapshots via poller first, or leave empty and use Live 刷新
@@ -53,13 +53,13 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | --- | --- |
 | `GET /` | SPA: 臨場 / 歷史 / 運維 |
 | `GET /api/health` | Health check |
-| `GET /api/leaderboard?scene=&window=` | Rank from store |
+| `GET /api/leaderboard?scene=&window=` | Live rank from the latest adjacent snapshot interval (`window` is ignored) |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
-| `GET /api/history` | Retained race days + per-scene curve/checkpoint flags |
+| `GET /api/history` | Retained ~15 race days + per-scene curve/checkpoint flags |
 | `GET /api/ops` | Lean ops: event ring + snapshot gaps + retention |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 
@@ -72,9 +72,9 @@ Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoin
 | `GET /api/v1/health` | Liveness (`auth_required` flag); no key needed |
 | `GET /api/v1/meeting` | Meeting + all scenes (lifecycle / 封盤 / minutes_to_post) |
 | `GET /api/v1/scenes` | Per-scene lifecycle list |
-| `GET /api/v1/history` | Retained ~10 race days + scene inventory |
+| `GET /api/v1/history` | Retained ~15 race days + scene inventory |
 | `GET /api/v1/ops` | Ops events + dense-window snapshot gaps |
-| `GET /api/v1/leaderboard?scene=&window=` | Late-money board (combined + WIN/PLA breakdown) |
+| `GET /api/v1/leaderboard?scene=&window=` | Live adjacent-interval board (combined + WIN/PLA breakdown; `window` ignored) |
 | `GET /api/v1/curves?scene=&date_id=` | Lean late-window cum WIN/PLA series |
 | `GET /api/v1/checkpoints?scene=&label=&date_id=` | T-30…T-1 + SEALED interval rank/flow (`label` optional filter) |
 | `GET /api/v1/replay?scene=&index=&date_id=` | Curve scrub slice |
@@ -85,7 +85,7 @@ Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoin
 
 ```bash
 curl -sS -H "X-API-Key: $CASHFLOW_API_KEY" \
-  "http://47.83.164.64:8888/api/v1/leaderboard?scene=5&window=60"
+  "http://47.83.164.64:8888/api/v1/leaderboard?scene=5"
 ```
 
 ## Railway deploy
@@ -108,7 +108,7 @@ Suggested env vars:
 | `STORE_PATH` | `/data/snapshots.jsonl` (in image) / `data/snapshots.jsonl` locally | Snapshot JSONL |
 | `SCENE` | first of `SCENES` | Default scene in UI |
 | `SCENES` | `1,2,…,11` | Scene list + poller targets |
-| `WINDOW_SECONDS` | `60` | Rolling window for ranking |
+| `WINDOW_SECONDS` | `0` | Ignored; live ranking uses the latest adjacent snapshot interval |
 | `ENABLE_POLLER` | `0` | `1` = background lifecycle poller thread |
 | `REFRESH_MODE` | `auto` | UI default: `auto` \| `5` \| `8` \| `10` \| `20` \| `30` \| `off` |
 | `MIN_INTERVAL` | `2` | Per-scene snapshot floor in seconds; timely/rank/odds for the same frame may run together |
@@ -173,17 +173,16 @@ cashflow poll --dry-run --max-polls 3 -v
 ### Leaderboard from store
 
 ```bash
-# rolling 60s window (default)
+# latest adjacent snapshot interval (default)
 cashflow rank --store data/snapshots.jsonl --scene 5
 
-# last adjacent pair only
-cashflow rank --store data/snapshots.jsonl --scene 5 --window 0 --json
+cashflow rank --store data/snapshots.jsonl --scene 5 --json
 ```
 
 ### Replay a snapshots JSONL
 
 ```bash
-cashflow replay data/snapshots.jsonl --scene 5 --window 60
+cashflow replay data/snapshots.jsonl --scene 5
 ```
 
 ### Late-window cumulative curves (lean)
@@ -205,13 +204,13 @@ UI: enable **重播模式** after seal to scrub the time axis without auto-jumpi
 | `LATE_WINDOW_SEC` | `2700` (45m) | Late window length |
 | `CURVE_MAX_POINTS` | `160` | Cap after density downsample |
 | `CURVE_TOP_N` | `6` | Horses drawn on chart |
-| `PRUNE_RAW_WHEN_SEALED` | `0` | `1` = drop raw JSONL for scene when curve seals (prefer off; retention keeps ~10 race days of raw) |
-| `RETENTION_RACE_DAYS` | `10` | Keep newest N `date_id` race days of snapshots + curves + checkpoints; prune older |
+| `PRUNE_RAW_WHEN_SEALED` | `0` | `1` = drop raw JSONL for scene when curve seals (prefer off; retention keeps ~15 race days of raw) |
+| `RETENTION_RACE_DAYS` | `15` | Keep newest N `date_id` race days of snapshots + curves + checkpoints; prune older |
 
 Within the retention window, **raw odds/pool snapshots** are kept for all scenes so T-30→封盤 curves can be rebuilt (not checkpoints-only). On `date_id` change the poller runs retention; web also runs it at startup. Manual:
 
 ```bash
-cashflow retain --store data/snapshots.jsonl --keep-days 10
+cashflow retain --store data/snapshots.jsonl --keep-days 15
 ```
 
 ### Checkpoint interval ranking boards (T-N + 封盤)
@@ -239,7 +238,7 @@ cashflow checkpoints --store data/snapshots.jsonl --scene 5
 cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --json
 ```
 
-UI: live top board is the latest interval rank; **檢查點區間資金／排名** tabs by label (SEALED shown as **封盤**); live and history can replay by node. Cumulative boards remain as reference.
+UI: live top board is the latest adjacent-snapshot interval; after 封盤 it freezes on the last interval before 封盤. **檢查點區間資金／排名** tabs stay for T-30…封盤 replay (SEALED shown as **封盤**). Cumulative boards remain as reference.
 
 ### 突發流入次數 / 即時流入異常
 
@@ -257,7 +256,7 @@ src/cashflow/
   client.py            # j18 HTTP (urllib)
   poller.py            # lifecycle-aware cadence + retention on date_id change
   store.py             # JSONL snapshot store
-  retention.py         # ~10 race-day prune (snapshots + curves + checkpoints)
+  retention.py         # ~15 race-day prune (snapshots + curves + checkpoints)
   curves.py            # late-window cumulative ΔWIN/ΔPLA + downsample
   curve_store.py       # bounded curve JSON + optional raw prune
   checkpoints.py       # T-N + 封盤 ranking frames (nearest/interpolate)

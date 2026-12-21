@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any, Iterable
 
 from .parse import HKT
-from .retention import list_date_ids
+from .retention import DEFAULT_RETENTION_RACE_DAYS, list_date_ids
 from .store import JsonlSnapshotStore
 
 DEFAULT_OPS_CAPACITY = 200
@@ -164,7 +164,7 @@ def history_days_payload(
     *,
     curve_index: Iterable[tuple[int | None, int]] = (),
     checkpoint_index: Iterable[tuple[int | None, int]] = (),
-    keep_race_days: int = 10,
+    keep_race_days: int = DEFAULT_RETENTION_RACE_DAYS,
 ) -> dict[str, Any]:
     """List retained race days with per-scene curve/checkpoint/snapshot counts."""
     curve_set = {(d, s) for d, s in curve_index}
