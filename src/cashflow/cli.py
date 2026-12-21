@@ -8,16 +8,13 @@ import logging
 import sys
 from pathlib import Path
 
-from .attribution import attribute_pla_delta, attribute_win_delta
 from .client import J18Client
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .checkpoints import frame_by_label
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene, prune_raw_snapshots
 from .curves import DEFAULT_LATE_WINDOW_SEC
 from .leaderboard import (
-    build_leaderboard_from_delta,
-    build_rolling_leaderboard,
-    deltas_from_snapshots,
+    build_live_leaderboard,
     format_leaderboard_text,
     looks_sealed,
 )
@@ -67,35 +64,13 @@ def cmd_rank(args: argparse.Namespace) -> int:
         )
         return 1
 
-    if args.window and args.window > 0:
-        board = build_rolling_leaderboard(
-            snaps,
-            window_seconds=float(args.window),
-            min_abs_delta_i=args.min_delta_i,
-            min_delta_p=args.min_delta_p,
-            top_n=args.top,
-        )
-    else:
-        # Adjacent: last two attributable frames (WIN + PLA)
-        skip = not args.include_sealed
-        win_deltas = deltas_from_snapshots(snaps, skip_sealed=skip, pool="WIN")
-        pla_deltas = deltas_from_snapshots(snaps, skip_sealed=skip, pool="PLA")
-        if not win_deltas:
-            d = attribute_win_delta(snaps[-2], snaps[-1])
-            win_deltas = [d] if d else []
-        if not pla_deltas:
-            d_pla = attribute_pla_delta(snaps[-2], snaps[-1])
-            pla_deltas = [d_pla] if d_pla else []
-        if not win_deltas:
-            print("no attributable deltas", file=sys.stderr)
-            return 1
-        board = build_leaderboard_from_delta(
-            win_deltas[-1],
-            pla_delta=pla_deltas[-1] if pla_deltas else None,
-            min_abs_delta_i=args.min_delta_i,
-            min_delta_p=args.min_delta_p,
-            top_n=args.top,
-        )
+    del args.window  # Live ranking is the latest adjacent interval only.
+    board = build_live_leaderboard(
+        snaps,
+        min_abs_delta_i=args.min_delta_i,
+        min_delta_p=args.min_delta_p,
+        top_n=args.top,
+    )
 
     if board is None:
         print("empty leaderboard", file=sys.stderr)
@@ -148,9 +123,8 @@ def cmd_replay(args: argparse.Namespace) -> int:
         scene_snaps.sort(key=lambda s: s.fetched_at)
         if len(scene_snaps) < 2:
             continue
-        board = build_rolling_leaderboard(
+        board = build_live_leaderboard(
             scene_snaps,
-            window_seconds=float(args.window),
             min_abs_delta_i=args.min_delta_i,
             min_delta_p=args.min_delta_p,
             top_n=args.top,
@@ -339,10 +313,15 @@ def build_parser() -> argparse.ArgumentParser:
     rank.add_argument("--store", default="data/snapshots.jsonl")
     rank.add_argument("--scene", type=int, required=True)
     rank.add_argument("--date-id", type=int, default=None)
-    rank.add_argument("--window", type=float, default=60.0, help="rolling seconds; 0=last adjacent")
+    rank.add_argument("--window", type=float, default=0.0, help="ignored; live rank uses the latest adjacent interval")
     rank.add_argument("--min-delta-i", type=float, default=500.0)
     rank.add_argument("--min-delta-p", type=float, default=1000.0)
-    rank.add_argument("--top", type=int, default=12)
+    rank.add_argument(
+        "--top",
+        type=int,
+        default=0,
+        help="max rows; 0 = every horse with usable odds (default)",
+    )
     rank.add_argument("--include-sealed", action="store_true")
     rank.add_argument("--json", action="store_true")
     rank.set_defaults(func=cmd_rank)
@@ -350,10 +329,15 @@ def build_parser() -> argparse.ArgumentParser:
     replay = sub.add_parser("replay", help="Rank from a snapshots JSONL file")
     replay.add_argument("input", help="path to snapshots.jsonl")
     replay.add_argument("--scene", type=int, default=None)
-    replay.add_argument("--window", type=float, default=60.0)
+    replay.add_argument("--window", type=float, default=0.0, help="ignored; rank uses the latest adjacent interval")
     replay.add_argument("--min-delta-i", type=float, default=500.0)
     replay.add_argument("--min-delta-p", type=float, default=1000.0)
-    replay.add_argument("--top", type=int, default=12)
+    replay.add_argument(
+        "--top",
+        type=int,
+        default=0,
+        help="max rows; 0 = every horse with usable odds (default)",
+    )
     replay.add_argument("--json", action="store_true")
     replay.set_defaults(func=cmd_replay)
 
@@ -363,7 +347,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--store", default="data/snapshots.jsonl")
     serve_p.add_argument("--scenes", default="1,2,3,4,5,6,7,8,9,10,11")
     serve_p.add_argument("--scene", type=int, default=None, help="default scene in UI")
-    serve_p.add_argument("--window", type=float, default=60.0)
+    serve_p.add_argument("--window", type=float, default=0.0, help="ignored; live rank uses the latest adjacent interval")
     serve_p.add_argument("--base-url", default="https://api.j18.hk")
     serve_p.add_argument("--poller", action="store_true", help="background lifecycle poller")
     serve_p.add_argument("--min-interval", type=float, default=2.0)

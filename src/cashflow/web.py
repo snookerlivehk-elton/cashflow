@@ -28,7 +28,6 @@ from .api import (
     wrap_replay,
 )
 from .anomalies import build_anomaly_boards
-from .attribution import attribute_pla_delta, attribute_win_delta
 from .client import J18Client
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene
@@ -39,9 +38,7 @@ from .curves import (
     series_at,
 )
 from .leaderboard import (
-    build_leaderboard_from_delta,
-    build_rolling_leaderboard,
-    deltas_from_snapshots,
+    build_live_leaderboard,
     looks_sealed,
     race_state_for,
 )
@@ -251,7 +248,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">每個檢查點區間的 ΔWIN＋ΔPLA 排名 · 累計只作參考</p>
+      <p class="sub">最新一幀相對上一幀的 ΔWIN＋ΔPLA 排名 · 封盤後只留封盤前最後一個間隔 · 節點回放仍從 T-30 到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -268,7 +265,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="flags" id="flags"></div>
     <section class="panel" id="intervalTopPanel">
       <h2>最新區間排名</h2>
-      <p class="hint">只排最近一個檢查點區間的 ΔWIN＋ΔPLA。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。</p>
+      <p class="hint">每一幀新快照都按上一幀到這一幀的 ΔWIN＋ΔPLA 重排。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個間隔，不加總。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
@@ -295,7 +292,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="cumRefPanel">
       <h2>累計資金參考</h2>
-      <p class="hint">滾動窗與檢查點累計金額只作參考，不是主排名。</p>
+      <p class="hint">檢查點累計金額只作參考，不是臨場主排名。</p>
       <div id="cumBoard"><p class="empty">載入中…</p></div>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
@@ -317,18 +314,18 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="countPanel">
       <h2>突發流入次數（參考）</h2>
-      <p class="hint">參考用。主產品是檢查點區間的資金流向與排名，不是突發次數。由本場第一幀到現在（直至封盤），按突發次數排名。突發是短間隔內相對自身近期基線或佔全場流入份額的跳升，不是累積金額。大熱（本場當前最短獨贏賠率；並列最短則全部）以紅底標示。累計資金排名為第一幀至現在或封盤的 ΔWIN+ΔPLA 名次，前四名用不同顏色標出，本表仍按突發次數排序。</p>
+      <p class="hint">參考用。次數按相鄰兩幀的 ΔWIN+ΔPLA 金額門檻計算，門檻隨更新間距縮放。同一段超過該門檻 4 倍，另記大額流入。主產品是檢查點區間的資金流向與排名。本表仍按突發次數排序，不是累積金額。大熱（本場當前最短獨贏賠率；並列最短則全部）以紅底標示。累計資金排名為第一幀至現在或封盤的 ΔWIN+ΔPLA 名次，前四名用不同顏色標出。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
       <h2>即時流入異常（參考）</h2>
-      <p class="hint">最新一段間隔剛出現突發跳升的馬。顯示時間、ΔWIN、ΔPLA，以及獨贏賠率有沒有縮短。這一段不再是跳升就會下榜。</p>
+      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、合計，以及是否大額流入、獨贏賠率有沒有縮短。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
   </section>
 
   <section class="view" id="view-history" hidden>
-    <p class="hint" id="histHint">保留約 10 個賽馬日的曲線與數字</p>
+    <p class="hint" id="histHint">保留約 15 個賽馬日的曲線與數字</p>
     <div class="day-nav" id="dayNav"></div>
     <div class="scene-nav" id="histSceneNav"></div>
     <div class="meta" id="histMeta"></div>
@@ -367,7 +364,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史突發流入次數（參考）</h2>
-      <p class="hint">參考用，不是主排名。由該場第一幀到封盤，按突發次數排名。不是累積金額。大熱（本場最短獨贏賠率；並列最短則全部）以紅底標示。累計資金排名為第一幀至封盤的 ΔWIN+ΔPLA 名次，前四名用不同顏色標出。</p>
+      <p class="hint">參考用，不是主排名。次數與大額都按該段金額門檻計算。由該場第一幀到封盤，按突發次數排名。不是累積金額。大熱（本場最短獨贏賠率；並列最短則全部）以紅底標示。累計資金排名為第一幀至封盤的 ΔWIN+ΔPLA 名次，前四名用不同顏色標出。</p>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
   </section>
@@ -387,12 +384,9 @@ PAGE_HTML = """<!DOCTYPE html>
       <h2>進階覆寫</h2>
       <p class="hint">臨場預設純顯示；此處可暫改視窗／刷新節奏（除錯用，不影響後端 poller）</p>
       <div class="bar">
-        <label>視窗（秒）
+        <label>視窗
           <select id="window">
-            <option value="60" selected>60</option>
-            <option value="120">120</option>
-            <option value="180">180</option>
-            <option value="0">相鄰幀</option>
+            <option value="0" selected>相鄰幀</option>
           </select>
         </label>
         <label>自動刷新
@@ -431,7 +425,7 @@ const state = {
   cfg: null,
   scene: null,
   scenesStatus: [],
-  windowSec: 60,
+  windowSec: 0,
   refreshMode: 'auto',
   lastJumpedFrom: null,
   curve: null,
@@ -544,7 +538,7 @@ function syncOverrideControls() {
 function paintLiveTune() {
   const el = $('liveTune');
   if (!el) return;
-  const winLabel = Number(state.windowSec) === 0 ? '相鄰幀' : (state.windowSec + 's');
+  const winLabel = '相鄰幀';
   const mode = state.refreshMode;
   const armed = effectiveIntervalSec();
   let refreshLabel = 'Off';
@@ -565,10 +559,9 @@ async function boot() {
   state.pollerRunning = !!cfg.poller_running;
   state.meetingActive = cfg.meeting_active !== false;
   state.scene = Number(qsParam('scene') || cfg.default_scene || (cfg.scenes || [1])[0]);
-  state.windowSec = cfg.default_window != null ? Number(cfg.default_window) : 60;
+  state.windowSec = 0;
   const qWin = qsParam('window');
-  if (qWin != null && qWin !== '') state.windowSec = Number(qWin);
-  if (!Number.isFinite(state.windowSec)) state.windowSec = 60;
+  if (qWin != null && qWin !== '') state.windowSec = 0;
   state.refreshMode = qsParam('refresh') || cfg.default_refresh_mode || 'auto';
   if (![...$('refreshMode').options].some((o) => o.value === state.refreshMode)) {
     state.refreshMode = 'auto';
@@ -581,9 +574,7 @@ async function boot() {
   });
   $('window').addEventListener('change', () => {
     state.windowSec = Number($('window').value);
-    const defW = state.cfg && state.cfg.default_window != null
-      ? Number(state.cfg.default_window) : 60;
-    setQs({ window: state.windowSec === defW ? null : state.windowSec });
+    setQs({ window: null });
     paintLiveTune();
     if (state.page === 'live') load(false).then(armTimer);
   });
@@ -907,7 +898,7 @@ function renderCountBoard(targetId, rows) {
     box.innerHTML = '<p class="empty">尚無突發流入次數（需要較短間隔的連續快照）</p>';
     return;
   }
-  let html = '<table class="count-board"><thead><tr><th>#</th><th>馬</th><th>次數</th><th>獨贏賠率</th><th>位置賠率</th><th>累計排名</th></tr></thead><tbody>';
+  let html = '<table class="count-board"><thead><tr><th>#</th><th>馬</th><th>次數</th><th>大額</th><th>獨贏賠率</th><th>位置賠率</th><th>累計排名</th></tr></thead><tbody>';
   rows.forEach((e) => {
     const favClass = e.favorite ? ' odds-favorite' : '';
     const favTitle = e.favorite ? ' title="大熱（本場最短獨贏賠率）"' : '';
@@ -920,7 +911,8 @@ function renderCountBoard(targetId, rows) {
         + e.cum_rank + '</span>';
     }
     html += '<tr' + rowClass + '><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
-      + e.event_count + '</td><td class="odds-win' + favClass + '"' + favTitle + '>'
+      + e.event_count + '</td><td class="mono">' + (e.large_count != null ? e.large_count : 0)
+      + '</td><td class="odds-win' + favClass + '"' + favTitle + '>'
       + (e.odds_win != null ? e.odds_win : '—')
       + '</td><td>' + (e.odds_pla != null ? e.odds_pla : '—') + '</td><td>'
       + cumCell + '</td></tr>';
@@ -932,13 +924,15 @@ function renderCountBoard(targetId, rows) {
 function renderLiveAnomalies(rows) {
   const box = $('liveAnomalyBoard');
   if (!rows || !rows.length) {
-    box.innerHTML = '<p class="empty">最新一段沒有突發跳升</p>';
+    box.innerHTML = '<p class="empty">最新一段沒有達到突發金額門檻</p>';
     return;
   }
-  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>ΔWIN</th><th>ΔPLA</th><th>獨贏縮短</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>大額</th><th>獨贏縮短</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.horse + '</td><td>' + shortTime(e.t) + '</td><td class="mono">'
+      + fmt(e.amount) + '</td><td class="mono">'
       + fmt(e.delta_win) + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>'
+      + (e.large_inflow ? '是' : '否') + '</td><td>'
       + (e.win_odds_shortened ? '是' : '否') + '</td></tr>';
   });
   html += '</tbody></table>';
@@ -990,22 +984,7 @@ function frameByLabel(board, label) {
 }
 
 function renderLiveIntervalBoard() {
-  const board = state.checkpoints;
-  const meta = $('liveIntervalMeta');
-  if (!board || !board.frames || !board.frames.length) {
-    if (meta) meta.textContent = '';
-    if (!$('board').querySelector('table')) {
-      $('board').innerHTML = '<p class="empty">尚無區間排名（需要 ≥2 幀快照）</p>';
-    }
-    return;
-  }
-  const label = board.latest_label || (board.sealed ? 'SEALED' : board.frames[board.frames.length - 1].label);
-  const frame = frameByLabel(board, label);
-  if (meta) {
-    meta.textContent = '節點 ' + labelZh(frame.label) + ' · 區間 ' + intervalFromZh(frame)
-      + ' → ' + labelZh(frame.label) + ' · 區間ΔP ' + fmt(frame.delta_pool);
-  }
-  $('board').innerHTML = renderIntervalTable(frame.leaderboard || [], '此區間尚無可用賠率馬匹');
+  /* Live board is painted from the adjacent-frame leaderboard, not checkpoint nodes. */
 }
 
 function drawRankCurve(canvasId, legendId, board, selectedIndex) {
@@ -1350,21 +1329,31 @@ function render(data) {
     : '';
   $('disclaimer').textContent = data.disclaimer
     || 'estimated from WIN+PLA pool + odds; not official per-horse investment';
-  const cumBox = $('cumBoard');
+  const boardBox = $('board');
+  const metaBox = $('liveIntervalMeta');
+  const win = data.window || {};
+  if (metaBox) {
+    if (win.t1 && win.t2) {
+      metaBox.textContent = '相鄰幀 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2)
+        + ' · 區間ΔP ' + fmt(data.delta_pool);
+    } else {
+      metaBox.textContent = '';
+    }
+  }
   if (!rows.length) {
-    if (cumBox) {
+    if (boardBox) {
       if (state.meetingActive === false) {
-        cumBox.innerHTML = '<p class="empty">休市中。切換至「歷史」可查看保留賽馬日曲線與數字。</p>';
+        boardBox.innerHTML = '<p class="empty">休市中。切換至「歷史」可查看保留賽馬日曲線與數字。</p>';
       } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
-        cumBox.innerHTML = '<p class="empty">滾動窗累計參考已凍結。</p>';
+        boardBox.innerHTML = '<p class="empty">封盤前最後一個間隔尚無可用排名。</p>';
       } else {
-        cumBox.innerHTML = '<p class="empty">尚無累計參考（需要 ≥2 幀快照）</p>';
+        boardBox.innerHTML = '<p class="empty">尚無區間排名（需要 ≥2 幀快照）</p>';
       }
     }
     return;
   }
   let html = '<table><thead><tr>'
-    + '<th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>信心</th>'
+    + '<th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>信心</th>'
     + '</tr></thead><tbody>';
   rows.forEach((e) => {
     const odds = (e.odds_t1 != null && e.odds_t2 != null)
@@ -1385,7 +1374,7 @@ function render(data) {
       + '</tr>';
   });
   html += '</tbody></table>';
-  if (cumBox) cumBox.innerHTML = html;
+  if (boardBox) boardBox.innerHTML = html;
 }
 
 async function loadHistory() {
@@ -1393,7 +1382,7 @@ async function loadHistory() {
   try {
     const data = await (await fetch('/api/history')).json();
     const days = data.days || [];
-    $('histHint').textContent = '保留約 ' + (data.keep_race_days || 10)
+    $('histHint').textContent = '保留約 ' + (data.keep_race_days || 15)
       + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length + ' 日';
     if (!days.length) {
       $('dayNav').innerHTML = '';
@@ -1514,7 +1503,7 @@ async function loadOps() {
     const cards = [
       ['會議', data.off_day ? '休市' : (data.meeting_active ? '進行中' : '休市')],
       ['Poller', data.poller_running ? 'on' : 'off'],
-      ['瀏覽器視窗', Number(state.windowSec) === 0 ? '相鄰幀' : (state.windowSec + 's')],
+      ['瀏覽器視窗', '相鄰幀'],
       ['瀏覽器刷新', state.refreshMode === 'auto'
         ? ('自動 ' + (state.armedSec != null ? state.armedSec + 's' : '—'))
         : state.refreshMode],
@@ -1650,15 +1639,19 @@ def leaderboard_payload(
     store: JsonlSnapshotStore,
     *,
     scene: int,
-    window: float = 60.0,
+    window: float = 0.0,
     min_delta_i: float = 100.0,
     min_delta_p: float = 100.0,
-    top: int = 12,
+    top: int | None = None,
     minutes_to_post: float | None = None,
     meeting_active: bool = True,
     running_status: int | None = None,
 ) -> dict[str, Any]:
+    del window  # Live ranking is always the latest adjacent interval.
     snaps = store.load_scene(scene)
+    if snaps and snaps[-1].date_id is not None:
+        latest_date = snaps[-1].date_id
+        snaps = [s for s in snaps if s.date_id == latest_date]
     enrich_kw = {
         "minutes_to_post": minutes_to_post,
         "meeting_active": meeting_active,
@@ -1685,36 +1678,12 @@ def leaderboard_payload(
             **enrich_kw,
         )
 
-    board = None
-    if window and window > 0:
-        board = build_rolling_leaderboard(
-            snaps,
-            window_seconds=window,
-            min_abs_delta_i=min_delta_i,
-            min_delta_p=min_delta_p,
-            top_n=top,
-        )
-    if board is None:
-        # Adjacent fallback (also when rolling window had no usable deltas)
-        win_deltas = deltas_from_snapshots(snaps, skip_sealed=True, pool="WIN")
-        pla_deltas = deltas_from_snapshots(snaps, skip_sealed=True, pool="PLA")
-        if not win_deltas:
-            d = attribute_win_delta(snaps[-2], snaps[-1])
-            win_deltas = [d] if d else []
-        if not pla_deltas:
-            d_pla = attribute_pla_delta(snaps[-2], snaps[-1])
-            pla_deltas = [d_pla] if d_pla else []
-        board = (
-            build_leaderboard_from_delta(
-                win_deltas[-1],
-                pla_delta=pla_deltas[-1] if pla_deltas else None,
-                min_abs_delta_i=min_delta_i,
-                min_delta_p=min_delta_p,
-                top_n=top,
-            )
-            if win_deltas
-            else None
-        )
+    board = build_live_leaderboard(
+        snaps,
+        min_abs_delta_i=min_delta_i,
+        min_delta_p=min_delta_p,
+        top_n=top,
+    )
 
     if board is None:
         # Still surface lifecycle / pool delta so the UI is not blank meta
@@ -2422,7 +2391,7 @@ def build_state_from_env() -> AppState:
         store_path=store_path,
         scenes=scenes,
         default_scene=default_scene,
-        window=float(os.environ.get("WINDOW_SECONDS", "60")),
+        window=float(os.environ.get("WINDOW_SECONDS", "0")),
         base_url=os.environ.get("BASE_URL", "https://api.j18.hk"),
         enable_poller=_env_bool("ENABLE_POLLER", False),
         min_interval=float(os.environ.get("MIN_INTERVAL", "2")),

@@ -100,12 +100,12 @@ def test_minutes_to_post_cadence_buckets():
     assert cadence_for_minutes_to_post(120) == 120
     assert cadence_for_minutes_to_post(90) == 120
     assert cadence_for_minutes_to_post(30.1) == 120
-    assert cadence_for_minutes_to_post(30) == 30
-    assert cadence_for_minutes_to_post(20) == 30
-    assert cadence_for_minutes_to_post(15.1) == 30
-    assert cadence_for_minutes_to_post(15) == 15
-    assert cadence_for_minutes_to_post(12) == 15
-    assert cadence_for_minutes_to_post(10.1) == 15
+    assert cadence_for_minutes_to_post(30) == 15
+    assert cadence_for_minutes_to_post(20) == 15
+    assert cadence_for_minutes_to_post(15.1) == 15
+    assert cadence_for_minutes_to_post(15) == 10
+    assert cadence_for_minutes_to_post(12) == 10
+    assert cadence_for_minutes_to_post(10.1) == 10
     assert cadence_for_minutes_to_post(10) == 10
     assert cadence_for_minutes_to_post(7) == 10
     assert cadence_for_minutes_to_post(5.1) == 10
@@ -130,7 +130,8 @@ def test_estimate_minutes_from_time_bar():
     assert estimate_minutes_from_time_bar({"15": 1, "10": 1, "5": 1}) == 5
     assert estimate_minutes_from_time_bar({"30": 0, "15": 0}) is None
     # time_bar fallback when minutes unknown
-    assert cadence_for_minutes_to_post(None, time_bar={"15": 1, "10": 0}) == 15
+    assert cadence_for_minutes_to_post(None, time_bar={"15": 1, "10": 0}) == 10
+    assert cadence_for_minutes_to_post(None, time_bar={"30": 1}) == 15
     assert cadence_for_minutes_to_post(None, time_bar={"3": 1}) == 2
 
 

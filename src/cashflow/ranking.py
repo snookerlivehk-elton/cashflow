@@ -12,8 +12,9 @@ Secondary display heuristics (confidence / shorten flags) still look at WIN odds
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Iterable, Mapping
 
-from .models import parse_fetched_at
+from .models import OddsSnapshot, parse_fetched_at
 
 # Primary late-rank score uses full PLA weight (ΔWIN + ΔPLA).
 # Backup if PLA noise is high later (do NOT ship as default / UI / env):
@@ -83,6 +84,68 @@ def combined_amount(
 ) -> float:
     """Primary late-rank score: ΔWIN + pla_weight×ΔPLA (default weight 1.0)."""
     return float(delta_win) + float(pla_weight) * float(delta_pla)
+
+
+def horse_sort_key(horse: str) -> tuple[int, str]:
+    text = str(horse)
+    return (int(text), text) if text.isdigit() else (10**9, text)
+
+
+def odds_value_usable(value: float | None) -> bool:
+    if value is None:
+        return False
+    try:
+        return float(value) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def horses_with_usable_odds(*maps: Mapping[str, float] | None) -> list[str]:
+    """Horses that have WIN or PLA odds > 0 in any of the given maps."""
+    found: set[str] = set()
+    for odds in maps:
+        if not odds:
+            continue
+        for horse, value in odds.items():
+            if odds_value_usable(value):
+                found.add(str(horse))
+    return sorted(found, key=horse_sort_key)
+
+
+def field_horses_from_snapshot(snap: OddsSnapshot | None) -> list[str]:
+    if snap is None:
+        return []
+    return horses_with_usable_odds(snap.win, snap.pla)
+
+
+def field_horses_from_snapshots(snapshots: Iterable[OddsSnapshot]) -> list[str]:
+    """Current field: usable odds on the latest snapshot, else any earlier frame."""
+    snaps = list(snapshots)
+    if not snaps:
+        return []
+    latest = field_horses_from_snapshot(snaps[-1])
+    if latest:
+        return latest
+    found: set[str] = set()
+    for snap in snaps:
+        found.update(field_horses_from_snapshot(snap))
+    return sorted(found, key=horse_sort_key)
+
+
+def ranking_sort_key(
+    horse: str, amount: float | None
+) -> tuple[int, float, tuple[int, str]]:
+    """Amount descending; horses with no amount sit after every ranked horse."""
+    if amount is None:
+        return (1, 0.0, horse_sort_key(horse))
+    return (0, -float(amount), horse_sort_key(horse))
+
+
+def clip_ranked(rows: list, top_n: int | None) -> list:
+    """Keep the full field unless a positive top_n cap is requested."""
+    if top_n is None or top_n <= 0:
+        return rows
+    return rows[: int(top_n)]
 
 
 def score_horse(

@@ -84,7 +84,11 @@ def test_combined_rank_sorts_by_win_plus_pla():
     assert board.pool == "WIN+PLA"
     assert board.leaderboard
     # Sorted by combined amount descending
-    amounts = [e.delta_investment_est for e in board.leaderboard]
+    amounts = [
+        e.delta_investment_est
+        for e in board.leaderboard
+        if e.delta_investment_est is not None
+    ]
     assert amounts == sorted(amounts, reverse=True)
     for e in board.leaderboard:
         assert e.delta_win is not None and e.delta_pla is not None
