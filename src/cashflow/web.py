@@ -299,7 +299,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="countPanel">
       <h2>突發流入次數（參考）</h2>
-      <p class="hint">參考用。次數按相鄰兩幀的 ΔWIN+ΔPLA 金額門檻計算，門檻隨更新間距縮放。同一段超過該門檻 4 倍，另記大額流入。主產品是檢查點區間的資金流向與排名。</p>
+      <p class="hint">參考用。次數按相鄰兩幀的 ΔWIN+ΔPLA 金額門檻計算，門檻隨更新間距縮放。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
@@ -349,7 +349,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史突發流入次數（參考）</h2>
-      <p class="hint">參考用，不是主排名。次數與大額都按該段金額門檻計算。</p>
+      <p class="hint">參考用，不是主排名。次數與大額都按該段金額門檻計算。有大額流入時顯示該筆金額。</p>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
   </section>
@@ -894,10 +894,20 @@ function renderCountBoard(targetId, rows) {
     box.innerHTML = '<p class="empty">尚無突發流入次數（需要較短間隔的連續快照）</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>次數</th><th>大額</th><th>獨贏賠率</th><th>位置賠率</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>次數</th><th>大額</th><th>大額金額</th><th>獨贏賠率</th><th>位置賠率</th></tr></thead><tbody>';
   rows.forEach((e) => {
+    const largeCount = e.large_count != null ? e.large_count : 0;
+    let largeAmt = '—';
+    if (largeCount > 0 && e.last_large_amount != null) {
+      largeAmt = fmt(e.last_large_amount);
+      if (largeCount > 1 && e.max_large_amount != null
+          && Number(e.max_large_amount) !== Number(e.last_large_amount)) {
+        largeAmt += '（最大 ' + fmt(e.max_large_amount) + '）';
+      }
+    }
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
-      + e.event_count + '</td><td class="mono">' + (e.large_count != null ? e.large_count : 0)
+      + e.event_count + '</td><td class="mono">' + largeCount
+      + '</td><td class="mono">' + largeAmt
       + '</td><td>' + (e.odds_win != null ? e.odds_win : '—')
       + '</td><td>' + (e.odds_pla != null ? e.odds_pla : '—') + '</td></tr>';
   });
@@ -916,7 +926,7 @@ function renderLiveAnomalies(rows) {
     html += '<tr><td>' + e.horse + '</td><td>' + shortTime(e.t) + '</td><td class="mono">'
       + fmt(e.amount) + '</td><td class="mono">'
       + fmt(e.delta_win) + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>'
-      + (e.large_inflow ? '是' : '否') + '</td><td>'
+      + (e.large_inflow ? ('是 ' + fmt(e.amount)) : '否') + '</td><td>'
       + (e.win_odds_shortened ? '是' : '否') + '</td></tr>';
   });
   html += '</tbody></table>';

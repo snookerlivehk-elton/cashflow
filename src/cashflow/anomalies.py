@@ -283,11 +283,20 @@ def build_anomaly_boards(
     for horse, evs in events.items():
         if not evs:
             continue
+        large_evs = [e for e in evs if e["large_inflow"]]
+        last_large = large_evs[-1] if large_evs else None
         ranked.append(
             {
                 "horse": horse,
                 "event_count": len(evs),
-                "large_count": sum(1 for e in evs if e["large_inflow"]),
+                "large_count": len(large_evs),
+                "last_large_amount": None if last_large is None else last_large["amount"],
+                "max_large_amount": (
+                    None
+                    if not large_evs
+                    else round(max(float(e["amount"]) for e in large_evs), 2)
+                ),
+                "last_large_at": None if last_large is None else last_large["t"],
                 "last_event_at": evs[-1]["t"],
                 "odds_win": None if last is None else last.win.get(horse),
                 "odds_pla": None if last is None else last.pla.get(horse),
@@ -324,6 +333,9 @@ def build_anomaly_boards(
             "horse": row["horse"],
             "large_count": row["large_count"],
             "event_count": row["event_count"],
+            "last_large_amount": row["last_large_amount"],
+            "max_large_amount": row["max_large_amount"],
+            "last_large_at": row["last_large_at"],
             "odds_win": row["odds_win"],
             "odds_pla": row["odds_pla"],
         }
