@@ -139,6 +139,10 @@ def test_http_endpoints(tmp_path):
         assert "/api/checkpoints" in html
         assert "封盤" in html
         assert "密封" not in html
+        assert "syncSceneNavActive" in html
+        assert "syncSceneNavActive(targetId, picked)" in html
+        assert "syncSceneNavActive('histSceneNav', scene)" in html
+        assert "syncSceneNavActive('sceneNav', scene)" in html
         assert "前 12" not in html
         assert "每一匹有可用賠率" in html
         assert "突發流入次數" in html
@@ -289,3 +293,30 @@ def test_refresh_skips_live_when_sealed(tmp_path):
     finally:
         httpd.shutdown()
         state.stop_poller()
+
+
+def test_scene_picker_highlight_follows_shown_scene():
+    """History used to load the picked scene while the green frame stayed put."""
+    from cashflow.web import PAGE_HTML
+
+    assert "function syncSceneNavActive(" in PAGE_HTML
+    assert "b.classList.toggle('active'" in PAGE_HTML
+    pick = PAGE_HTML[
+        PAGE_HTML.find("el.onclick = (ev) => {") : PAGE_HTML.find("function syncOverrideControls")
+    ]
+    assert "syncSceneNavActive(targetId, picked)" in pick
+    assert pick.find("syncSceneNavActive(targetId, picked)") < pick.find("onPick(picked)")
+    hist_pick = PAGE_HTML[
+        PAGE_HTML.find("renderSceneNav('histSceneNav'") : PAGE_HTML.find("await loadHistScene()")
+    ]
+    assert "syncSceneNavActive('histSceneNav', n)" in hist_pick
+    hist_load = PAGE_HTML[
+        PAGE_HTML.find("async function loadHistScene()") : PAGE_HTML.find("async function loadOps()")
+    ]
+    assert "syncSceneNavActive('histSceneNav', scene)" in hist_load
+    live_load = PAGE_HTML[
+        PAGE_HTML.find("async function load(live)") : PAGE_HTML.find("function render(data)")
+    ]
+    assert "syncSceneNavActive('sceneNav', scene)" in live_load
+    assert "密封" not in PAGE_HTML
+    assert "封盤" in PAGE_HTML

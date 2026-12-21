@@ -485,6 +485,15 @@ function setPage(page) {
   else if (state.timer) { clearInterval(state.timer); state.timer = null; }
 }
 
+function syncSceneNavActive(targetId, selected) {
+  const el = $(targetId);
+  if (!el) return;
+  const want = Number(selected);
+  el.querySelectorAll('button[data-scene]').forEach((b) => {
+    b.classList.toggle('active', Number(b.getAttribute('data-scene')) === want);
+  });
+}
+
 function renderSceneNav(targetId, scenes, selected, onPick, statusRows) {
   const el = $(targetId);
   const by = {};
@@ -505,7 +514,9 @@ function renderSceneNav(targetId, scenes, selected, onPick, statusRows) {
   el.onclick = (ev) => {
     const btn = ev.target.closest('button[data-scene]');
     if (!btn) return;
-    onPick(Number(btn.getAttribute('data-scene')));
+    const picked = Number(btn.getAttribute('data-scene'));
+    syncSceneNavActive(targetId, picked);
+    onPick(picked);
   };
 }
 
@@ -1203,6 +1214,7 @@ function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLab
 async function load(live) {
   const scene = state.scene;
   const windowSec = state.windowSec;
+  syncSceneNavActive('sceneNav', scene);
   state.busy = true;
   if ($('reload')) $('reload').disabled = true;
   try {
@@ -1392,6 +1404,7 @@ async function loadHistory() {
     }
     renderSceneNav('histSceneNav', sceneNums, state.histScene, (n) => {
       state.histScene = n;
+      syncSceneNavActive('histSceneNav', n);
       loadHistScene();
     }, day.scenes.map((s) => ({
       scene_num: s.scene_num,
@@ -1408,6 +1421,7 @@ async function loadHistScene() {
   const dateId = state.histDateId;
   const scene = state.histScene;
   if (dateId == null || scene == null) return;
+  syncSceneNavActive('histSceneNav', scene);
   $('histMeta').innerHTML = '<span>賽馬日 <strong>' + dateId + '</strong></span>'
     + '<span>場次 <strong>' + scene + '</strong></span>';
   try {
