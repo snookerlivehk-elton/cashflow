@@ -105,8 +105,14 @@ def test_http_endpoints(tmp_path):
         html = conn.getresponse().read().decode()
         assert "臨場節點資金排名" in html
         assert "區間排名曲線" in html
+        assert "歷史區間排名曲線" in html
         assert "節點重播" in html
         assert "rankCurveCanvas" in html
+        assert "rankCurvePicks" in html
+        assert "histRankCurvePicks" in html
+        assert "RANK_CURVE_DEFAULT_N = 6" in html
+        assert "預設只畫此圖旁邊排名的前 6 匹" in html
+        assert "排名表仍列出全場" in html
         assert "最新區間排名" in html
         assert "上一幀到這一幀" in html
         assert "保留約 15 個賽馬日" in html
@@ -208,6 +214,7 @@ def test_http_endpoints(tmp_path):
         assert cps["board"]["frames"][-1]["label"] == "SEALED"
         assert cps["board"]["rank_basis"] == "interval_delta_win_plus_delta_pla"
         assert cps["board"]["rank_curve"]["rank_one_at"] == "top"
+        assert cps["board"]["rank_curve"]["horses"]
         for fr in cps["board"]["frames"]:
             assert "missed" not in (fr.get("flags") or [])
             assert fr.get("sample_method") in {"nearest", "interpolate"}

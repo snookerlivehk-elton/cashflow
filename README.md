@@ -217,7 +217,7 @@ cashflow retain --store data/snapshots.jsonl --keep-days 15
 
 Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **封盤** (internal label `SEALED`; pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points.
 
-Primary sort at each node is **that interval’s** ΔWIN+ΔPLA for every horse with usable odds. Each horse also stores interval ΔWIN, ΔPLA, combined amount, interval rank, and cumulative amount as reference only. The rank curve uses node on x and interval rank on y (rank 1 at the top), with the interval amount kept visible.
+Primary sort at each node is **that interval’s** ΔWIN+ΔPLA for every horse with usable odds. Each horse also stores interval ΔWIN, ΔPLA, combined amount, interval rank, and cumulative amount as reference only. The rank curve uses node on x and interval rank on y (rank 1 at the top), with the interval amount kept visible. The live and history rank curves default to the top 6 horses from the ranking shown with that chart; the user can pick which horses to draw. Ranking tables still list the full field.
 
 Each frame: label, interval start, timestamp used, full-field interval ranks, share of interval ΔP, odds, confidence, plus a cumulative reference board.
 
