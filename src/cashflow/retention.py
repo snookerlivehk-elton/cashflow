@@ -21,7 +21,7 @@ from .store import JsonlSnapshotStore
 
 log = logging.getLogger(__name__)
 
-DEFAULT_RETENTION_RACE_DAYS = 10
+DEFAULT_RETENTION_RACE_DAYS = 15
 
 _SCENE_FILE_RE = re.compile(r"^(?P<date_id>\d+|na)_scene(?P<scene>\d+)\.json$")
 

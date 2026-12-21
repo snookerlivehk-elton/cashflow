@@ -60,7 +60,7 @@ class PollerConfig:
     off_meeting_sleep_sec: float = OFF_MEETING_SLEEP_SEC
     curve_dir: str | None = None
     checkpoint_dir: str | None = None
-    retention_race_days: int = 10
+    retention_race_days: int = 15
 
 
 class Poller:
@@ -182,14 +182,35 @@ class Poller:
             hottest = min(hottest, cad)
         if hottest == float("inf"):
             return cadence_seconds(Lifecycle.OPEN)
-        # Cap outer sleep so we still notice meeting / focus changes
-        return min(hottest, float(self.config.off_meeting_sleep_sec))
+        # Cap outer sleep so we still notice meeting / focus changes.
+        # Never schedule the loop faster than the per-scene snapshot floor.
+        sleep_for = min(hottest, float(self.config.off_meeting_sleep_sec))
+        floor = self._snapshot_floor_sec()
+        if floor > 0:
+            sleep_for = max(sleep_for, floor)
+        return sleep_for
+
+    def _snapshot_floor_sec(self) -> float:
+        """Minimum seconds between snapshots of the same scene."""
+        return max(0.0, float(self.config.global_min_interval))
+
+    def _scene_snapshot_ready(self, scene_num: int, *, now: float | None = None) -> bool:
+        """True when this scene may take another snapshot.
+
+        timely / rank / odds for one frame are not spaced by this floor.
+        """
+        floor = self._snapshot_floor_sec()
+        if floor <= 0:
+            return True
+        rt = self.runtime[scene_num]
+        if rt.last_poll_at <= 0:
+            return True
+        stamp = self.clock() if now is None else now
+        return (stamp - rt.last_poll_at) >= floor
 
     def _throttle(self) -> None:
-        elapsed = self.clock() - self._last_global_poll
-        wait = self.config.global_min_interval - elapsed
-        if wait > 0:
-            self.sleep_fn(wait)
+        """No per-request delay. The 2 s floor is enforced per scene snapshot."""
+        return
 
     def _scene_cadence(
         self,
@@ -198,11 +219,15 @@ class Poller:
         *,
         time_bar: dict[str, int] | None = None,
     ) -> float:
-        return cadence_for_minutes_to_post(
+        cad = cadence_for_minutes_to_post(
             self.minutes_to_post(scene_num),
             lifecycle=life,
             time_bar=time_bar,
         )
+        floor = self._snapshot_floor_sec()
+        if floor > 0 and life not in (Lifecycle.SEALED, Lifecycle.CLOSED):
+            return max(cad, floor)
+        return cad
 
     def _dense_cadence_active(self) -> bool:
         """True when any open scene is on the ≤30 min (sub-2-min) cadence."""
@@ -321,6 +346,10 @@ class Poller:
                 Lifecycle.AT_POST,
                 Lifecycle.OPEN,
             }
+            # Focus may refresh a scene before its own cadence, but never
+            # inside the per-scene snapshot floor.
+            if not self._scene_snapshot_ready(scene_num, now=now):
+                continue
             if not (due or focus_hot):
                 continue
 
@@ -340,12 +369,15 @@ class Poller:
                     focus_life = Lifecycle(self.runtime[focus].lifecycle)
                 except ValueError:
                     pass
-                focus_cad = self._scene_cadence(focus, focus_life)
-                focus_item = (focus, focus_cad)
-                if focus_cad >= SPARSE_STAGGER_MIN_SEC:
-                    candidates_sparse.append(focus_item)
+                if not self._scene_snapshot_ready(focus, now=now):
+                    pass
                 else:
-                    candidates_dense.append(focus_item)
+                    focus_cad = self._scene_cadence(focus, focus_life)
+                    focus_item = (focus, focus_cad)
+                    if focus_cad >= SPARSE_STAGGER_MIN_SEC:
+                        candidates_sparse.append(focus_item)
+                    else:
+                        candidates_dense.append(focus_item)
 
         candidates_dense.sort(key=lambda x: x[1])
         candidates_sparse.sort(key=lambda x: (self.runtime[x[0]].last_poll_at, x[1]))

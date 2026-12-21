@@ -108,6 +108,9 @@ def test_http_endpoints(tmp_path):
         assert "節點重播" in html
         assert "rankCurveCanvas" in html
         assert "最新區間排名" in html
+        assert "上一幀到這一幀" in html
+        assert "保留約 15 個賽馬日" in html
+        assert "密封" not in html
         assert "pageNav" in html
         assert "sceneNav" in html
         assert 'data-page="history"' in html
@@ -142,6 +145,8 @@ def test_http_endpoints(tmp_path):
         assert "剛剛突然湧入的冷馬" in html
         assert "封盤" in html
         assert "密封" not in html
+        assert "前 12" not in html
+        assert "每一匹有可用賠率" in html
         assert "突發流入次數" in html
         assert "即時流入異常" in html
         assert "參考用" in html

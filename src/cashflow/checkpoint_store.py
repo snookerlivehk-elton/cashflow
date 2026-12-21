@@ -65,7 +65,7 @@ class CheckpointBoardStore:
         snapshots: list[OddsSnapshot],
         *,
         late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
-        top_n: int = DEFAULT_TOP_N,
+        top_n: int | None = DEFAULT_TOP_N,
         min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
     ) -> CheckpointBoard | None:
         board = build_checkpoint_board(
@@ -98,7 +98,7 @@ def ensure_checkpoints_for_scene(
     *,
     date_id: int | None = None,
     late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
-    top_n: int = DEFAULT_TOP_N,
+    top_n: int | None = DEFAULT_TOP_N,
     min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
 ) -> CheckpointBoard | None:
     """Rebuild checkpoint boards from snapshots; fall back to persisted JSON."""
