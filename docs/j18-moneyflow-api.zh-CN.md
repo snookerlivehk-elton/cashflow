@@ -192,7 +192,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 - `count_board`：**突发流入次数**。时间窗为本场第一帧到现在，直至封盘。按 `event_count` 从高到低；次数相同则 `large_count` 较多者在前，再比最近一次。`rank_basis=sudden_inflow_event_count`，`cumulative_amount_ranked=false`。
 - `live_board`：**即时流入异常**。只看最新一段间隔；该段 ΔWIN+ΔPLA 达到金额门槛的马列入。按马号排列，不是金额排名。最新一段不再达标则该马下榜（可为空数组）。
-- `large_board`：大额流入次数榜。同一段金额超过缩放后门槛 4 倍记一次大额。
+- `large_board`：大额流入次数榜。同一段金额超过缩放后门槛 4 倍记一次大额。`count_board` 另含 `last_large_amount` / `max_large_amount`。
 - 突发判定：相邻两帧之间该马 ΔWIN+ΔPLA 达到按更新间距缩放后的绝对金额门槛（5 分钟 10000、2 分钟 25000、15 秒 20000、10 秒 25000、5 秒 30000、2 秒 45000；实际间距不同则按实际秒数／名义秒数缩放）。不是该马自身基数的比例。间隔过长不算突发。
 - `latest_interval`：最新一段的起止时间、是否为短间隔，以及该段门槛。
 

@@ -237,6 +237,8 @@ def test_ui_and_v1_return_full_field(tmp_path):
         assert "top 12" not in html.lower()
         assert "封盤" in html
         assert "密封" not in html
+        assert "排名表仍列出全場" in html
+        assert "預設只畫此圖旁邊排名的前 6 匹" in html
 
         conn.request("GET", "/api/leaderboard?scene=5&window=60")
         ui_board = json.loads(conn.getresponse().read())
