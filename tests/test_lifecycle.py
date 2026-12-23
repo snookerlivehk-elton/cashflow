@@ -141,7 +141,8 @@ def test_ui_refresh_defaults():
     assert ui_refresh_seconds(Lifecycle.OPEN) == 20
     assert ui_refresh_seconds(Lifecycle.LATE) == 8
     assert ui_refresh_seconds(Lifecycle.NEAR) == 8
-    assert ui_refresh_seconds(Lifecycle.AT_POST) == 3
+    assert ui_refresh_seconds(Lifecycle.AT_POST) == 2
+    assert ui_refresh_seconds(Lifecycle.OPEN, minutes_to_post=2) == 2
     assert ui_refresh_seconds(Lifecycle.SEALED) == 0
     assert ui_refresh_seconds(Lifecycle.CLOSED) == 0
     assert ui_refresh_seconds(Lifecycle.OPEN, meeting_active=False) == 0

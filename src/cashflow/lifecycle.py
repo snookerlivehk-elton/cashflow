@@ -216,7 +216,7 @@ UI_REFRESH_SEC: dict[Lifecycle, float] = {
     Lifecycle.OPEN: 20.0,
     Lifecycle.LATE: 8.0,
     Lifecycle.NEAR: 8.0,
-    Lifecycle.AT_POST: 3.0,
+    Lifecycle.AT_POST: 2.0,
     Lifecycle.SEALED: 0.0,  # stop / do not hammer
     Lifecycle.CLOSED: 0.0,
     Lifecycle.SKIP: 30.0,
@@ -254,7 +254,9 @@ def ui_refresh_seconds(
 
     if m is not None:
         # Same table as poller (UI uses the interval directly)
-        return cadence_for_minutes_to_post(m, lifecycle=life)
+        cadence = cadence_for_minutes_to_post(m, lifecycle=life)
+        # Near 封盤 the poller writes every 2s; the board must follow that floor.
+        return max(2.0, cadence) if cadence > 0 else cadence
 
     if life is None:
         return UI_REFRESH_SEC[Lifecycle.OPEN]

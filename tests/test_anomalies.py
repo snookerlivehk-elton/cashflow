@@ -124,8 +124,9 @@ def _marked_series(*, tied_favorites: bool = False) -> list[OddsSnapshot]:
         12: "3",
         13: "1",
     }
-    quiet, burst = 16_000, 28_000
-    pw, pp = 1_200_000, 480_000
+    # 5-minute gaps now use a 100,000 threshold, so the fixture needs larger pool steps.
+    quiet, burst = 80_000, 120_000
+    pw, pp = 2_000_000, 800_000
     frames = [(dict(win), pw, pp)]
     for i in range(1, n):
         horse = bursts.get(i)
@@ -160,16 +161,20 @@ def _marked_series(*, tied_favorites: bool = False) -> list[OddsSnapshot]:
 
 
 def test_scaled_threshold_follows_actual_gap():
-    assert scaled_threshold(120.0, 120.0) == 25_000.0
-    assert scaled_threshold(120.0, 240.0) == 50_000.0
-    assert scaled_threshold(300.0, 150.0) == 5_000.0
+    assert scaled_threshold(300.0, 300.0) == 100_000.0
+    assert scaled_threshold(120.0, 120.0) == 100_000.0
+    assert scaled_threshold(120.0, 240.0) == 200_000.0
+    assert scaled_threshold(300.0, 150.0) == 50_000.0
+    assert scaled_threshold(15.0, 15.0) == 20_000.0
+    assert scaled_threshold(10.0, 10.0) == 25_000.0
+    assert scaled_threshold(5.0, 5.0) == 30_000.0
     assert scaled_threshold(2.0, 2.0) == 45_000.0
     assert scaled_threshold(2.0, 4.0) == 90_000.0
     assert LARGE_INFLOW_MULTIPLE == 4.0
 
 
 def test_five_minute_threshold_counts_absolute_amount_not_ratio():
-    # Cold horse odds collapse, but the money is far below 10,000.
+    # Cold horse odds collapse, but the money is far below 100,000.
     small = _pair(
         t1="2026-12-20T10:00:00+08:00",
         t2="2026-12-20T10:05:00+08:00",
@@ -179,7 +184,7 @@ def test_five_minute_threshold_counts_absolute_amount_not_ratio():
         pool2=(1_000_400, 400_200),
     )
     small_amt = _amount(small[0], small[1], "9")
-    assert 0 < small_amt < 10_000
+    assert 0 < small_amt < 100_000
     boards = build_anomaly_boards(small)
     assert boards["count_board"] == []
     assert boards["threshold_basis"] == "absolute_delta_win_plus_delta_pla"
@@ -194,16 +199,17 @@ def test_five_minute_threshold_counts_absolute_amount_not_ratio():
         pool2=(1_080_000, 436_000),
     )
     fav_amt = _amount(big[0], big[1], "1")
-    assert fav_amt >= 10_000
+    assert fav_amt >= 100_000
     boards = build_anomaly_boards(big)
     counts = {r["horse"]: r for r in boards["count_board"]}
     assert counts["1"]["event_count"] == 1
     assert boards["latest_interval"]["nominal_gap_sec"] == 300.0
-    assert boards["latest_interval"]["threshold"] == 10_000.0
+    assert boards["latest_interval"]["threshold"] == 100_000.0
+    assert boards["nominal_thresholds"]["300"] == 100_000.0
 
 
 def test_large_inflow_is_amount_over_four_times_threshold():
-    # 2-minute gap. Threshold 25,000; large means over 100,000.
+    # 2-minute gap. Threshold 100,000; large means over 400,000.
     snaps = _pair(
         t1="2026-12-20T11:00:00+08:00",
         t2="2026-12-20T11:02:00+08:00",
@@ -215,10 +221,10 @@ def test_large_inflow_is_amount_over_four_times_threshold():
         pool2=(2_400_000, 1_180_000),
     )
     amount = _amount(snaps[0], snaps[1], "1")
-    assert amount > 100_000
+    assert amount > 400_000
     boards = build_anomaly_boards(snaps)
     assert boards["latest_interval"]["nominal_gap_sec"] == 120.0
-    assert boards["latest_interval"]["threshold"] == 25_000.0
+    assert boards["latest_interval"]["threshold"] == 100_000.0
     row = next(r for r in boards["count_board"] if r["horse"] == "1")
     assert row["event_count"] == 1
     assert row["large_count"] == 1
@@ -229,8 +235,8 @@ def test_large_inflow_is_amount_over_four_times_threshold():
     assert row["max_large_amount"] == live["amount"]
     assert boards["large_board"][0]["horse"] == "1"
     assert boards["large_board"][0]["last_large_amount"] == live["amount"]
-    assert boards["nominal_thresholds"]["120"] == 25_000.0
-    assert boards["latest_interval"]["threshold"] * 4 == 100_000.0
+    assert boards["nominal_thresholds"]["120"] == 100_000.0
+    assert boards["latest_interval"]["threshold"] * 4 == 400_000.0
 
 
 def test_exactly_four_times_threshold_is_sudden_but_not_large():
@@ -239,7 +245,7 @@ def test_exactly_four_times_threshold_is_sudden_but_not_large():
     # The boundary itself is tested directly: over 4x is large; 4x is not.
     assert not (threshold * 4 > threshold * LARGE_INFLOW_MULTIPLE)
     amount_at_line = threshold * LARGE_INFLOW_MULTIPLE
-    assert amount_at_line == 100_000.0
+    assert amount_at_line == 400_000.0
     assert not (amount_at_line > threshold * LARGE_INFLOW_MULTIPLE)
     assert (amount_at_line + 0.01) > threshold * LARGE_INFLOW_MULTIPLE
 
@@ -280,11 +286,11 @@ def test_stretched_gap_raises_threshold():
         pla1={"1": 1.4, "9": 12.0},
         pla2={"1": 1.35, "9": 12.0},
         pool1=(1_000_000, 400_000),
-        pool2=(1_008_000, 403_600),
+        pool2=(1_080_000, 436_000),
     )
     amount = _amount(base[0], base[1], "1")
     # Same money, but the gap is twice the 5-minute cadence, so the bar doubles.
-    assert 10_000 <= amount < 20_000
+    assert 100_000 <= amount < 200_000
     on_time = build_anomaly_boards(base)
     assert any(r["horse"] == "1" for r in on_time["count_board"])
 
@@ -297,7 +303,7 @@ def test_stretched_gap_raises_threshold():
         pool2=(base[1].pool_win, base[1].pool_pla),
     )
     late = build_anomaly_boards(stretched)
-    assert late["latest_interval"]["threshold"] == 20_000.0
+    assert late["latest_interval"]["threshold"] == 200_000.0
     assert all(r["horse"] != "1" for r in late["count_board"])
 
 

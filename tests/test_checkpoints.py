@@ -158,6 +158,78 @@ def test_resolve_post_prefers_sealed():
     assert post_iso
 
 
+def _open_snap(stamp: str, *, pool: float, odds12: float) -> OddsSnapshot:
+    return OddsSnapshot(
+        fetched_at=stamp,
+        date_id=573,
+        scene_num=3,
+        win={"1": 8.0, "12": odds12},
+        pla={"1": 2.4, "12": 1.4},
+        pool={"WIN": pool, "PLA": pool / 2},
+        lifecycle="LATE",
+        scene_status=1,
+    )
+
+
+def test_open_race_nodes_follow_latest_snapshot():
+    first = [
+        _open_snap("2026-12-23T18:50:00+08:00", pool=1_000_000, odds12=3.0),
+        _open_snap("2026-12-23T19:26:31+08:00", pool=1_200_000, odds12=3.0),
+    ]
+    later = first + [
+        _open_snap("2026-12-23T19:29:54+08:00", pool=1_260_000, odds12=2.9),
+    ]
+    before = build_checkpoint_board(first, late_window_sec=40 * 60)
+    after = build_checkpoint_board(later, late_window_sec=40 * 60)
+    assert before is not None and after is not None
+    assert before.anchor == "last_snapshot"
+    assert after.anchor == "last_snapshot"
+    assert before.sealed is False and after.sealed is False
+    t30_before = frame_by_label(before, "T-30")
+    t30_after = frame_by_label(after, "T-30")
+    assert t30_before is not None and t30_after is not None
+    assert t30_before.t != t30_after.t
+    assert t30_before.target_t.startswith("2026-12-23T18:56:31")
+    assert t30_after.target_t.startswith("2026-12-23T18:59:54")
+    assert t30_after.t == t30_after.target_t or t30_after.sample_method == "nearest"
+
+
+def test_sealed_post_time_freezes_after_later_stagnant_frames():
+    snaps = [
+        _snap(2.0, pool=3_000_000, win={"1": 5.0, "2": 4.0}, lifecycle="AT_POST", scene_status=5),
+        _snap(1.0, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
+        _snap(0.4, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
+        _snap(0.3, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
+        _snap(0.2, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
+    ]
+    first_board = build_checkpoint_board(snaps, late_window_sec=40 * 60)
+    assert first_board is not None
+    assert first_board.sealed is True
+    assert first_board.anchor == "sealed"
+    frozen_post = first_board.post_time
+    frozen_t30 = frame_by_label(first_board, "T-30")
+    assert frozen_t30 is not None
+    later = snaps + [
+        _snap(0.1, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
+        _snap(0.0, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="SEALED", scene_status=5),
+    ]
+    # A later official SEALED frame becomes the freeze point; extra stagnant
+    # AT_POST frames before that must not keep sliding the axis.
+    stagnant_only = snaps + [
+        _snap(0.1, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
+    ]
+    frozen_board = build_checkpoint_board(stagnant_only, late_window_sec=40 * 60)
+    assert frozen_board is not None
+    assert frozen_board.post_time == frozen_post
+    t30 = frame_by_label(frozen_board, "T-30")
+    assert t30 is not None
+    assert t30.t == frozen_t30.t
+    sealed_board = build_checkpoint_board(later, late_window_sec=40 * 60)
+    assert sealed_board is not None
+    assert sealed_board.anchor == "sealed"
+    assert sealed_board.post_time == later[-1].fetched_at
+
+
 def test_checkpoint_store_roundtrip(tmp_path):
     store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
     for s in _series_snaps():

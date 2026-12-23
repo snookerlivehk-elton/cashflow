@@ -34,8 +34,8 @@ MAX_SHORT_INTERVAL_SEC = 12 * 60
 
 # Nominal poll gap (seconds) → absolute ΔWIN+ΔPLA threshold.
 NOMINAL_THRESHOLDS: dict[float, float] = {
-    300.0: 10_000.0,  # 5 min, before T-120
-    120.0: 25_000.0,  # 2 min, T-120 to T-30
+    300.0: 100_000.0,  # 5 min, before T-120
+    120.0: 100_000.0,  # 2 min, T-120 to T-30
     15.0: 20_000.0,  # T-30 to T-15
     10.0: 25_000.0,  # T-15 to T-5
     5.0: 30_000.0,  # T-5 to T-3
