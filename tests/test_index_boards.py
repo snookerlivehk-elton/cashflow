@@ -152,6 +152,59 @@ def test_stats_use_frozen_cumulative_scores_and_positive_top6_counts():
     assert abs(stats["3"]["cum_score"] - (-0.2)) < 1e-12
     assert stats["1"]["pick_count"] >= 1
     assert payload["shorten"]["top6"] == ["1"]
+    board_score = next(row["score"] for row in payload["shorten"]["leaderboard"] if row["horse"] == "1")
+    assert abs(stats["1"]["cum_score"] - board_score) < 1e-12
+    # Summing the sampled scores would not equal the freeze score.
+    assert abs(stats["1"]["cum_score"] - 0.5) > 1e-6
+
+
+def test_pick_counts_skip_frames_closer_than_25_seconds():
+    snaps = [
+        _snap("2026-12-23T18:00:00+08:00", win={"1": 10.0, "2": 10.0, "3": 10.0}),
+        _snap("2026-12-23T18:00:05+08:00", win={"1": 8.0, "2": 10.0, "3": 10.0}),
+        _snap("2026-12-23T18:00:10+08:00", win={"1": 8.0, "2": 10.0, "3": 10.0}),
+        _snap("2026-12-23T18:00:15+08:00", win={"1": 8.0, "2": 10.0, "3": 10.0}),
+        _snap("2026-12-23T18:00:20+08:00", win={"1": 8.0, "2": 10.0, "3": 10.0}),
+        _snap("2026-12-23T18:00:25+08:00", win={"1": 8.0, "2": 10.0, "3": 10.0}),
+        _snap("2026-12-23T18:00:30+08:00", win={"1": 8.0, "2": 10.0, "3": 10.0}),
+    ]
+    assert sample_indexes(snaps) == [0, 5]
+    payload = build_index_boards(snaps)
+    stats = {row["horse"]: row for row in payload["shorten"]["stats"]}
+    assert payload["shorten"]["sampled_frames"] == 2
+    assert payload["shorten"]["scoring_snapshot_count"] == 7
+    # Horse 1 is positive only on the 25-second sample, not on the skipped dense frames.
+    assert stats["1"]["pick_count"] == 1
+    assert abs(stats["1"]["cum_score"] - 0.2) < 1e-12
+
+
+def test_zero_cum_score_stats_stay_unranked_at_bottom_even_with_prior_picks():
+    snaps = [
+        _snap(
+            "2026-12-23T18:00:00+08:00",
+            win={"1": 4.0, "2": 4.0, "3": 4.0},
+            pla={"1": 2.0, "2": 2.0, "3": 2.0},
+        ),
+        _snap(
+            "2026-12-23T18:00:30+08:00",
+            win={"1": 4.0, "2": 4.0, "3": 4.0},
+            pla={"1": 1.4, "2": 2.0, "3": 2.0},
+        ),
+        _snap(
+            "2026-12-23T18:01:00+08:00",
+            win={"1": 4.0, "2": 4.0, "3": 4.0},
+            pla={"1": 2.0, "2": 2.0, "3": 2.0},
+        ),
+    ]
+    payload = build_index_boards(snaps)
+    rows = payload["gap_widen"]["stats"]
+    assert payload["gap_widen"]["top6"] == []
+    assert all(row["cum_score"] == 0 for row in rows)
+    assert all(row["rank"] is None for row in rows)
+    # Horse 1 was in the positive top 6 at 18:00:30, then returned to 0.
+    horse1 = next(row for row in rows if row["horse"] == "1")
+    assert horse1["pick_count"] >= 1
+    assert rows[-1]["rank"] is None
 
 
 def test_boards_freeze_at_first_seal_and_ignore_later_frames():

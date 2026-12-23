@@ -47,7 +47,8 @@ SHORTEN_HINT_ZH = (
     "高於第一幀按幅度扣分，分數為負。"
     "中間某一段賠率回升，只要現在仍低於第一幀，累計仍算縮短。"
     "排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。"
-    "統計用這套累計分數，並計入選正分前 6 的次數。封盤後凍結。"
+    "統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。"
+    "正分前 6 次數只計間隔至少 25 秒的抽幀。0 分馬留在統計表底，不給名次。封盤後凍結。"
     + HIT_RATE_NOTE_ZH
 )
 
@@ -60,7 +61,8 @@ GAP_HINT_ZH = (
     "分數只在累計差距比第一幀擴大時給出，等於擴大的幅度。"
     "不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。"
     "排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。"
-    "統計用這套累計分數，並計入選正分前 6 的次數。封盤後凍結。"
+    "統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。"
+    "正分前 6 次數只計間隔至少 25 秒的抽幀。0 分馬留在統計表底，不給名次。封盤後凍結。"
     + HIT_RATE_NOTE_ZH
 )
 
@@ -266,6 +268,7 @@ def _empty_board(
         "stats": [],
         "sampled_frames": 0,
         "scored_frames": 0,
+        "scoring_snapshot_count": 0,
         "hint_zh": hint,
     }
 
@@ -285,24 +288,21 @@ def _stats_rows(
                 "cum_score": float(frozen_scores.get(horse, 0.0)),
             }
         )
-    rows.sort(
+    scored_rows = [row for row in rows if not is_zero_score(row["cum_score"])]
+    zero_rows = [row for row in rows if is_zero_score(row["cum_score"])]
+    scored_rows.sort(
         key=lambda row: (
             -float(row["cum_score"]),
             -int(row["pick_count"]),
             horse_sort_key(row["horse"]),
         )
     )
-    rank_n = 0
-    for row in rows:
-        if is_zero_score(row["cum_score"]) and int(row["pick_count"]) == 0:
-            row["rank"] = None
-        else:
-            rank_n += 1
-            row["rank"] = rank_n
-    ranked_rows = [row for row in rows if row["rank"] is not None]
-    zero_rows = [row for row in rows if row["rank"] is None]
+    for i, row in enumerate(scored_rows, start=1):
+        row["rank"] = i
     zero_rows.sort(key=lambda row: horse_sort_key(row["horse"]))
-    return ranked_rows + zero_rows
+    for row in zero_rows:
+        row["rank"] = None
+    return scored_rows + zero_rows
 
 
 def _score_against_first(
@@ -372,6 +372,7 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
             "stats": [],
             "sampled_frames": 0,
             "scored_frames": 0,
+            "scoring_snapshot_count": 0,
             "hint_zh": SHORTEN_HINT_ZH,
         }
         gap_board = {
@@ -390,6 +391,7 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
             "stats": [],
             "sampled_frames": 0,
             "scored_frames": 0,
+            "scoring_snapshot_count": 0,
             "hint_zh": GAP_HINT_ZH,
         }
 
@@ -414,9 +416,11 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
     shorten_board["stats"] = _stats_rows(shorten_counts, shorten_scores_now, field)
     shorten_board["sampled_frames"] = len(sampled)
     shorten_board["scored_frames"] = shorten_scored
+    shorten_board["scoring_snapshot_count"] = len(snaps)
     gap_board["stats"] = _stats_rows(gap_counts, gap_scores_now, field)
     gap_board["sampled_frames"] = len(sampled)
     gap_board["scored_frames"] = gap_scored
+    gap_board["scoring_snapshot_count"] = len(snaps)
 
     return {
         "scene_num": scene_num,
