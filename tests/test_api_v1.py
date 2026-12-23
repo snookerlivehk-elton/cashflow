@@ -192,6 +192,18 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert "封盤" in (points.get("hint_zh") or "")
         assert "密封" not in (points.get("hint_zh") or "")
 
+        conn.request("GET", "/api/v1/index-boards?scene=5")
+        boards = json.loads(conn.getresponse().read())
+        assert boards["api_version"] == "v1"
+        assert boards["is_reference"] is True
+        assert boards["replaces_latest_interval_rank"] is False
+        assert boards["baseline"] == "first_frame"
+        assert isinstance(boards["shorten"]["leaderboard"], list)
+        assert isinstance(boards["gap_widen"]["leaderboard"], list)
+        assert "封盤" in (boards["shorten"].get("hint_zh") or "")
+        assert "密封" not in (boards["shorten"].get("hint_zh") or "")
+        assert "密封" not in (boards["gap_widen"].get("hint_zh") or "")
+
         conn.request("GET", "/api/v1/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
         assert replay["api_version"] == "v1"
@@ -296,11 +308,14 @@ def test_j18_docs_cover_anomaly_pull():
     )
     assert "/api/v1/anomalies" in text
     assert "/api/v1/rank-points" in text
+    assert "/api/v1/index-boards" in text
     assert "count_board" in text
     assert "live_board" in text
     assert "突发流入次数" in text
     assert "即时流入异常" in text
     assert "累计分数" in text
+    assert "赔率缩短" in text
+    assert "位置钱追上来" in text
     assert "100000" in text
     assert "封盤" in text
     assert "密封" not in text

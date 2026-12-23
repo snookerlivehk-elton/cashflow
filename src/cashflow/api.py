@@ -301,6 +301,21 @@ def wrap_rank_points(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def wrap_index_boards(payload: dict[str, Any]) -> dict[str, Any]:
+    sealed = (
+        payload.get("frozen") is True
+        or payload.get("race_state") == "sealed"
+        or payload.get("lifecycle") == "SEALED"
+    )
+    return {
+        "api_version": API_VERSION,
+        "ranking": ranking_meta(),
+        **payload,
+        "sealed": sealed,
+        "sealed_zh": payload.get("sealed_zh") or (SEALED_ZH if sealed else None),
+    }
+
+
 def wrap_anomalies(payload: dict[str, Any]) -> dict[str, Any]:
     sealed = payload.get("race_state") == "sealed" or payload.get("lifecycle") == "SEALED"
     return {

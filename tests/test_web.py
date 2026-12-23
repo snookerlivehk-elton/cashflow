@@ -176,6 +176,14 @@ def test_http_endpoints(tmp_path):
         assert "第 1 名 8 分" in html
         assert "/api/anomalies" in html
         assert "/api/rank-points" in html
+        assert "賠率縮短" in html
+        assert "位置錢追上來" in html
+        assert "歷史賠率縮短" in html
+        assert "歷史位置錢追上來" in html
+        assert "/api/index-boards" in html
+        assert "入圍率要有名次才能算" in html
+        assert "赔率缩短" not in html
+        assert "位置钱追上来" not in html
         assert "countPanel" in html
         assert "curvePanel" in html
         assert "checkpointPanel" in html

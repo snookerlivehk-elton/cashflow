@@ -23,6 +23,7 @@ from .api import (
     wrap_curves,
     wrap_history,
     wrap_anomalies,
+    wrap_index_boards,
     wrap_leaderboard,
     wrap_rank_points,
     wrap_ops,
@@ -43,6 +44,7 @@ from .leaderboard import (
     looks_sealed,
     race_state_for,
 )
+from .index_boards import build_index_boards
 from .rank_points import build_interval_rank_points
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
@@ -258,6 +260,12 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   footer { margin-top: 1rem; font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
   .mono { font-variant-numeric: tabular-nums; }
+  tr.top6 td { background: rgba(61, 154, 106, 0.12); }
+  .top6-tag { color: var(--accent); font-size: 0.72rem; font-weight: 700; }
+  .index-split { display: grid; gap: 1rem; }
+  @media (min-width: 860px) {
+    .index-split { grid-template-columns: 1fr 1fr; }
+  }
 </style>
 </head>
 <body>
@@ -291,6 +299,24 @@ PAGE_HTML = """<!DOCTYPE html>
       <p class="hint help">顯示各馬<strong>累計分數</strong>，參考用，不取代最新區間排名。時間窗由<strong>本場第一幀</strong>起，到第一幀<strong>封盤</strong>為止；只計終點不晚於第一幀封盤、且獨贏池、位置池、獨贏賠率或位置賠率有變的相鄰間隔。排名規則：每一段可用間隔按 <strong>ΔWIN＋ΔPLA</strong> 排全場名次，第 1 名 8 分直到第 8 名 1 分，第 9 名及之後 0 分，再把各段分數加總；分數高的在前。金額相同時馬號小的排前，名次不並列。封盤後榜凍結在封盤前累計。</p>
       <div class="cp-meta" id="rankPointsMeta"></div>
       <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
+    </section>
+    <section class="panel" id="indexShortenPanel">
+      <h2>賠率縮短（參考）</h2>
+      <p class="hint help">顯示各馬相對<strong>本場第一幀</strong>的獨贏縮短分數，參考用，不取代最新區間排名。時間窗由本場第一幀累計到當下；<strong>封盤</strong>後凍結在第一幀封盤。比較基準不是上一幀，也不是 25 秒前。排名規則：比值＝現在獨贏／第一幀獨贏，只留兩幀獨贏都大於 1 的馬；分數＝1－比值。現在獨贏低於第一幀才得正分。等於第一幀得 0 分，不入正分榜，可列在表底，不給名次。高於第一幀按幅度扣分。中間某一段賠率回升，只要現在仍低於第一幀，累計仍算縮短。按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。正分前 6 次數只計間隔至少 25 秒的抽幀，不逐幀累加。0 分馬留在統計表底，不給名次。入圍率要有名次才能算。快照沒有賽果名次，頁面也沒有賽果來源，所以這裡只統計累計分數和入選正分前 6 的次數。</p>
+      <div class="cp-meta" id="indexShortenMeta"></div>
+      <div class="index-split">
+        <div id="indexShortenBoard"><p class="empty">載入中…</p></div>
+        <div id="indexShortenStats"><p class="empty">載入中…</p></div>
+      </div>
+    </section>
+    <section class="panel" id="indexGapPanel">
+      <h2>位置錢追上來（參考）</h2>
+      <p class="hint help">顯示各馬相對<strong>本場第一幀</strong>的位置占比與獨贏占比差距，參考用，不取代最新區間排名。時間窗由本場第一幀累計到當下；<strong>封盤</strong>後凍結在第一幀封盤。比較基準不是上一幀，也不是相鄰兩幀的差距增量。排名規則：兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 的不進占比；累計差距＝位置占比－獨贏占比。差距比第一幀擴大才得分。不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。正分前 6 次數只計間隔至少 25 秒的抽幀，不逐幀累加。0 分馬留在統計表底，不給名次。入圍率要有名次才能算。快照沒有賽果名次，頁面也沒有賽果來源，所以這裡只統計累計分數和入選正分前 6 的次數。</p>
+      <div class="cp-meta" id="indexGapMeta"></div>
+      <div class="index-split">
+        <div id="indexGapBoard"><p class="empty">載入中…</p></div>
+        <div id="indexGapStats"><p class="empty">載入中…</p></div>
+      </div>
     </section>
     <section class="panel" id="rankCurvePanel">
       <h2>區間排名曲線</h2>
@@ -373,6 +399,24 @@ PAGE_HTML = """<!DOCTYPE html>
       <p class="hint">參考用，不是歷史主排名。計分與臨場累計分數參考相同：可用相鄰間隔按名次給分後加總，封盤後凍結在封盤前累計。</p>
       <div class="cp-meta" id="histRankPointsMeta"></div>
       <div id="histRankPointsBoard"><p class="empty">選擇賽馬日與場次</p></div>
+    </section>
+    <section class="panel" id="histIndexShortenPanel">
+      <h2>歷史賠率縮短（參考）</h2>
+      <p class="hint">參考用，不是歷史主排名。公式與臨場賠率縮短相同：對第一幀累計，沒變 0 分不入正分榜，上升扣分，封盤後凍結。入圍率要有名次才能算。</p>
+      <div class="cp-meta" id="histIndexShortenMeta"></div>
+      <div class="index-split">
+        <div id="histIndexShortenBoard"><p class="empty">選擇賽馬日與場次</p></div>
+        <div id="histIndexShortenStats"><p class="empty">選擇賽馬日與場次</p></div>
+      </div>
+    </section>
+    <section class="panel" id="histIndexGapPanel">
+      <h2>歷史位置錢追上來（參考）</h2>
+      <p class="hint">參考用，不是歷史主排名。公式與臨場位置錢追上來相同：對第一幀累計，差距擴大才得分，不變或縮小都是 0 分不扣分，封盤後凍結。入圍率要有名次才能算。</p>
+      <div class="cp-meta" id="histIndexGapMeta"></div>
+      <div class="index-split">
+        <div id="histIndexGapBoard"><p class="empty">選擇賽馬日與場次</p></div>
+        <div id="histIndexGapStats"><p class="empty">選擇賽馬日與場次</p></div>
+      </div>
     </section>
     <section class="panel">
       <h2>歷史檢查點區間資金／排名</h2>
@@ -942,6 +986,12 @@ function clearLiveSceneView() {
   if ($('liveAnomalyBoard')) $('liveAnomalyBoard').innerHTML = '';
   if ($('rankPointsBoard')) $('rankPointsBoard').innerHTML = '<p class="empty">載入中…</p>';
   if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
+  if ($('indexShortenBoard')) $('indexShortenBoard').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('indexShortenStats')) $('indexShortenStats').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('indexShortenMeta')) $('indexShortenMeta').textContent = '';
+  if ($('indexGapBoard')) $('indexGapBoard').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('indexGapStats')) $('indexGapStats').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('indexGapMeta')) $('indexGapMeta').textContent = '';
   if ($('cpBoard')) $('cpBoard').innerHTML = '<p class="empty">載入中…</p>';
   if ($('cpTabs')) $('cpTabs').innerHTML = '';
   if ($('cpMeta')) $('cpMeta').textContent = '';
@@ -1098,6 +1148,115 @@ async function loadRankPoints(seq, scene) {
     if (!liveLoadCurrent(seq, scene)) return;
     $('rankPointsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
+  }
+}
+
+function fmtRatio(n) {
+  if (n == null || Number.isNaN(Number(n))) return '—';
+  return Number(n).toFixed(4);
+}
+function fmtScore(n) {
+  if (n == null || Number.isNaN(Number(n))) return '—';
+  return Number(n).toFixed(4);
+}
+
+function renderIndexRank(boardId, rows, showRatio) {
+  const box = $(boardId);
+  if (!box) return;
+  if (!rows || !rows.length) {
+    box.innerHTML = '<p class="empty">尚無累計分數</p>';
+    return;
+  }
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>分數</th>'
+    + (showRatio ? '<th>比值</th>' : '')
+    + '<th>前6</th><th>獨贏</th></tr></thead><tbody>';
+  rows.forEach((e) => {
+    html += '<tr class="' + (e.in_top6 ? 'top6' : '') + '"><td>'
+      + (e.rank == null ? '—' : e.rank) + '</td><td>' + e.horse
+      + '</td><td class="mono">' + fmtScore(e.score) + '</td>'
+      + (showRatio ? ('<td class="mono">' + fmtRatio(e.ratio) + '</td>') : '')
+      + '<td>' + (e.in_top6 ? '<span class="top6-tag">前6</span>' : '')
+      + '</td><td>' + fmtOdds(e.odds_win) + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  box.innerHTML = html;
+}
+
+function renderIndexStats(statsId, rows) {
+  const box = $(statsId);
+  if (!box) return;
+  if (!rows || !rows.length) {
+    box.innerHTML = '<p class="empty">尚無累計分數</p>';
+    return;
+  }
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>累計分數</th><th>正分前6次數</th></tr></thead><tbody>';
+  rows.forEach((e) => {
+    html += '<tr><td>' + (e.rank == null ? '—' : e.rank) + '</td><td>' + e.horse
+      + '</td><td class="mono">' + fmtScore(e.cum_score) + '</td><td class="mono">'
+      + (e.pick_count != null ? e.pick_count : '—') + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  box.innerHTML = html;
+}
+
+function renderIndexBoard(metaId, boardId, statsId, block, data, valueKey, valueLabel) {
+  const meta = $(metaId);
+  if (meta) {
+    if (!data || !block) {
+      meta.textContent = '';
+    } else {
+      const frozen = data.frozen ? ' · 已封盤，已凍結' : '';
+      const firstAt = block.first_at ? (' · 第一幀 ' + shortTime(block.first_at)) : '';
+      const nowAt = block.now_at ? ('現在 ' + shortTime(block.now_at)) : '';
+      meta.textContent = '參考 · ' + nowAt + firstAt
+        + ' · 抽幀 ' + (block.sampled_frames || 0) + '/' + (block.scoring_snapshot_count || data.scoring_snapshot_count || 0)
+        + '（間隔至少 25 秒）'
+        + frozen + ' · 入圍率要有名次才能算';
+    }
+  }
+  if (!block || block.empty) {
+    const reason = (block && block.empty_reason)
+      ? block.empty_reason
+      : '尚無累計分數';
+    if ($(boardId)) $(boardId).innerHTML = '<p class="empty">' + reason + '</p>';
+  } else {
+    renderIndexRank(boardId, block.leaderboard || [], valueKey === 'ratio');
+  }
+  renderIndexStats(statsId, (block && block.stats) || []);
+}
+
+function renderIndexBoards(data, hist) {
+  const shorten = data && data.shorten;
+  const gap = data && data.gap_widen;
+  renderIndexBoard(
+    hist ? 'histIndexShortenMeta' : 'indexShortenMeta',
+    hist ? 'histIndexShortenBoard' : 'indexShortenBoard',
+    hist ? 'histIndexShortenStats' : 'indexShortenStats',
+    shorten, data, 'ratio', '比值'
+  );
+  renderIndexBoard(
+    hist ? 'histIndexGapMeta' : 'indexGapMeta',
+    hist ? 'histIndexGapBoard' : 'indexGapBoard',
+    hist ? 'histIndexGapStats' : 'indexGapStats',
+    gap, data, 'score', '分數'
+  );
+}
+
+async function loadIndexBoards(seq, scene) {
+  seq = seq == null ? state.loadSeq : seq;
+  scene = scene == null ? state.scene : scene;
+  try {
+    const res = await fetch('/api/index-boards?scene=' + encodeURIComponent(scene));
+    const data = await res.json();
+    if (!liveLoadCurrent(seq, scene)) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    renderIndexBoards(data, false);
+  } catch (e) {
+    if (!liveLoadCurrent(seq, scene)) return;
+    if ($('indexShortenBoard')) $('indexShortenBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+    if ($('indexGapBoard')) $('indexGapBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+    if ($('indexShortenMeta')) $('indexShortenMeta').textContent = '';
+    if ($('indexGapMeta')) $('indexGapMeta').textContent = '';
   }
 }
 
@@ -1532,6 +1691,7 @@ async function load(live, opts) {
     render(data);
     if (!opts.light) {
       await loadRankPoints(seq, scene);
+      await loadIndexBoards(seq, scene);
       await loadAnomalies(seq, scene);
       await loadCurve(seq, scene);
       await loadCheckpoints(seq, scene);
@@ -1540,6 +1700,7 @@ async function load(live, opts) {
       // Keep checkpoint nodes on the latest live sample while the race is open.
       loadCheckpoints(seq, scene);
       loadRankPoints(seq, scene);
+      loadIndexBoards(seq, scene);
       if (Date.now() - (state.secondaryAt || 0) > 8000) {
         state.secondaryAt = Date.now();
         loadAnomalies(seq, scene);
@@ -1783,6 +1944,19 @@ async function loadHistScene() {
   } catch (e) {
     $('histRankPointsBoard').innerHTML = '<p class="empty">尚無累計分數</p>';
     if ($('histRankPointsMeta')) $('histRankPointsMeta').textContent = '';
+  }
+  try {
+    const ires = await fetch(
+      '/api/index-boards?scene=' + encodeURIComponent(scene)
+      + '&date_id=' + encodeURIComponent(dateId)
+    );
+    const idata = await ires.json();
+    if (!ires.ok) throw new Error(idata.error || ires.statusText);
+    renderIndexBoards(idata, true);
+  } catch (e) {
+    renderIndexBoards(null, true);
+    if ($('histIndexShortenBoard')) $('histIndexShortenBoard').innerHTML = '<p class="empty">尚無賠率縮短</p>';
+    if ($('histIndexGapBoard')) $('histIndexGapBoard').innerHTML = '<p class="empty">尚無位置錢追上來</p>';
   }
   try {
     const ares = await fetch(
@@ -2031,6 +2205,25 @@ def leaderboard_payload(
     out = board.to_dict()
     out["snapshot_count"] = len(snaps)
     return _enrich_refresh_meta(out, snaps, **enrich_kw)
+
+
+def index_boards_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+) -> dict[str, Any]:
+    """賠率縮短 and 位置錢追上來 reference boards. Does not replace live rank."""
+    snaps = store.load_scene(scene, date_id=date_id)
+    if date_id is None and snaps and snaps[-1].date_id is not None:
+        latest_date = snaps[-1].date_id
+        snaps = [s for s in snaps if s.date_id == latest_date]
+    payload = build_index_boards(snaps)
+    if payload.get("scene_num") is None:
+        payload["scene_num"] = scene
+    if payload.get("date_id") is None and date_id is not None:
+        payload["date_id"] = date_id
+    return payload
 
 
 def rank_points_payload(
@@ -2533,6 +2726,24 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         ),
                     )
                     return
+                if path == "/api/v1/index-boards":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_index_boards(
+                            index_boards_payload(
+                                state.store,
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
+                        ),
+                    )
+                    return
                 if path == "/api/v1/anomalies":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -2643,6 +2854,20 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._json(
                     200,
                     anomalies_payload(
+                        state.store, scene=scene, date_id=request_date_id(state, date_id)
+                    ),
+                )
+                return
+            if path == "/api/index-boards":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(
+                    200,
+                    index_boards_payload(
                         state.store, scene=scene, date_id=request_date_id(state, date_id)
                     ),
                 )
