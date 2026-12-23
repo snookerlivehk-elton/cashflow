@@ -156,7 +156,10 @@ def test_http_endpoints(tmp_path):
         assert "即時流入異常" in html
         assert "參考用" in html
         assert "累計資金參考" in html
+        assert "累計分數參考" in html
+        assert "歷史累計分數參考" in html
         assert "/api/anomalies" in html
+        assert "/api/rank-points" in html
 
         conn.request("GET", "/api/anomalies?scene=5")
         anomalies = json.loads(conn.getresponse().read())

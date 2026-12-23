@@ -57,6 +57,7 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
+| `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
 | `GET /api/history` | Retained ~15 race days + per-scene curve/checkpoint flags |
@@ -240,6 +241,12 @@ cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --jso
 
 UI: live top board is the latest adjacent-snapshot interval; after 封盤 it freezes on the last interval before 封盤. **檢查點區間資金／排名** tabs stay for T-30…封盤 replay (SEALED shown as **封盤**). Cumulative boards remain as reference.
 
+### 累計分數參考
+
+Reference board only. It does not replace **最新區間排名**, and it does not change sudden-inflow thresholds or `PLA_SCORE_WEIGHT`.
+
+From the first snapshot of the scene, every usable adjacent interval is ranked by the current ΔWIN+ΔPLA score. Rank 1 gets 8 points, rank 2 gets 7, … rank 8 gets 1, rank 9 and after get 0. Equal amounts rank the smaller horse number first; ranks are not shared. An interval counts only when its end is not later than the first 封盤 frame, and only when WIN pool, PLA pool, WIN odds, or PLA odds changed. After 封盤 the board stays at the pre-seal totals. Live and history pages both show this board, labelled **參考**.
+
 ### 突發流入次數 / 即時流入異常
 
 Reference boards only. Computed from **raw** adjacent snapshots for every horse (not the interval rank boards, downsampled curves, or interpolated checkpoints). Ranking is **event count**, not cumulative ΔWIN+ΔPLA.
@@ -266,6 +273,7 @@ src/cashflow/
   attribution.py       # WIN/PLA implied share → ΔI
   ranking.py           # PLA_SCORE_WEIGHT=1.0 (backup 0.5 comment only)
   anomalies.py         # sudden-inflow count + live jump boards from raw snaps
+  rank_points.py       # adjacent-interval rank points (reference board)
   leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1

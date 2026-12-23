@@ -42,6 +42,7 @@ from .leaderboard import (
     looks_sealed,
     race_state_for,
 )
+from .rank_points import build_interval_rank_points
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .poller import Poller, PollerConfig
@@ -272,6 +273,12 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
+    <section class="panel" id="rankPointsPanel">
+      <h2>累計分數參考</h2>
+      <p class="hint">參考用，不取代最新區間排名。由本場第一幀起，每一段可用相鄰快照間隔按 ΔWIN＋ΔPLA 排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。金額相同時馬號小的排前，名次不並列。只計終點不晚於第一幀封盤的間隔。獨贏池、位置池、獨贏賠率、位置賠率都沒變的間隔不計分。封盤後榜凍結在封盤前累計。</p>
+      <div class="cp-meta" id="rankPointsMeta"></div>
+      <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
+    </section>
     <section class="panel" id="rankCurvePanel">
       <h2>區間排名曲線</h2>
       <p class="hint">橫軸是節點 T-30…T-1／封盤，縱軸是該區間名次，第 1 名在頂。點上的金額是該區間合計，用來分辨名次跳動是否只是很少錢。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。</p>
@@ -347,6 +354,12 @@ PAGE_HTML = """<!DOCTYPE html>
       <canvas id="histRankCurveCanvas" width="900" height="260"></canvas>
       <div class="legend" id="histRankCurveLegend"></div>
       <div id="histNodeReplayBoard"></div>
+    </section>
+    <section class="panel" id="histRankPointsPanel">
+      <h2>歷史累計分數參考</h2>
+      <p class="hint">參考用，不是歷史主排名。計分與臨場累計分數參考相同：可用相鄰間隔按名次給分後加總，封盤後凍結在封盤前累計。</p>
+      <div class="cp-meta" id="histRankPointsMeta"></div>
+      <div id="histRankPointsBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel">
       <h2>歷史檢查點區間資金／排名</h2>
@@ -914,6 +927,8 @@ function clearLiveSceneView() {
   $('flags').innerHTML = '';
   if ($('countBoard')) $('countBoard').innerHTML = '<p class="empty">載入中…</p>';
   if ($('liveAnomalyBoard')) $('liveAnomalyBoard').innerHTML = '';
+  if ($('rankPointsBoard')) $('rankPointsBoard').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
   if ($('cpBoard')) $('cpBoard').innerHTML = '<p class="empty">載入中…</p>';
   if ($('cpTabs')) $('cpTabs').innerHTML = '';
   if ($('cpMeta')) $('cpMeta').textContent = '';
@@ -1028,6 +1043,49 @@ function renderLiveAnomalies(rows) {
   });
   html += '</tbody></table>';
   box.innerHTML = html;
+}
+
+function renderRankPoints(boardId, metaId, data) {
+  const box = $(boardId);
+  const meta = $(metaId);
+  if (!box) return;
+  const rows = (data && Array.isArray(data.leaderboard)) ? data.leaderboard : [];
+  if (meta) {
+    if (!data) {
+      meta.textContent = '';
+    } else {
+      const frozen = data.frozen ? ' · 已封盤，分數已凍結' : '';
+      meta.textContent = '參考 · 可用間隔 ' + (data.usable_intervals || 0) + frozen;
+    }
+  }
+  if (!rows.length) {
+    box.innerHTML = '<p class="empty">尚無累計分數（需要可用間隔）</p>';
+    return;
+  }
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>累計分數</th><th>獨贏</th></tr></thead><tbody>';
+  rows.forEach((e) => {
+    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
+      + (e.points != null ? e.points : '—') + '</td><td>'
+      + fmtOdds(e.odds_win) + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  box.innerHTML = html;
+}
+
+async function loadRankPoints(seq, scene) {
+  seq = seq == null ? state.loadSeq : seq;
+  scene = scene == null ? state.scene : scene;
+  try {
+    const res = await fetch('/api/rank-points?scene=' + encodeURIComponent(scene));
+    const data = await res.json();
+    if (!liveLoadCurrent(seq, scene)) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    renderRankPoints('rankPointsBoard', 'rankPointsMeta', data);
+  } catch (e) {
+    if (!liveLoadCurrent(seq, scene)) return;
+    $('rankPointsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+    if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
+  }
 }
 
 async function loadAnomalies(seq, scene) {
@@ -1460,6 +1518,7 @@ async function load(live, opts) {
     if (!liveLoadCurrent(seq, scene)) return;
     render(data);
     if (!opts.light) {
+      await loadRankPoints(seq, scene);
       await loadAnomalies(seq, scene);
       await loadCurve(seq, scene);
       await loadCheckpoints(seq, scene);
@@ -1467,6 +1526,7 @@ async function load(live, opts) {
     } else {
       // Keep checkpoint nodes on the latest live sample while the race is open.
       loadCheckpoints(seq, scene);
+      loadRankPoints(seq, scene);
       if (Date.now() - (state.secondaryAt || 0) > 8000) {
         state.secondaryAt = Date.now();
         loadAnomalies(seq, scene);
@@ -1698,6 +1758,18 @@ async function loadHistScene() {
     $('histCpBoard').innerHTML = '<p class="empty">尚無檢查點</p>';
     renderRankCurvePicks(true, null);
     drawRankCurve('histRankCurveCanvas', 'histRankCurveLegend', null, null, []);
+  }
+  try {
+    const pres = await fetch(
+      '/api/rank-points?scene=' + encodeURIComponent(scene)
+      + '&date_id=' + encodeURIComponent(dateId)
+    );
+    const pdata = await pres.json();
+    if (!pres.ok) throw new Error(pdata.error || pres.statusText);
+    renderRankPoints('histRankPointsBoard', 'histRankPointsMeta', pdata);
+  } catch (e) {
+    $('histRankPointsBoard').innerHTML = '<p class="empty">尚無累計分數</p>';
+    if ($('histRankPointsMeta')) $('histRankPointsMeta').textContent = '';
   }
   try {
     const ares = await fetch(
@@ -1946,6 +2018,25 @@ def leaderboard_payload(
     out = board.to_dict()
     out["snapshot_count"] = len(snaps)
     return _enrich_refresh_meta(out, snaps, **enrich_kw)
+
+
+def rank_points_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+) -> dict[str, Any]:
+    """Adjacent-interval rank points. Reference only; does not replace live rank."""
+    snaps = store.load_scene(scene, date_id=date_id)
+    if date_id is None and snaps and snaps[-1].date_id is not None:
+        latest_date = snaps[-1].date_id
+        snaps = [s for s in snaps if s.date_id == latest_date]
+    payload = build_interval_rank_points(snaps)
+    if payload.get("scene_num") is None:
+        payload["scene_num"] = scene
+    if payload.get("date_id") is None and date_id is not None:
+        payload["date_id"] = date_id
+    return payload
 
 
 def anomalies_payload(
@@ -2521,6 +2612,20 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._json(
                     200,
                     anomalies_payload(
+                        state.store, scene=scene, date_id=request_date_id(state, date_id)
+                    ),
+                )
+                return
+            if path == "/api/rank-points":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(
+                    200,
+                    rank_points_payload(
                         state.store, scene=scene, date_id=request_date_id(state, date_id)
                     ),
                 )
