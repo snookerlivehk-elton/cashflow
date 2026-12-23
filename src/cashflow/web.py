@@ -42,8 +42,11 @@ from .leaderboard import (
     looks_sealed,
     race_state_for,
 )
+from .hypothetical_returns import POOLS, evaluate_hypothetical_returns
 from .index_boards import build_index_boards
 from .rank_points import build_interval_rank_points
+from .result_store import ResultStore, default_results_dir
+from .return_store import ReturnStore, default_returns_dir
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .poller import Poller, PollerConfig
@@ -252,6 +255,11 @@ PAGE_HTML = """<!DOCTYPE html>
   @media (min-width: 860px) {
     .index-split { grid-template-columns: 1fr 1fr; }
   }
+  .returns-tools {
+    display: flex; flex-wrap: wrap; gap: 0.65rem 1rem; align-items: end;
+    margin: 0.2rem 0 0.7rem;
+  }
+  .returns-tools select { min-width: 8rem; }
 </style>
 </head>
 <body>
@@ -362,6 +370,29 @@ PAGE_HTML = """<!DOCTYPE html>
 
   <section class="view" id="view-history" hidden>
     <p class="hint" id="histHint">保留約 15 個賽馬日的曲線與數字</p>
+    <section class="panel" id="histReturnsPanel">
+      <h2>假設投注回報</h2>
+      <p class="hint" id="histReturnsHint">獨立歷史列表，不寫進即時排行。落注名單用該場封盤時凍結的排名。正分才入選的榜只取正分馬。獨贏、位置：頭兩位各 $10。連贏、位置Q：頭三位兩兩組合，每注 $10。派彩用馬會官方金額。未中場次派彩 0、成本照計。沒有命中的已結算場次也計入回報率。淨回報和回報率可以是負數。取不到的場次標成未結算。每場每榜每池結算後寫入已存結果，歷史列表讀這份紀錄。</p>
+      <div class="returns-tools">
+        <label>彩池
+          <select id="histReturnsPool">
+            <option value="WIN" selected>獨贏</option>
+            <option value="PLACE">位置</option>
+            <option value="QUINELLA">連贏</option>
+            <option value="QUINELLA PLACE">位置Q</option>
+          </select>
+        </label>
+        <label>範圍
+          <select id="histReturnsScope">
+            <option value="all" selected>全部保留賽日</option>
+            <option value="day">目前賽日</option>
+          </select>
+        </label>
+      </div>
+      <div class="meta" id="histReturnsMeta"></div>
+      <div id="histReturnsBoard"><p class="empty">載入假設投注回報…</p></div>
+      <div id="histReturnsUnsettled"></div>
+    </section>
     <div class="day-nav" id="dayNav"></div>
     <div class="scene-nav" id="histSceneNav"></div>
     <div class="meta" id="histMeta"></div>
@@ -508,6 +539,8 @@ const state = {
   histCpLabel: null,
   histNodeReplayIndex: 0,
   histRankCurveHorses: null,
+  histReturnsPool: 'WIN',
+  histReturnsScope: 'all',
 };
 
 function qsParam(name) {
@@ -750,6 +783,12 @@ async function boot() {
     if (btn.getAttribute('data-reset')) resetRankCurveHorses(true);
     else if (btn.getAttribute('data-horse')) toggleRankCurveHorse(true, btn.getAttribute('data-horse'));
   });
+  if ($('histReturnsPool')) {
+    $('histReturnsPool').addEventListener('change', () => loadHypotheticalReturns());
+  }
+  if ($('histReturnsScope')) {
+    $('histReturnsScope').addEventListener('change', () => loadHypotheticalReturns());
+  }
 
   const page = qsParam('page') || 'live';
   if (page === 'history' || page === 'ops') setPage(page);
@@ -1810,6 +1849,100 @@ function render(data) {
   if (boardBox) boardBox.innerHTML = html;
 }
 
+function fmtMoney(n) {
+  if (n == null || Number.isNaN(Number(n))) return '—';
+  return Number(n).toLocaleString('en-HK', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+}
+function fmtRate(n) {
+  if (n == null || Number.isNaN(Number(n))) return '—';
+  return (Number(n) * 100).toFixed(1) + '%';
+}
+
+function renderHypotheticalReturns(data) {
+  const board = $('histReturnsBoard');
+  const meta = $('histReturnsMeta');
+  const unsettledBox = $('histReturnsUnsettled');
+  if (!board) return;
+  if (!data) {
+    board.innerHTML = '<p class="empty">尚無假設投注回報</p>';
+    if (meta) meta.innerHTML = '';
+    if (unsettledBox) unsettledBox.innerHTML = '';
+    return;
+  }
+  if (data.hint_zh && $('histReturnsHint')) $('histReturnsHint').textContent = data.hint_zh;
+  const meetings = data.meetings || [];
+  const bits = [
+    '<span>彩池 <strong>' + (data.pool_zh || data.pool || '—') + '</strong></span>',
+    '<span>每注 <strong>$' + (data.unit_stake || 10) + '</strong></span>',
+    '<span>未結算場次 <strong>' + (data.n_unsettled || 0) + '</strong></span>',
+  ];
+  meetings.forEach((m) => {
+    bits.push(
+      '<span>日 ' + m.date_id
+      + (m.race_date ? ' · ' + m.race_date : '')
+      + (m.venue_zh ? ' · ' + m.venue_zh : '')
+      + ' · 已結算 ' + (m.settled_races || 0)
+      + ' · 未結算 ' + (m.unsettled_races || 0)
+      + '</span>'
+    );
+  });
+  if (meta) meta.innerHTML = bits.join('');
+  const rows = data.rows || [];
+  if (!rows.length) {
+    board.innerHTML = '<p class="empty">尚無假設投注回報</p>';
+  } else {
+    let html = '<table><thead><tr>'
+      + '<th>榜</th><th>場次</th><th>成本</th><th>派彩</th><th>淨回報</th>'
+      + '<th>回報率</th><th>中獎注數</th><th>有效場次</th></tr></thead><tbody>';
+    rows.forEach((row) => {
+      html += '<tr><td>' + (row.board_zh || row.board) + '</td>'
+        + '<td class="mono">' + (row.n_races ?? '—') + '</td>'
+        + '<td class="mono">' + fmtMoney(row.cost) + '</td>'
+        + '<td class="mono">' + fmtMoney(row.payout) + '</td>'
+        + '<td class="mono">' + fmtMoney(row.net) + '</td>'
+        + '<td class="mono">' + fmtRate(row.return_rate) + '</td>'
+        + '<td class="mono">' + (row.hits ?? '—') + '</td>'
+        + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    board.innerHTML = html;
+  }
+  const unsettled = data.unsettled || [];
+  if (!unsettledBox) return;
+  if (!unsettled.length) {
+    unsettledBox.innerHTML = '';
+    return;
+  }
+  unsettledBox.innerHTML = '<p class="hint">未結算：'
+    + unsettled.map((u) => '日 ' + u.date_id + ' 第 ' + u.scene_num + ' 場').join('、')
+    + '。取不到賽果或派彩的場次不編造。</p>';
+}
+
+async function loadHypotheticalReturns() {
+  const poolEl = $('histReturnsPool');
+  const scopeEl = $('histReturnsScope');
+  if (poolEl) state.histReturnsPool = poolEl.value || 'WIN';
+  if (scopeEl) state.histReturnsScope = scopeEl.value || 'all';
+  let url = '/api/hypothetical-returns?pool=' + encodeURIComponent(state.histReturnsPool);
+  if (state.histReturnsScope === 'day' && state.histDateId != null) {
+    url += '&date_id=' + encodeURIComponent(state.histDateId);
+  }
+  if ($('histReturnsBoard')) {
+    $('histReturnsBoard').innerHTML = '<p class="empty">載入假設投注回報…</p>';
+  }
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    renderHypotheticalReturns(data);
+  } catch (e) {
+    if ($('histReturnsBoard')) {
+      $('histReturnsBoard').innerHTML = '<p class="empty">假設投注回報載入失敗：'
+        + (e.message || e) + '</p>';
+    }
+  }
+}
+
 async function loadHistory() {
   $('histHint').textContent = '載入保留賽馬日…';
   try {
@@ -1823,6 +1956,7 @@ async function loadHistory() {
       $('histMeta').innerHTML = '';
       $('histCpBoard').innerHTML = '<p class="empty">尚無歷史資料</p>';
       drawCurve('histCurveCanvas', 'histCurveLegend', null, null);
+      await loadHypotheticalReturns();
       return;
     }
     if (state.histDateId == null || !(data.date_ids || []).includes(state.histDateId)) {
@@ -1862,6 +1996,7 @@ async function loadHistory() {
       sealed: s.sealed,
     })));
     await loadHistScene();
+    await loadHypotheticalReturns();
   } catch (e) {
     $('histHint').textContent = '歷史載入失敗：' + (e.message || e);
   }
@@ -2311,6 +2446,14 @@ def _default_checkpoint_dir(store_path: str) -> str:
     return str(Path(store_path).resolve().parent / "checkpoints")
 
 
+def _default_results_dir(store_path: str) -> str:
+    return str(default_results_dir(store_path))
+
+
+def _default_returns_dir(store_path: str) -> str:
+    return str(default_returns_dir(store_path))
+
+
 class AppState:
     def __init__(
         self,
@@ -2327,6 +2470,9 @@ class AppState:
         default_refresh_mode: str = "auto",
         curve_dir: str | None = None,
         checkpoint_dir: str | None = None,
+        results_dir: str | None = None,
+        returns_dir: str | None = None,
+        fetch_hkjc_results: bool = True,
         late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
         curve_max_points: int = DEFAULT_MAX_POINTS,
         curve_top_n: int = DEFAULT_TOP_HORSES,
@@ -2339,6 +2485,9 @@ class AppState:
         self.checkpoints = CheckpointBoardStore(
             checkpoint_dir or _default_checkpoint_dir(store_path)
         )
+        self.results = ResultStore(results_dir or default_results_dir(store_path))
+        self.returns = ReturnStore(returns_dir or default_returns_dir(store_path))
+        self.fetch_hkjc_results = bool(fetch_hkjc_results)
         self.scenes = scenes
         self.default_scene = default_scene
         self.window = window
@@ -2380,6 +2529,8 @@ class AppState:
             self.store,
             curve_dir=self.curves.directory,
             checkpoint_dir=self.checkpoints.directory,
+            results_dir=self.results.directory,
+            returns_dir=self.returns.directory,
             keep_race_days=self.retention_race_days,
         )
         self.last_retention = report.to_dict()
@@ -2864,6 +3015,39 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/history":
                 self._json(200, state.history_payload())
                 return
+            if path == "/api/hypothetical-returns":
+                pool = (qs.get("pool") or ["WIN"])[0]
+                if pool not in POOLS:
+                    self._json(400, {"error": "invalid pool"})
+                    return
+                try:
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid date_id"})
+                    return
+                fetch_flag = (qs.get("fetch") or [None])[0]
+                fetch = state.fetch_hkjc_results
+                if fetch_flag is not None:
+                    fetch = str(fetch_flag).strip().lower() not in {"0", "false", "off", "no"}
+                force = str((qs.get("force") or ["0"])[0]).strip().lower() in {
+                    "1",
+                    "true",
+                    "yes",
+                    "on",
+                }
+                self._json(
+                    200,
+                    evaluate_hypothetical_returns(
+                        state.store,
+                        state.results,
+                        state.returns,
+                        pool=pool,
+                        date_id=date_id,
+                        fetch=fetch,
+                        force_fetch=force,
+                    ),
+                )
+                return
             if path == "/api/ops":
                 try:
                     date_id = self._optional_date_id(qs)
@@ -2964,6 +3148,9 @@ def build_state_from_env() -> AppState:
         curve_dir=os.environ.get("CURVE_DIR") or _default_curve_dir(store_path),
         checkpoint_dir=os.environ.get("CHECKPOINT_DIR")
         or _default_checkpoint_dir(store_path),
+        results_dir=os.environ.get("RESULTS_DIR") or _default_results_dir(store_path),
+        returns_dir=os.environ.get("RETURNS_DIR") or _default_returns_dir(store_path),
+        fetch_hkjc_results=_env_bool("FETCH_HKJC_RESULTS", True),
         late_window_sec=float(
             os.environ.get("LATE_WINDOW_SEC", str(DEFAULT_LATE_WINDOW_SEC))
         ),

@@ -165,6 +165,13 @@ def test_http_endpoints(tmp_path):
         assert "歷史賠率縮短" in html
         assert "歷史位置錢追上來" in html
         assert "/api/index-boards" in html
+        assert "假設投注回報" in html
+        assert "歷史累計分數參考" in html
+        live_html_chk = html[html.find('id="view-live"') : html.find('id="view-history"')]
+        hist_html_chk = html[html.find('id="view-history"') : html.find('id="view-ops"')]
+        assert "假設投注回報" not in live_html_chk
+        assert "假設投注回報" in hist_html_chk
+        assert "/api/hypothetical-returns" in html
         assert "入圍率要有名次才能算" in html
         assert "赔率缩短" not in html
         assert "位置钱追上来" not in html

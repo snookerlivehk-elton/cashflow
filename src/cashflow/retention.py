@@ -140,6 +140,8 @@ def apply_retention(
     *,
     curve_dir: str | Path | None = None,
     checkpoint_dir: str | Path | None = None,
+    results_dir: str | Path | None = None,
+    returns_dir: str | Path | None = None,
     keep_race_days: int = DEFAULT_RETENTION_RACE_DAYS,
 ) -> RetentionReport:
     """Keep newest ``keep_race_days`` race meetings; prune older data."""
@@ -155,6 +157,17 @@ def apply_retention(
             m = _SCENE_FILE_RE.match(path.name)
             if m and m.group("date_id") != "na":
                 all_ids.append(int(m.group("date_id")))
+    for directory in (results_dir, returns_dir):
+        if not directory:
+            continue
+        root = Path(directory)
+        if not root.is_dir():
+            continue
+        for path in root.glob("*.json"):
+            try:
+                all_ids.append(int(path.stem))
+            except ValueError:
+                continue
     all_ids = sorted(set(all_ids))
 
     kept = date_ids_to_keep(all_ids, keep_race_days=keep_race_days)
@@ -176,4 +189,12 @@ def apply_retention(
         report.checkpoint_files_removed = prune_dated_json_dir(
             checkpoint_dir, drop_date_ids=drop
         )
+    if results_dir:
+        from .result_store import ResultStore
+
+        ResultStore(results_dir).prune(drop)
+    if returns_dir:
+        from .return_store import ReturnStore
+
+        ReturnStore(returns_dir).prune(drop)
     return report

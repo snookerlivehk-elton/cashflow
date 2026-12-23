@@ -220,6 +220,58 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_results(args: argparse.Namespace) -> int:
+    """Fetch and store HKJC public results for retained race days."""
+    from .hypothetical_returns import settle_and_store_meeting
+    from .result_store import ResultStore
+    from .return_store import ReturnStore
+    from .retention import list_date_ids
+
+    store = JsonlSnapshotStore(args.store)
+    results_dir = args.results_dir or str(Path(args.store).resolve().parent / "results")
+    returns_dir = args.returns_dir or str(Path(args.store).resolve().parent / "returns")
+    results = ResultStore(results_dir)
+    returns = ReturnStore(returns_dir)
+    date_ids = [int(args.date_id)] if args.date_id is not None else list_date_ids(store)
+    rows = []
+    rc = 0
+    for date_id in date_ids:
+        payload = settle_and_store_meeting(
+            store, results, returns, date_id, fetch=True, force_fetch=args.force
+        )
+        settled = sum(
+            1
+            for race in (payload.get("races") or {}).values()
+            if race.get("status") == "settled"
+        )
+        rows.append(
+            {
+                "date_id": date_id,
+                "race_date": payload.get("race_date"),
+                "venue_zh": payload.get("venue_zh"),
+                "status": payload.get("status"),
+                "race_count": len(payload.get("races") or {}),
+                "settled_races": settled,
+                "source_url": payload.get("source_url"),
+                "fetch_error": payload.get("fetch_error"),
+                "returns_path": str(returns.path_for(date_id)),
+            }
+        )
+        if payload.get("fetch_error") or not payload.get("races"):
+            rc = 1
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+    else:
+        for row in rows:
+            print(
+                f"date_id={row['date_id']} race_date={row['race_date']} "
+                f"venue={row['venue_zh'] or '—'} status={row['status']} "
+                f"races={row['race_count']} settled={row['settled_races']}"
+                + (f" error={row['fetch_error']}" if row.get("fetch_error") else "")
+            )
+    return rc
+
+
 def cmd_retain(args: argparse.Namespace) -> int:
     """Keep newest N race days of snapshots + curves/checkpoints; prune older."""
     store = JsonlSnapshotStore(args.store)
@@ -227,10 +279,18 @@ def cmd_retain(args: argparse.Namespace) -> int:
     cp_dir = args.checkpoint_dir or str(
         Path(args.store).resolve().parent / "checkpoints"
     )
+    results_dir = args.results_dir or str(
+        Path(args.store).resolve().parent / "results"
+    )
+    returns_dir = args.returns_dir or str(
+        Path(args.store).resolve().parent / "returns"
+    )
     report = apply_retention(
         store,
         curve_dir=curve_dir,
         checkpoint_dir=cp_dir,
+        results_dir=results_dir,
+        returns_dir=returns_dir,
         keep_race_days=args.keep_days,
     )
     if args.json:
@@ -425,6 +485,8 @@ def build_parser() -> argparse.ArgumentParser:
     retain_p.add_argument("--store", default="data/snapshots.jsonl")
     retain_p.add_argument("--curve-dir", default=None)
     retain_p.add_argument("--checkpoint-dir", default=None)
+    retain_p.add_argument("--results-dir", default=None)
+    retain_p.add_argument("--returns-dir", default=None)
     retain_p.add_argument(
         "--keep-days",
         type=int,
@@ -433,6 +495,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     retain_p.add_argument("--json", action="store_true")
     retain_p.set_defaults(func=cmd_retain)
+
+    results_p = sub.add_parser(
+        "results",
+        help="Fetch HKJC public results/dividends for retained race days and store them",
+    )
+    results_p.add_argument("--store", default="data/snapshots.jsonl")
+    results_p.add_argument("--results-dir", default=None)
+    results_p.add_argument("--returns-dir", default=None)
+    results_p.add_argument("--date-id", type=int, default=None)
+    results_p.add_argument("--force", action="store_true")
+    results_p.add_argument("--json", action="store_true")
+    results_p.set_defaults(func=cmd_results)
 
     return p
 
