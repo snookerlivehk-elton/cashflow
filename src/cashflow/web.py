@@ -390,7 +390,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <p class="hint" id="histHint">保留約 15 個賽馬日的曲線與數字</p>
     <section class="panel" id="histReturnsPanel">
       <h2>假設投注回報</h2>
-      <p class="hint" id="histReturnsHint">獨立歷史列表，不寫進即時排行。落注名單用該場封盤時凍結的排名。正分才入選的榜只取正分馬。獨贏、位置：頭兩位各 $10。連贏、位置Q：頭三位兩兩組合，每注 $10。派彩用馬會官方金額。未中場次派彩 0、成本照計。沒有命中的已結算場次也計入回報率。淨回報和回報率可以是負數。取不到的場次標成未結算。每場每榜每池結算後寫入已存結果，歷史列表讀這份紀錄。</p>
+      <p class="hint" id="histReturnsHint">獨立歷史列表，不寫進即時排行。可揀選日期期間。結果以該期間的累計回報和累計回報率為主。累計回報率＝期間內淨回報合計／成本合計。未中成本照扣，可以是負數。落注名單用該場封盤時凍結的排名。取不到的場次標成未結算。歷史列表讀已存結算。</p>
       <div class="returns-tools">
         <label>彩池
           <select id="histReturnsPool">
@@ -400,11 +400,11 @@ PAGE_HTML = """<!DOCTYPE html>
             <option value="QUINELLA PLACE">位置Q</option>
           </select>
         </label>
-        <label>範圍
-          <select id="histReturnsScope">
-            <option value="all" selected>全部保留賽日</option>
-            <option value="day">目前賽日</option>
-          </select>
+        <label>開始日期
+          <input type="date" id="histReturnsFrom"/>
+        </label>
+        <label>結束日期
+          <input type="date" id="histReturnsTo"/>
         </label>
       </div>
       <div class="meta" id="histReturnsMeta"></div>
@@ -558,7 +558,8 @@ const state = {
   histNodeReplayIndex: 0,
   histRankCurveHorses: null,
   histReturnsPool: 'WIN',
-  histReturnsScope: 'all',
+  histReturnsFrom: '',
+  histReturnsTo: '',
   histReturnsSeq: 0,
 };
 
@@ -805,8 +806,11 @@ async function boot() {
   if ($('histReturnsPool')) {
     $('histReturnsPool').addEventListener('change', () => loadHypotheticalReturns());
   }
-  if ($('histReturnsScope')) {
-    $('histReturnsScope').addEventListener('change', () => loadHypotheticalReturns());
+  if ($('histReturnsFrom')) {
+    $('histReturnsFrom').addEventListener('change', () => loadHypotheticalReturns());
+  }
+  if ($('histReturnsTo')) {
+    $('histReturnsTo').addEventListener('change', () => loadHypotheticalReturns());
   }
 
   const page = qsParam('page') || 'live';
@@ -1890,7 +1894,17 @@ function renderHypotheticalReturns(data) {
   }
   if (data.hint_zh && $('histReturnsHint')) $('histReturnsHint').textContent = data.hint_zh;
   const meetings = data.meetings || [];
+  const fromEl = $('histReturnsFrom');
+  const toEl = $('histReturnsTo');
+  const available = data.available_dates || [];
+  if (fromEl && !fromEl.value && available.length) fromEl.value = available[0];
+  if (toEl && !toEl.value && available.length) toEl.value = available[available.length - 1];
+  if (fromEl) state.histReturnsFrom = fromEl.value || '';
+  if (toEl) state.histReturnsTo = toEl.value || '';
+  const period = (data.date_from || state.histReturnsFrom || '—')
+    + ' 至 ' + (data.date_to || state.histReturnsTo || '—');
   const bits = [
+    '<span>期間 <strong>' + period + '</strong></span>',
     '<span>彩池 <strong>' + (data.pool_zh || data.pool || '—') + '</strong></span>',
     '<span>每注 <strong>$' + (data.unit_stake || 10) + '</strong></span>',
     '<span>未結算場次 <strong>' + (data.n_unsettled || 0) + '</strong></span>',
@@ -1911,15 +1925,16 @@ function renderHypotheticalReturns(data) {
     board.innerHTML = '<p class="empty">尚無假設投注回報</p>';
   } else {
     let html = '<table><thead><tr>'
-      + '<th>榜</th><th>場次</th><th>成本</th><th>派彩</th><th>淨回報</th>'
-      + '<th>回報率</th><th>中獎注數</th><th>有效場次</th></tr></thead><tbody>';
+      + '<th>榜</th><th>累計回報</th><th>累計回報率</th>'
+      + '<th>場次</th><th>成本</th><th>派彩</th>'
+      + '<th>中獎注數</th><th>有效場次</th></tr></thead><tbody>';
     rows.forEach((row) => {
       html += '<tr><td>' + (row.board_zh || row.board) + '</td>'
+        + '<td class="mono">' + fmtMoney(row.net) + '</td>'
+        + '<td class="mono">' + fmtRate(row.return_rate) + '</td>'
         + '<td class="mono">' + (row.n_races ?? '—') + '</td>'
         + '<td class="mono">' + fmtMoney(row.cost) + '</td>'
         + '<td class="mono">' + fmtMoney(row.payout) + '</td>'
-        + '<td class="mono">' + fmtMoney(row.net) + '</td>'
-        + '<td class="mono">' + fmtRate(row.return_rate) + '</td>'
         + '<td class="mono">' + (row.hits ?? '—') + '</td>'
         + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
     });
@@ -1939,14 +1954,15 @@ function renderHypotheticalReturns(data) {
 
 async function loadHypotheticalReturns() {
   const poolEl = $('histReturnsPool');
-  const scopeEl = $('histReturnsScope');
+  const fromEl = $('histReturnsFrom');
+  const toEl = $('histReturnsTo');
   if (poolEl) state.histReturnsPool = poolEl.value || 'WIN';
-  if (scopeEl) state.histReturnsScope = scopeEl.value || 'all';
+  if (fromEl) state.histReturnsFrom = fromEl.value || '';
+  if (toEl) state.histReturnsTo = toEl.value || '';
   const seq = ++state.histReturnsSeq;
   let url = '/api/hypothetical-returns?pool=' + encodeURIComponent(state.histReturnsPool);
-  if (state.histReturnsScope === 'day' && state.histDateId != null) {
-    url += '&date_id=' + encodeURIComponent(state.histDateId);
-  }
+  if (state.histReturnsFrom) url += '&from=' + encodeURIComponent(state.histReturnsFrom);
+  if (state.histReturnsTo) url += '&to=' + encodeURIComponent(state.histReturnsTo);
   if ($('histReturnsBoard')) {
     $('histReturnsBoard').innerHTML = '<p class="empty">載入假設投注回報…</p>';
   }
@@ -3047,6 +3063,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 except (TypeError, ValueError):
                     self._json(400, {"error": "invalid date_id"})
                     return
+                date_from = (qs.get("from") or [None])[0]
+                date_to = (qs.get("to") or [None])[0]
                 fetch_flag = (qs.get("fetch") or [None])[0]
                 fetch = state.fetch_hkjc_results
                 if fetch_flag is not None:
@@ -3065,6 +3083,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         state.returns,
                         pool=pool,
                         date_id=date_id,
+                        date_from=date_from,
+                        date_to=date_to,
                         fetch=fetch,
                         force_fetch=force,
                     ),

@@ -81,7 +81,8 @@ HINT_ZH = (
     "金額已是 $10 一注。未中該注派彩 0，成本照計。"
     "沒有命中的已結算場次也計入成本與場次，不只統計有中的場次。"
     "該池沒有派彩則該場該池跳過。"
-    "淨回報＝派彩−成本。回報率＝淨回報／全部已結算場次成本。淨回報和回報率可以是負數。"
+    "期間累計回報＝期間內淨回報合計。累計回報率＝期間內淨回報合計／成本合計。"
+    "未中成本照扣，累計回報和累計回報率可以是負數。"
     "取不到賽果或派彩的場次標成未結算，不編造。"
     "每場、每榜、每個彩池結算後寫入已存結果，歷史列表讀這份紀錄。"
     "已結算的場次重新整理後仍保留。"
@@ -506,6 +507,34 @@ def _history_date_ids(
     return sorted(ids)
 
 
+def parse_race_date(raw: Any) -> date | None:
+    if raw is None:
+        return None
+    text = str(raw).strip().replace("/", "-")
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def race_date_in_range(
+    race_date: date | None,
+    date_from: date | None,
+    date_to: date | None,
+) -> bool:
+    if date_from is None and date_to is None:
+        return True
+    if race_date is None:
+        return False
+    if date_from is not None and race_date < date_from:
+        return False
+    if date_to is not None and race_date > date_to:
+        return False
+    return True
+
+
 def evaluate_hypothetical_returns(
     store: JsonlSnapshotStore,
     results: ResultStore,
@@ -513,14 +542,19 @@ def evaluate_hypothetical_returns(
     *,
     pool: str = "WIN",
     date_id: int | None = None,
+    date_from: str | date | None = None,
+    date_to: str | date | None = None,
     fetch: bool = True,
     force_fetch: bool = False,
 ) -> dict[str, Any]:
     pool_code = pool if pool in POOLS else "WIN"
+    start = date_from if isinstance(date_from, date) else parse_race_date(date_from)
+    end = date_to if isinstance(date_to, date) else parse_race_date(date_to)
     date_ids = _history_date_ids(store, returns, date_id)
     buckets = {board["id"]: empty_bucket() for board in BOARD_DEFS}
     meetings: list[dict[str, Any]] = []
     unsettled: list[dict[str, Any]] = []
+    available_dates: list[str] = []
 
     for did in date_ids:
         stored = settle_and_store_meeting(
@@ -531,6 +565,11 @@ def evaluate_hypothetical_returns(
             fetch=fetch,
             force_fetch=force_fetch,
         )
+        race_day = parse_race_date(stored.get("race_date"))
+        if race_day is not None:
+            available_dates.append(race_day.isoformat())
+        if not race_date_in_range(race_day, start, end):
+            continue
         races = stored.get("races") or {}
         meeting_unsettled = 0
         meeting_settled = 0
@@ -608,7 +647,10 @@ def evaluate_hypothetical_returns(
         "pools": [{"id": code, "label_zh": POOL_ZH[code]} for code in POOLS],
         "unit_stake": UNIT_STAKE,
         "date_id": date_id,
-        "date_ids": date_ids,
+        "date_ids": [m["date_id"] for m in meetings],
+        "date_from": None if start is None else start.isoformat(),
+        "date_to": None if end is None else end.isoformat(),
+        "available_dates": sorted(set(available_dates)),
         "meetings": meetings,
         "rows": rows,
         "unsettled": unsettled,

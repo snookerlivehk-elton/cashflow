@@ -283,3 +283,86 @@ def test_stored_history_counts_miss_race_cost(tmp_path):
     # Scene 2 missed, so cost is two races, not only the hitting race.
     assert latest["cost"] == 40.0
     assert latest["n_races"] != latest["hits"]
+
+
+def test_date_range_keeps_period_cumulative_rate(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    results = ResultStore(tmp_path / "results")
+    returns = ReturnStore(tmp_path / "returns")
+    for date_id, race_date, win_amount in (
+        (572, "2026-12-20", 50.0),
+        (573, "2026-12-23", 0.0),
+    ):
+        store.append(
+            OddsSnapshot(
+                fetched_at=race_date + "T12:00:00+08:00",
+                date_id=date_id,
+                scene_num=1,
+                win={"1": 5.0, "2": 6.0, "3": 8.0},
+                pla={"1": 2.0, "2": 2.2, "3": 2.4},
+                pool={"WIN": 1000, "PLA": 600},
+                lifecycle="LATE",
+                scene_status=1,
+            )
+        )
+        store.append(
+            OddsSnapshot(
+                fetched_at=race_date + "T12:00:20+08:00",
+                date_id=date_id,
+                scene_num=1,
+                win={"1": 4.2, "2": 6.1, "3": 8.2},
+                pla={"1": 1.8, "2": 2.3, "3": 2.5},
+                pool={"WIN": 1800, "PLA": 900},
+                lifecycle="SEALED",
+                scene_status=5,
+            )
+        )
+        payouts = {"WIN": [{"combo": "1", "amount": win_amount}]} if win_amount else {
+            "WIN": [{"combo": "9", "amount": 80.0}]
+        }
+        results.save(
+            date_id,
+            {
+                "date_id": date_id,
+                "race_date": race_date,
+                "venue_zh": "沙田",
+                "status": "ok",
+                "races": {
+                    "1": {
+                        "scene_num": 1,
+                        "finish": [{"place": 1, "horse": "1"}],
+                        "payouts": payouts,
+                        "settled": True,
+                    }
+                },
+            },
+        )
+    only_first = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_from="2026-12-20",
+        date_to="2026-12-20",
+        fetch=False,
+    )
+    both = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_from="2026-12-20",
+        date_to="2026-12-23",
+        fetch=False,
+    )
+    first = next(row for row in only_first["rows"] if row["board"] == "latest_interval")
+    period = next(row for row in both["rows"] if row["board"] == "latest_interval")
+    assert only_first["date_ids"] == [572]
+    assert both["available_dates"] == ["2026-12-20", "2026-12-23"]
+    assert first["n_races"] == 1
+    assert period["n_races"] == 2
+    assert period["cost"] == 40.0
+    assert period["net"] == period["payout"] - period["cost"]
+    assert period["return_rate"] == period["net"] / period["cost"]
+    # The second day missed, so its cost stays in the period total.
+    assert period["cost"] > first["cost"]
