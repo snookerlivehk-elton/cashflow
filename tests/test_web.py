@@ -162,7 +162,18 @@ def test_http_endpoints(tmp_path):
         assert "cum-rank-1" in html
         assert "參考用" in html
         assert "累計資金參考" in html
+        assert "累計分數參考" in html
+        assert "歷史累計分數參考" in html
         assert "/api/anomalies" in html
+        assert "/api/rank-points" in html
+        assert "賠率縮短" in html
+        assert "位置錢追上來" in html
+        assert "歷史賠率縮短" in html
+        assert "歷史位置錢追上來" in html
+        assert "/api/index-boards" in html
+        assert "入圍率要有名次才能算" in html
+        assert "赔率缩短" not in html
+        assert "位置钱追上来" not in html
 
         conn.request("GET", "/api/anomalies?scene=5")
         anomalies = json.loads(conn.getresponse().read())
