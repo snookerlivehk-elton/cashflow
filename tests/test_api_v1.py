@@ -181,6 +181,17 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert "密封" not in (anomalies.get("count_hint_zh") or "")
         assert "密封" not in (anomalies.get("live_hint_zh") or "")
 
+        conn.request("GET", "/api/v1/rank-points?scene=5")
+        points = json.loads(conn.getresponse().read())
+        assert points["api_version"] == "v1"
+        assert points["rank_basis"] == "interval_rank_points"
+        assert points["is_reference"] is True
+        assert points["replaces_latest_interval_rank"] is False
+        assert isinstance(points["leaderboard"], list)
+        assert points["points_by_rank"]["1"] == 8
+        assert "封盤" in (points.get("hint_zh") or "")
+        assert "密封" not in (points.get("hint_zh") or "")
+
         conn.request("GET", "/api/v1/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
         assert replay["api_version"] == "v1"
@@ -284,9 +295,13 @@ def test_j18_docs_cover_anomaly_pull():
         encoding="utf-8"
     )
     assert "/api/v1/anomalies" in text
+    assert "/api/v1/rank-points" in text
     assert "count_board" in text
     assert "live_board" in text
     assert "突发流入次数" in text
     assert "即时流入异常" in text
+    assert "累计分数" in text
+    assert "100000" in text
     assert "封盤" in text
     assert "密封" not in text
+    assert "10000、2 分钟" not in text

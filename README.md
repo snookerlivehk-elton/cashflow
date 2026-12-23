@@ -48,7 +48,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
 **Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.  
-Live boards stay on the page. Each has a short Traditional Chinese note for what it shows, the time window, and the ranking rule: **最新區間排名** sorts the latest adjacent snapshot interval’s ΔWIN+ΔPLA; **檢查點區間資金／排名** sorts that checkpoint interval; **區間排名曲線** plots interval rank by node and draws the top 6 horses by default; **累計資金參考** and **臨場累積流入曲線** keep cumulative amounts as reference; **突發流入次數** ranks burst count from the first snapshot through 封盤 using a gap-scaled money threshold; **即時流入異常** lists horses whose latest interval reached that threshold.
+Live boards stay on the page. Each has a short Traditional Chinese note for what it shows, the time window, and the ranking rule: **最新區間排名** sorts the latest adjacent snapshot interval’s ΔWIN+ΔPLA; **累計分數參考** sums interval rank points from the first snapshot through 封盤; **檢查點區間資金／排名** sorts that checkpoint interval; **區間排名曲線** plots interval rank by node and draws the top 6 horses by default; **累計資金參考** and **臨場累積流入曲線** keep cumulative amounts as reference; **突發流入次數** ranks burst count from the first snapshot through 封盤 using a gap-scaled money threshold; **即時流入異常** lists horses whose latest interval reached that threshold.
 
 | Route | Purpose |
 | --- | --- |
@@ -58,6 +58,7 @@ Live boards stay on the page. Each has a short Traditional Chinese note for what
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
+| `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
 | `GET /api/history` | Retained ~15 race days + per-scene curve/checkpoint flags |
@@ -241,11 +242,17 @@ cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --jso
 
 UI: live top board is the latest adjacent-snapshot interval; after 封盤 it freezes on the last interval before 封盤. **檢查點區間資金／排名** tabs stay for T-30…封盤 replay (SEALED shown as **封盤**). Cumulative boards remain as reference.
 
+### 累計分數參考
+
+Reference board only. It does not replace **最新區間排名**, and it does not change sudden-inflow thresholds or `PLA_SCORE_WEIGHT`.
+
+From the first snapshot of the scene, every usable adjacent interval is ranked by the current ΔWIN+ΔPLA score. Rank 1 gets 8 points, rank 2 gets 7, … rank 8 gets 1, rank 9 and after get 0. Equal amounts rank the smaller horse number first; ranks are not shared. An interval counts only when its end is not later than the first 封盤 frame, and only when WIN pool, PLA pool, WIN odds, or PLA odds changed. After 封盤 the board stays at the pre-seal totals. Live and history pages both show this board, labelled **參考**.
+
 ### 突發流入次數 / 即時流入異常
 
 Reference boards only. Computed from **raw** adjacent snapshots for every horse (not the interval rank boards, downsampled curves, or interpolated checkpoints). Ranking is **event count**, not cumulative ΔWIN+ΔPLA.
 
-- **突發流入次數:** first snapshot of the scene through 封盤. An event is one adjacent interval whose ΔWIN+ΔPLA reaches an absolute money threshold for that poll gap: 5 min 10,000; 2 min 25,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000. If the actual gap differs, the threshold scales by actual seconds ÷ nominal seconds. The same interval counts as 大額流入 when the amount exceeds 4× that scaled threshold. Shows sudden count, large-inflow count, the large-inflow amount, and latest odds. Not a ratio of the horse’s own baseline.
+- **突發流入次數:** first snapshot of the scene through 封盤. An event is one adjacent interval whose ΔWIN+ΔPLA reaches an absolute money threshold for that poll gap: 5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000. If the actual gap differs, the threshold scales by actual seconds ÷ nominal seconds. The same interval counts as 大額流入 when the amount exceeds 4× that scaled threshold. Shows sudden count, large-inflow count, the large-inflow amount, and latest odds. Not a ratio of the horse’s own baseline.
 - **即時流入異常:** horses whose latest short interval reaches that money threshold. Shows time, ΔWIN, ΔPLA, combined amount, whether it is a large inflow, and whether WIN odds shortened. Drops off when the latest interval is no longer over the threshold.
 
 Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).
@@ -267,6 +274,7 @@ src/cashflow/
   attribution.py       # WIN/PLA implied share → ΔI
   ranking.py           # PLA_SCORE_WEIGHT=1.0 (backup 0.5 comment only)
   anomalies.py         # sudden-inflow count + live jump boards from raw snaps
+  rank_points.py       # adjacent-interval rank points (reference board)
   leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1

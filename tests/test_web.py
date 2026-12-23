@@ -170,7 +170,12 @@ def test_http_endpoints(tmp_path):
         assert "依<strong>馬號</strong>列出" in html
         assert "開跑前 <strong>45 分鐘</strong>" in html
         assert "不是累積金額" in html
+        assert "累計分數參考" in html
+        assert "歷史累計分數參考" in html
+        assert "參考用，不取代最新區間排名" in html
+        assert "第 1 名 8 分" in html
         assert "/api/anomalies" in html
+        assert "/api/rank-points" in html
         assert "countPanel" in html
         assert "curvePanel" in html
         assert "checkpointPanel" in html
@@ -340,8 +345,22 @@ def test_scene_picker_highlight_follows_shown_scene():
     ]
     assert "syncSceneNavActive('histSceneNav', scene)" in hist_load
     live_load = PAGE_HTML[
-        PAGE_HTML.find("async function load(live)") : PAGE_HTML.find("function render(data)")
+        PAGE_HTML.find("async function load(live") : PAGE_HTML.find("function render(data)")
     ]
     assert "syncSceneNavActive('sceneNav', scene)" in live_load
+    assert "await refreshSceneStatus()" not in live_load
+    assert "liveLoadCurrent(seq, scene)" in live_load
+    assert "clearLiveSceneView()" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "封盤" in PAGE_HTML
+    assert "function fmtOdds(" in PAGE_HTML
+    table = PAGE_HTML[
+        PAGE_HTML.find("function renderIntervalTable") : PAGE_HTML.find("function frameByLabel")
+    ]
+    assert "fmtOdds(e.odds)" in table
+    assert "(e.odds != null ? e.odds : '—')" not in table
+    live_load = PAGE_HTML[
+        PAGE_HTML.find("async function load(live") : PAGE_HTML.find("function render(data)")
+    ]
+    assert "loadCheckpoints(seq, scene)" in live_load
+    assert "Keep checkpoint nodes on the latest live sample" in PAGE_HTML

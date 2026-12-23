@@ -24,6 +24,7 @@ from .api import (
     wrap_history,
     wrap_anomalies,
     wrap_leaderboard,
+    wrap_rank_points,
     wrap_ops,
     wrap_replay,
 )
@@ -42,12 +43,12 @@ from .leaderboard import (
     looks_sealed,
     race_state_for,
 )
+from .rank_points import build_interval_rank_points
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
-from .parse import parse_timely
 from .poller import Poller, PollerConfig
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
-from .store import JsonlSnapshotStore
+from .store import JsonlSnapshotStore, meeting_date_id
 
 log = logging.getLogger(__name__)
 
@@ -285,6 +286,12 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
+    <section class="panel" id="rankPointsPanel">
+      <h2>累計分數參考</h2>
+      <p class="hint help">顯示各馬<strong>累計分數</strong>，參考用，不取代最新區間排名。時間窗由<strong>本場第一幀</strong>起，到第一幀<strong>封盤</strong>為止；只計終點不晚於第一幀封盤、且獨贏池、位置池、獨贏賠率或位置賠率有變的相鄰間隔。排名規則：每一段可用間隔按 <strong>ΔWIN＋ΔPLA</strong> 排全場名次，第 1 名 8 分直到第 8 名 1 分，第 9 名及之後 0 分，再把各段分數加總；分數高的在前。金額相同時馬號小的排前，名次不並列。封盤後榜凍結在封盤前累計。</p>
+      <div class="cp-meta" id="rankPointsMeta"></div>
+      <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
+    </section>
     <section class="panel" id="rankCurvePanel">
       <h2>區間排名曲線</h2>
       <p class="hint help">顯示各馬在檢查點節點上的<strong>區間名次</strong>。時間窗覆蓋 T-30…T-1／封盤各區間。規則：橫軸是節點，縱軸是該區間名次且第 1 名在頂；點上金額是該區間合計，用來分辨名次跳動是否只是很少錢。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。節點重播可回看某一節點的區間排名。</p>
@@ -361,6 +368,12 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="legend" id="histRankCurveLegend"></div>
       <div id="histNodeReplayBoard"></div>
     </section>
+    <section class="panel" id="histRankPointsPanel">
+      <h2>歷史累計分數參考</h2>
+      <p class="hint">參考用，不是歷史主排名。計分與臨場累計分數參考相同：可用相鄰間隔按名次給分後加總，封盤後凍結在封盤前累計。</p>
+      <div class="cp-meta" id="histRankPointsMeta"></div>
+      <div id="histRankPointsBoard"><p class="empty">選擇賽馬日與場次</p></div>
+    </section>
     <section class="panel">
       <h2>歷史檢查點區間資金／排名</h2>
       <p class="hint">每個分頁顯示該區間的排名與 ΔWIN／ΔPLA，不是累計金額排名。累計只作參考。</p>
@@ -436,6 +449,9 @@ const state = {
   pollerRunning: false,
   lifecycle: null,
   suggestedSec: 20,
+  loadSeq: 0,
+  sceneStatusAt: 0,
+  secondaryAt: 0,
   allowLive: true,
   meetingActive: true,
   timer: null,
@@ -451,6 +467,8 @@ const state = {
   replayIndex: null,
   checkpoints: null,
   cpLabel: null,
+  cpLabelPinned: false,
+  cpFetchSeq: 0,
   nodeReplayIndex: 0,
   rankCurveHorses: null,
   histDateId: null,
@@ -477,6 +495,13 @@ function setQs(patch) {
 function fmt(n) {
   if (n == null || Number.isNaN(n)) return '—';
   return Number(n).toLocaleString('en-HK', { maximumFractionDigits: 0 });
+}
+function fmtOdds(n) {
+  if (n == null || n === '' || Number.isNaN(Number(n))) return '—';
+  const x = Number(n);
+  const rounded = Math.round(x * 100) / 100;
+  if (Math.abs(rounded - Math.round(rounded)) < 1e-9) return String(Math.round(rounded));
+  return String(rounded);
 }
 function pct(n) {
   if (n == null) return '—';
@@ -643,6 +668,7 @@ async function boot() {
     const btn = ev.target.closest('button[data-label]');
     if (!btn) return;
     state.cpLabel = btn.getAttribute('data-label');
+    state.cpLabelPinned = true;
     renderCheckpoints('cpTabs', 'cpMeta', 'cpBoard', state.checkpoints, state.cpLabel, (l) => { state.cpLabel = l; });
     syncNodeReplayFromLabel(state.checkpoints, state.cpLabel, false);
   });
@@ -698,13 +724,14 @@ async function boot() {
   const page = qsParam('page') || 'live';
   if (page === 'history' || page === 'ops') setPage(page);
   else {
-    await refreshSceneStatus();
+    refreshSceneStatus();
     await load(false);
     armTimer();
   }
 }
 
 async function refreshSceneStatus() {
+  state.sceneStatusAt = Date.now();
   try {
     const data = await (await fetch('/api/scenes')).json();
     state.scenesStatus = data.scenes || [];
@@ -712,12 +739,21 @@ async function refreshSceneStatus() {
   } catch (e) {
     state.scenesStatus = [];
   }
-  const scenes = (state.cfg && state.cfg.scenes) || state.scenesStatus.map((s) => s.scene_num);
+  const scenes = (state.scenesStatus && state.scenesStatus.length)
+    ? state.scenesStatus.map((s) => s.scene_num)
+    : ((state.cfg && state.cfg.scenes) || []);
+  if (scenes.length && !scenes.includes(Number(state.scene))) {
+    state.scene = scenes[0];
+    setQs({ scene: state.scene });
+  }
   renderSceneNav('sceneNav', scenes, state.scene, (n) => {
     state.scene = n;
     state.lastJumpedFrom = null;
     state.rankCurveHorses = null;
+    state.loadSeq += 1;
     setQs({ scene: n });
+    clearLiveSceneView();
+    showBanner(null);
     load(false).then(armTimer);
   }, state.scenesStatus);
 }
@@ -729,6 +765,10 @@ function effectiveIntervalSec() {
   const life = state.lifecycle;
   if (life === 'SEALED' || life === 'CLOSED') return 0;
   if (mode === 'auto') {
+    const st = (state.scenesStatus || []).find((s) => Number(s.scene_num) === Number(state.scene));
+    if (st && st.minutes_to_post != null && Number(st.minutes_to_post) <= 3) {
+      return 2;
+    }
     const s = Number(state.suggestedSec);
     return (s > 0) ? s : 0;
   }
@@ -750,14 +790,22 @@ function armTimer() {
 }
 
 async function tick() {
-  if (state.busy || state.page !== 'live') return;
+  if (state.page !== 'live') return;
   if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
+    if (!state.checkpoints || !state.checkpoints.sealed) {
+      await loadCheckpoints(state.loadSeq, state.scene);
+    }
     await maybeJumpScene();
     armTimer();
     return;
   }
+  const now = Date.now();
+  if (now - (state.sceneStatusAt || 0) > 10000) {
+    refreshSceneStatus();
+  }
+  if (state.busy) return;
   const useLive = !state.pollerRunning && state.allowLive !== false;
-  await load(useLive);
+  await load(useLive, { light: true });
   const next = effectiveIntervalSec();
   if (next !== state.armedSec) armTimer();
 }
@@ -800,6 +848,7 @@ async function maybeJumpScene() {
   state.lastJumpedFrom = cur;
   state.scene = next;
   state.rankCurveHorses = null;
+  clearLiveSceneView();
   setQs({ scene: next });
   showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
   await refreshSceneStatus();
@@ -881,11 +930,36 @@ function drawCurve(canvasId, legendId, series, scrubIndex) {
   }
 }
 
-async function loadCurve() {
-  const scene = state.scene;
+function liveLoadCurrent(seq, scene) {
+  return seq === state.loadSeq && Number(scene) === Number(state.scene);
+}
+
+function clearLiveSceneView() {
+  $('board').innerHTML = '<p class="empty">載入中…</p>';
+  $('meta').innerHTML = '';
+  $('flags').innerHTML = '';
+  if ($('countBoard')) $('countBoard').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('liveAnomalyBoard')) $('liveAnomalyBoard').innerHTML = '';
+  if ($('rankPointsBoard')) $('rankPointsBoard').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
+  if ($('cpBoard')) $('cpBoard').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('cpTabs')) $('cpTabs').innerHTML = '';
+  if ($('cpMeta')) $('cpMeta').textContent = '';
+  state.curve = null;
+  state.checkpoints = null;
+  state.cpLabel = null;
+  state.cpLabelPinned = false;
+  state.cpFetchSeq += 1;
+  drawCurve('curveCanvas', 'curveLegend', null, null);
+}
+
+async function loadCurve(seq, scene) {
+  seq = seq == null ? state.loadSeq : seq;
+  scene = scene == null ? state.scene : scene;
   try {
     const res = await fetch('/api/curves?scene=' + encodeURIComponent(scene));
     const data = await res.json();
+    if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
     state.curve = data.series || null;
     const n = (state.curve && state.curve.points) ? state.curve.points.length : 0;
@@ -903,6 +977,7 @@ async function loadCurve() {
       scrubReplay(n ? Number($('replayScrub').value) : 0);
     }
   } catch (e) {
+    if (!liveLoadCurrent(seq, scene)) return;
     state.curve = null;
     drawCurve('curveCanvas', 'curveLegend', null, null);
     $('replayTime').textContent = '';
@@ -929,7 +1004,7 @@ async function scrubReplay(index) {
       html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
         + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
         + '</td><td>' + fmt(e.delta_pla) + '</td><td>'
-        + (e.odds != null ? e.odds : '—') + '</td></tr>';
+        + fmtOdds(e.odds) + '</td></tr>';
     });
     html += '</tbody></table>';
     $('replayBoard').innerHTML = html;
@@ -983,14 +1058,61 @@ function renderLiveAnomalies(rows) {
   box.innerHTML = html;
 }
 
-async function loadAnomalies() {
+function renderRankPoints(boardId, metaId, data) {
+  const box = $(boardId);
+  const meta = $(metaId);
+  if (!box) return;
+  const rows = (data && Array.isArray(data.leaderboard)) ? data.leaderboard : [];
+  if (meta) {
+    if (!data) {
+      meta.textContent = '';
+    } else {
+      const frozen = data.frozen ? ' · 已封盤，分數已凍結' : '';
+      meta.textContent = '參考 · 可用間隔 ' + (data.usable_intervals || 0) + frozen;
+    }
+  }
+  if (!rows.length) {
+    box.innerHTML = '<p class="empty">尚無累計分數（需要可用間隔）</p>';
+    return;
+  }
+  let html = '<table><thead><tr><th>#</th><th>馬</th><th>累計分數</th><th>獨贏</th></tr></thead><tbody>';
+  rows.forEach((e) => {
+    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
+      + (e.points != null ? e.points : '—') + '</td><td>'
+      + fmtOdds(e.odds_win) + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  box.innerHTML = html;
+}
+
+async function loadRankPoints(seq, scene) {
+  seq = seq == null ? state.loadSeq : seq;
+  scene = scene == null ? state.scene : scene;
   try {
-    const res = await fetch('/api/anomalies?scene=' + encodeURIComponent(state.scene));
+    const res = await fetch('/api/rank-points?scene=' + encodeURIComponent(scene));
     const data = await res.json();
+    if (!liveLoadCurrent(seq, scene)) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    renderRankPoints('rankPointsBoard', 'rankPointsMeta', data);
+  } catch (e) {
+    if (!liveLoadCurrent(seq, scene)) return;
+    $('rankPointsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+    if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
+  }
+}
+
+async function loadAnomalies(seq, scene) {
+  seq = seq == null ? state.loadSeq : seq;
+  scene = scene == null ? state.scene : scene;
+  try {
+    const res = await fetch('/api/anomalies?scene=' + encodeURIComponent(scene));
+    const data = await res.json();
+    if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
     renderCountBoard('countBoard', data.count_board || []);
     renderLiveAnomalies(data.live_board || []);
   } catch (e) {
+    if (!liveLoadCurrent(seq, scene)) return;
     $('countBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     $('liveAnomalyBoard').innerHTML = '<p class="empty">即時異常載入失敗</p>';
   }
@@ -1016,7 +1138,7 @@ function renderIntervalTable(rows, emptyText) {
       + fmt(e.delta_investment_est) + '</td><td class="mono">' + fmt(e.delta_win)
       + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>' + pct(e.share_of_delta_pool)
       + '</td><td class="mono">' + fmt(e.cum_combined) + '</td><td>'
-      + (e.odds != null ? e.odds : '—') + '</td></tr>';
+      + fmtOdds(e.odds) + '</td></tr>';
   });
   html += '</tbody></table>';
   return html;
@@ -1262,17 +1384,34 @@ function applyNodeReplay(history) {
   }
 }
 
-async function loadCheckpoints() {
+function liveCheckpointCurrent(fetchId, scene) {
+  return fetchId === state.cpFetchSeq && Number(scene) === Number(state.scene);
+}
+
+function checkpointSampleTime(frame) {
+  return frame && frame.t ? frame.t : (frame && frame.target_t) || null;
+}
+
+async function loadCheckpoints(seq, scene) {
+  seq = seq == null ? state.loadSeq : seq;
+  scene = scene == null ? state.scene : scene;
+  const fetchId = ++state.cpFetchSeq;
   try {
-    const res = await fetch('/api/checkpoints?scene=' + encodeURIComponent(state.scene));
+    const res = await fetch('/api/checkpoints?scene=' + encodeURIComponent(scene));
     const data = await res.json();
+    if (!liveCheckpointCurrent(fetchId, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
     state.checkpoints = data.board || null;
     if (state.checkpoints && state.checkpoints.frames && state.checkpoints.frames.length) {
       const labels = state.checkpoints.frames.map((f) => f.label);
-      if (!state.cpLabel || !labels.includes(state.cpLabel)) {
-        state.cpLabel = state.checkpoints.latest_label
-          || (labels.includes('SEALED') ? 'SEALED' : labels[labels.length - 1]);
+      const latest = state.checkpoints.latest_label
+        || (labels.includes('SEALED') ? 'SEALED' : labels[labels.length - 1]);
+      if (state.checkpoints.sealed) {
+        if (!state.cpLabelPinned || !state.cpLabel || !labels.includes(state.cpLabel)) {
+          state.cpLabel = labels.includes('SEALED') ? 'SEALED' : latest;
+        }
+      } else if (!state.cpLabelPinned || !state.cpLabel || !labels.includes(state.cpLabel)) {
+        state.cpLabel = latest;
       }
     } else state.cpLabel = null;
     renderCheckpoints('cpTabs', 'cpMeta', 'cpBoard', state.checkpoints, state.cpLabel, (l) => { state.cpLabel = l; });
@@ -1280,6 +1419,7 @@ async function loadCheckpoints() {
     renderLiveIntervalBoard();
     applyNodeReplay(false);
   } catch (e) {
+    if (!liveCheckpointCurrent(fetchId, scene)) return;
     state.checkpoints = null;
     $('cpTabs').innerHTML = '';
     $('cpMeta').textContent = '';
@@ -1311,7 +1451,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     : '';
   meta.textContent = [
     '區間 ' + intervalFromZh(frame) + ' → ' + labelZh(frame.label),
-    '實際時間 ' + shortTime(frame.t),
+    '實際時間 ' + shortTime(checkpointSampleTime(frame)),
     off,
     '區間ΔP ' + fmt(frame.delta_pool),
     '累計ΔP參考 ' + fmt(frame.cum_delta_pool),
@@ -1352,14 +1492,15 @@ function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLab
   box.innerHTML = html;
 }
 
-async function load(live) {
+async function load(live, opts) {
+  opts = opts || {};
   const scene = state.scene;
   const windowSec = state.windowSec;
+  const seq = ++state.loadSeq;
   syncSceneNavActive('sceneNav', scene);
   state.busy = true;
   if ($('reload')) $('reload').disabled = true;
   try {
-    await refreshSceneStatus();
     let data;
     if (live === true) {
       const url = '/api/refresh?scene=' + encodeURIComponent(scene)
@@ -1387,12 +1528,28 @@ async function load(live) {
       data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
     }
+    if (!liveLoadCurrent(seq, scene)) return;
     render(data);
-    await loadAnomalies();
-    await loadCurve();
-    await loadCheckpoints();
+    if (!opts.light) {
+      await loadRankPoints(seq, scene);
+      await loadAnomalies(seq, scene);
+      await loadCurve(seq, scene);
+      await loadCheckpoints(seq, scene);
+      state.secondaryAt = Date.now();
+    } else {
+      // Keep checkpoint nodes on the latest live sample while the race is open.
+      loadCheckpoints(seq, scene);
+      loadRankPoints(seq, scene);
+      if (Date.now() - (state.secondaryAt || 0) > 8000) {
+        state.secondaryAt = Date.now();
+        loadAnomalies(seq, scene);
+        loadCurve(seq, scene);
+      }
+    }
+    if (!liveLoadCurrent(seq, scene)) return;
     if (data.race_state === 'sealed' || data.race_state === 'finished'
         || data.lifecycle === 'SEALED' || data.lifecycle === 'CLOSED') {
+      await loadCheckpoints(seq, scene);
       if (state.curve && state.curve.points && state.curve.points.length) {
         $('replayScrub').disabled = !$('replayMode').checked;
       }
@@ -1401,6 +1558,7 @@ async function load(live) {
       state.lastJumpedFrom = null;
     }
   } catch (e) {
+    if (!liveLoadCurrent(seq, scene)) return;
     if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
       showBanner('已開賽／已封盤（已暫停自動刷新）', 'sealed');
       $('board').innerHTML = '<p class="empty">本場已封盤，彩池靜止。可點上方場次切換。</p>';
@@ -1414,8 +1572,10 @@ async function load(live) {
       $('flags').innerHTML = '';
     }
   } finally {
-    state.busy = false;
-    if ($('reload')) $('reload').disabled = false;
+    if (seq === state.loadSeq) {
+      state.busy = false;
+      if ($('reload')) $('reload').disabled = false;
+    }
   }
 }
 
@@ -1613,6 +1773,18 @@ async function loadHistScene() {
     drawRankCurve('histRankCurveCanvas', 'histRankCurveLegend', null, null, []);
   }
   try {
+    const pres = await fetch(
+      '/api/rank-points?scene=' + encodeURIComponent(scene)
+      + '&date_id=' + encodeURIComponent(dateId)
+    );
+    const pdata = await pres.json();
+    if (!pres.ok) throw new Error(pdata.error || pres.statusText);
+    renderRankPoints('histRankPointsBoard', 'histRankPointsMeta', pdata);
+  } catch (e) {
+    $('histRankPointsBoard').innerHTML = '<p class="empty">尚無累計分數</p>';
+    if ($('histRankPointsMeta')) $('histRankPointsMeta').textContent = '';
+  }
+  try {
     const ares = await fetch(
       '/api/anomalies?scene=' + encodeURIComponent(scene)
       + '&date_id=' + encodeURIComponent(dateId)
@@ -1760,10 +1932,22 @@ def _leaderboard_for(app: "AppState", *, scene: int, window: float) -> dict[str,
         window=window,
         min_delta_i=app.min_delta_i,
         min_delta_p=app.min_delta_p,
+        date_id=live_meeting_date_id(app),
         **meeting,
     )
     payload["poller_running"] = app.poller_running
     return payload
+
+
+def live_meeting_date_id(state: "AppState") -> int | None:
+    return meeting_date_id(state.store, getattr(state.poller, "date_id", None))
+
+
+def request_date_id(state: "AppState", explicit: int | None) -> int | None:
+    """History passes date_id; live routes omit it and stay on this meeting."""
+    if explicit is not None:
+        return explicit
+    return live_meeting_date_id(state)
 
 
 def leaderboard_payload(
@@ -1777,10 +1961,11 @@ def leaderboard_payload(
     minutes_to_post: float | None = None,
     meeting_active: bool = True,
     running_status: int | None = None,
+    date_id: int | None = None,
 ) -> dict[str, Any]:
     del window  # Live ranking is always the latest adjacent interval.
-    snaps = store.load_scene(scene)
-    if snaps and snaps[-1].date_id is not None:
+    snaps = store.load_scene(scene, date_id=date_id)
+    if date_id is None and snaps and snaps[-1].date_id is not None:
         latest_date = snaps[-1].date_id
         snaps = [s for s in snaps if s.date_id == latest_date]
     enrich_kw = {
@@ -1848,6 +2033,25 @@ def leaderboard_payload(
     return _enrich_refresh_meta(out, snaps, **enrich_kw)
 
 
+def rank_points_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+) -> dict[str, Any]:
+    """Adjacent-interval rank points. Reference only; does not replace live rank."""
+    snaps = store.load_scene(scene, date_id=date_id)
+    if date_id is None and snaps and snaps[-1].date_id is not None:
+        latest_date = snaps[-1].date_id
+        snaps = [s for s in snaps if s.date_id == latest_date]
+    payload = build_interval_rank_points(snaps)
+    if payload.get("scene_num") is None:
+        payload["scene_num"] = scene
+    if payload.get("date_id") is None and date_id is not None:
+        payload["date_id"] = date_id
+    return payload
+
+
 def anomalies_payload(
     store: JsonlSnapshotStore,
     *,
@@ -1864,10 +2068,19 @@ def anomalies_payload(
 
 def scenes_status_payload(state: "AppState") -> dict[str, Any]:
     """Per-scene lifecycle for scene-nav + auto-jump after seal."""
+    date_id = live_meeting_date_id(state)
+    meeting_has_snaps = False
+    if date_id is not None:
+        meeting_has_snaps = any(
+            state.store.load_scene(n, date_id=date_id) for n in state.scenes
+        )
     rows: list[dict[str, Any]] = []
     for n in state.scenes:
-        snaps = state.store.load_scene(n)
+        snaps = state.store.load_scene(n, date_id=date_id)
         if not snaps:
+            leftover_only = meeting_has_snaps and bool(state.store.load_scene(n))
+            if leftover_only:
+                continue
             rows.append(
                 {
                     "scene_num": n,
@@ -1876,6 +2089,7 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
                     "sealed": False,
                     "sealed_zh": None,
                     "snapshot_count": 0,
+                    "date_id": date_id,
                 }
             )
             continue
@@ -1896,21 +2110,17 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
                 "sealed_zh": "封盤" if sealed else None,
                 "snapshot_count": len(snaps),
                 "scene_status": snaps[-1].scene_status,
+                "date_id": date_id if date_id is not None else snaps[-1].date_id,
+                "minutes_to_post": state.poller.minutes_to_post(n),
             }
         )
 
-    focus = None
-    try:
-        timely = parse_timely(state.client.fetch_timely())
-        focus = timely.get("focus_scene")
-    except Exception:  # noqa: BLE001 — optional hint only
-        focus = None
-
     return {
         "scenes": rows,
-        "focus_scene": focus,
+        "focus_scene": getattr(state.poller, "focus_scene", None),
         "meeting_active": state.poller.meeting_active,
         "running_status": state.poller.running_status,
+        "date_id": date_id,
     }
 
 
@@ -2018,6 +2228,7 @@ class AppState:
     def curve_payload(
         self, scene: int, *, date_id: int | None = None
     ) -> dict[str, Any]:
+        date_id = request_date_id(self, date_id)
         # Persist checkpoints before optional raw prune (same seal path as curves)
         ensure_checkpoints_for_scene(
             self.store,
@@ -2054,6 +2265,7 @@ class AppState:
     def checkpoint_payload(
         self, scene: int, *, date_id: int | None = None
     ) -> dict[str, Any]:
+        date_id = request_date_id(self, date_id)
         board = ensure_checkpoints_for_scene(
             self.store,
             self.checkpoints,
@@ -2084,6 +2296,7 @@ class AppState:
         date_id: int | None = None,
         label: str | None = None,
     ) -> dict[str, Any]:
+        date_id = request_date_id(self, date_id)
         cp = ensure_checkpoints_for_scene(
             self.store,
             self.checkpoints,
@@ -2302,6 +2515,24 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         ),
                     )
                     return
+                if path == "/api/v1/rank-points":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_rank_points(
+                            rank_points_payload(
+                                state.store,
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
+                        ),
+                    )
+                    return
                 if path == "/api/v1/anomalies":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -2312,7 +2543,11 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(
                         200,
                         wrap_anomalies(
-                            anomalies_payload(state.store, scene=scene, date_id=date_id)
+                            anomalies_payload(
+                                state.store,
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
                         ),
                     )
                     return
@@ -2405,7 +2640,26 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 except (TypeError, ValueError):
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
-                self._json(200, anomalies_payload(state.store, scene=scene, date_id=date_id))
+                self._json(
+                    200,
+                    anomalies_payload(
+                        state.store, scene=scene, date_id=request_date_id(state, date_id)
+                    ),
+                )
+                return
+            if path == "/api/rank-points":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(
+                    200,
+                    rank_points_payload(
+                        state.store, scene=scene, date_id=request_date_id(state, date_id)
+                    ),
+                )
                 return
             if path == "/api/replay":
                 try:
@@ -2460,7 +2714,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._json(400, {"error": "invalid scene/window"})
                 return
             # If already sealed/finished from store, skip live hammer — soft success
-            existing = state.store.load_scene(scene)
+            live_date = live_meeting_date_id(state)
+            existing = state.store.load_scene(scene, date_id=live_date)
             if existing and (
                 existing[-1].lifecycle in {"SEALED", "CLOSED"}
                 or looks_sealed(existing)
@@ -2483,7 +2738,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     scene_num=scene,
                     date_id=state.poller.date_id,
                 )
-                snaps_now = state.store.load_scene(scene)
+                snaps_now = state.store.load_scene(
+                    scene, date_id=live_meeting_date_id(state)
+                )
                 if snaps_now and looks_sealed(snaps_now):
                     payload = _leaderboard_for(state, scene=scene, window=window)
                     payload["fetch_note"] = fetch_note
