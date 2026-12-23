@@ -1,0 +1,339 @@
+"""賠率縮短 and 位置錢追上來 accumulate from the first frame."""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+
+from cashflow.index_boards import (
+    GAP_HINT_ZH,
+    HIT_RATE_NOTE_ZH,
+    SHORTEN_HINT_ZH,
+    build_index_boards,
+    gap_widen_scores,
+    implied_shares,
+    positive_top6,
+    rank_by_score,
+    sample_indexes,
+    shorten_ratios,
+    shorten_scores,
+)
+from cashflow.leaderboard import build_live_leaderboard
+from cashflow.models import OddsSnapshot
+from cashflow.ranking import PLA_SCORE_WEIGHT
+from cashflow.rank_points import build_interval_rank_points
+from cashflow.store import JsonlSnapshotStore
+from cashflow.web import PAGE_HTML, AppState, index_boards_payload, leaderboard_payload, make_handler
+
+
+def _snap(
+    fetched_at: str,
+    *,
+    win: dict[str, float],
+    pla: dict[str, float] | None = None,
+    pool_win: float = 1_000_000,
+    pool_pla: float = 400_000,
+    lifecycle: str = "LATE",
+    scene_status: int = 1,
+    date_id: int = 573,
+    scene_num: int = 1,
+) -> OddsSnapshot:
+    return OddsSnapshot(
+        fetched_at=fetched_at,
+        date_id=date_id,
+        scene_num=scene_num,
+        win=win,
+        pla=pla or {h: max(v / 2.0, 1.1) for h, v in win.items()},
+        pool={"WIN": pool_win, "PLA": pool_pla},
+        lifecycle=lifecycle,
+        scene_status=scene_status,
+    )
+
+
+def test_implied_shares_skip_odds_at_or_below_one():
+    shares = implied_shares({"1": 2.0, "2": 1.0, "3": 0.8, "4": 4.0})
+    assert set(shares) == {"1", "4"}
+    assert abs(shares["1"] + shares["4"] - 1.0) < 1e-12
+    assert shares["1"] > shares["4"]
+
+
+def test_shorten_uses_first_frame_not_previous_or_25s_lookback():
+    snaps = [
+        _snap("2026-12-23T18:00:00+08:00", win={"1": 10.0, "2": 8.0}),
+        _snap("2026-12-23T18:00:10+08:00", win={"1": 6.0, "2": 8.0}),
+        _snap("2026-12-23T18:00:40+08:00", win={"1": 7.0, "2": 9.0}),
+    ]
+    payload = build_index_boards(snaps)
+    assert payload["baseline"] == "first_frame"
+    assert payload["first_at"] == "2026-12-23T18:00:00+08:00"
+    horse1 = next(row for row in payload["shorten"]["leaderboard"] if row["horse"] == "1")
+    horse2 = next(row for row in payload["shorten"]["leaderboard"] if row["horse"] == "2")
+    # 7.0 is back up from 6.0, but still below the first-frame 10.0.
+    assert abs(horse1["ratio"] - 0.7) < 1e-12
+    assert abs(horse1["score"] - 0.3) < 1e-12
+    assert horse1["ratio"] != 7.0 / 6.0
+    # Horse 2 rose versus the first frame, so it is deducted.
+    assert abs(horse2["score"] - (1.0 - 9.0 / 8.0)) < 1e-12
+    assert horse2["score"] < 0
+    assert payload["shorten"]["top6"] == ["1"]
+
+
+def test_shorten_unchanged_is_zero_unranked_rise_is_negative():
+    ratios = shorten_ratios(
+        {"1": 4.0, "2": 6.0, "5": 3.0},
+        {"1": 5.0, "2": 5.0, "5": 3.0},
+    )
+    scores = shorten_scores(ratios)
+    assert abs(scores["1"] - 0.2) < 1e-12
+    assert scores["5"] == 0.0
+    assert abs(scores["2"] - (-0.2)) < 1e-12
+    ranked = rank_by_score(scores)
+    assert [h for h, _ in ranked] == ["1", "2", "5"]
+    assert positive_top6(ranked) == ["1"]
+
+
+def test_zero_and_negative_shorten_rows():
+    snaps = [
+        _snap("2026-12-23T18:00:00+08:00", win={"1": 5.0, "2": 8.0, "3": 9.0, "4": 6.0}),
+        _snap("2026-12-23T18:00:30+08:00", win={"1": 4.0, "2": 8.0, "3": 10.0, "4": 6.0}),
+    ]
+    payload = build_index_boards(snaps)
+    rows = payload["shorten"]["leaderboard"]
+    assert [row["horse"] for row in rows] == ["1", "3", "2", "4"]
+    assert rows[0]["rank"] == 1 and rows[0]["score"] > 0
+    assert rows[1]["rank"] == 2 and rows[1]["score"] < 0
+    assert rows[2]["rank"] is None and rows[2]["score"] == 0
+    assert rows[3]["rank"] is None and rows[3]["score"] == 0
+    assert payload["shorten"]["top6"] == ["1"]
+
+
+def test_gap_widen_scores_only_when_gap_expands_and_never_deducts():
+    first_win = {"1": 4.0, "2": 4.0, "3": 4.0}
+    first_pla = {"1": 2.0, "2": 2.0, "3": 2.0}
+    # Horse 1 PLA shortens, so its place-minus-win gap widens.
+    # Horses 2 and 3 narrow or stay flat after renormalizing, so they score 0.
+    now_win = {"1": 4.0, "2": 4.0, "3": 4.0}
+    now_pla = {"1": 1.4, "2": 2.0, "3": 2.0}
+    scores = gap_widen_scores(now_win, now_pla, first_win, first_pla)
+    assert scores["1"] > 0
+    assert scores["2"] == 0.0
+    assert scores["3"] == 0.0
+    ranked = rank_by_score(scores)
+    assert ranked[0][0] == "1"
+    assert all(score >= 0 for _, score in ranked)
+    assert positive_top6(ranked) == ["1"]
+
+
+def test_gap_widen_skips_horse_missing_any_share():
+    scores = gap_widen_scores(
+        {"1": 3.0, "2": 6.0},
+        {"1": 1.8, "2": 1.0},
+        {"1": 3.2, "2": 5.5},
+        {"1": 1.7, "2": 2.4},
+    )
+    assert set(scores) == {"1"}
+
+
+def test_stats_use_frozen_cumulative_scores_and_positive_top6_counts():
+    snaps = [
+        _snap("2026-12-23T18:00:00+08:00", win={"1": 10.0, "2": 10.0, "3": 10.0}),
+        _snap("2026-12-23T18:00:10+08:00", win={"1": 9.0, "2": 10.0, "3": 10.0}),
+        _snap("2026-12-23T18:00:25+08:00", win={"1": 8.0, "2": 10.0, "3": 12.0}),
+        _snap("2026-12-23T18:00:50+08:00", win={"1": 7.0, "2": 11.0, "3": 12.0}),
+    ]
+    assert sample_indexes(snaps) == [0, 2, 3]
+    payload = build_index_boards(snaps)
+    stats = {row["horse"]: row for row in payload["shorten"]["stats"]}
+    # Frozen now vs first: horse 1 = 1 - 0.7 = 0.3; horse 2 = 1 - 1.1 = -0.1; horse 3 = 1 - 1.2 = -0.2
+    assert abs(stats["1"]["cum_score"] - 0.3) < 1e-12
+    assert abs(stats["2"]["cum_score"] - (-0.1)) < 1e-12
+    assert abs(stats["3"]["cum_score"] - (-0.2)) < 1e-12
+    assert stats["1"]["pick_count"] >= 1
+    assert payload["shorten"]["top6"] == ["1"]
+
+
+def test_boards_freeze_at_first_seal_and_ignore_later_frames():
+    base = [
+        _snap("2026-12-23T18:00:00+08:00", win={"1": 6.0, "2": 8.0, "3": 9.0}),
+        _snap("2026-12-23T18:00:30+08:00", win={"1": 5.0, "2": 8.2, "3": 9.1}),
+        _snap(
+            "2026-12-23T18:01:00+08:00",
+            win={"1": 4.8, "2": 8.3, "3": 9.2},
+            lifecycle="SEALED",
+            scene_status=5,
+        ),
+    ]
+    before = build_index_boards(base)
+    after = build_index_boards(
+        base
+        + [
+            _snap(
+                "2026-12-23T18:02:00+08:00",
+                win={"1": 20.0, "2": 2.0, "3": 3.0},
+                lifecycle="SEALED",
+                scene_status=5,
+            )
+        ]
+    )
+    assert before["frozen"] is True
+    assert after["frozen"] is True
+    assert after["now_at"] == "2026-12-23T18:01:00+08:00"
+    assert after["shorten"]["top6"] == before["shorten"]["top6"]
+    assert after["gap_widen"]["top6"] == before["gap_widen"]["top6"]
+    assert after["shorten"]["stats"] == before["shorten"]["stats"]
+    assert after["shorten"]["leaderboard"] == before["shorten"]["leaderboard"]
+
+
+def test_hit_rate_is_absent_and_copy_says_places_are_required():
+    payload = build_index_boards(
+        [
+            _snap("2026-12-23T18:00:00+08:00", win={"1": 5.0, "2": 7.0}),
+            _snap("2026-12-23T18:00:30+08:00", win={"1": 4.5, "2": 7.2}),
+        ]
+    )
+    assert payload["hit_rate_available"] is False
+    assert "入圍率要有名次才能算" in payload["hit_rate_note_zh"]
+    assert payload["is_reference"] is True
+    assert payload["replaces_latest_interval_rank"] is False
+    assert "密封" not in SHORTEN_HINT_ZH
+    assert "密封" not in GAP_HINT_ZH
+    assert "封盤" in SHORTEN_HINT_ZH
+    assert "不扣分" in GAP_HINT_ZH
+    assert HIT_RATE_NOTE_ZH in SHORTEN_HINT_ZH
+    dumped = json.dumps(payload, ensure_ascii=False)
+    assert '"hit_rate":' not in dumped.replace('"hit_rate_available"', "").replace(
+        '"hit_rate_note_zh"', ""
+    )
+
+
+def test_index_boards_do_not_change_live_rank_or_rank_points_or_pla_weight(tmp_path):
+    snaps = [
+        _snap("2026-12-23T18:00:00+08:00", win={"1": 5.0, "2": 7.0, "3": 9.0}, pool_win=1_000_000),
+        _snap(
+            "2026-12-23T18:00:30+08:00",
+            win={"1": 4.6, "2": 7.1, "3": 9.2},
+            pool_win=1_080_000,
+        ),
+    ]
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    for snap in snaps:
+        store.append(snap)
+    live = leaderboard_payload(store, scene=1, min_delta_i=1, min_delta_p=1)
+    points = build_interval_rank_points(snaps)
+    boards = index_boards_payload(store, scene=1)
+    built = build_live_leaderboard(snaps, min_abs_delta_i=1, min_delta_p=1)
+    assert PLA_SCORE_WEIGHT == 1.0
+    assert live["window"]["kind"] == "adjacent"
+    assert live["leaderboard"]
+    assert points["rank_basis"] == "interval_rank_points"
+    assert boards["shorten"]["top6"]
+    assert "ratio" not in live["leaderboard"][0]
+    assert built is not None
+
+
+def test_index_boards_payload_does_not_cross_race_days(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    store.append(_snap("2026-12-20T18:00:00+08:00", win={"1": 5.0, "2": 8.0}, date_id=572))
+    store.append(_snap("2026-12-20T18:00:30+08:00", win={"1": 4.0, "2": 8.0}, date_id=572))
+    store.append(_snap("2026-12-23T18:00:00+08:00", win={"1": 6.0, "2": 9.0}))
+    store.append(_snap("2026-12-23T18:00:30+08:00", win={"1": 5.5, "2": 9.1}))
+    live = index_boards_payload(store, scene=1)
+    hist = index_boards_payload(store, scene=1, date_id=572)
+    assert live["date_id"] == 573
+    assert hist["date_id"] == 572
+    assert live["shorten"]["top6"] == ["1"]
+    assert hist["shorten"]["top6"] == ["1"]
+    live_ratio = next(row["ratio"] for row in live["shorten"]["leaderboard"] if row["horse"] == "1")
+    hist_ratio = next(row["ratio"] for row in hist["shorten"]["leaderboard"] if row["horse"] == "1")
+    assert abs(live_ratio - (5.5 / 6.0)) < 1e-12
+    assert abs(hist_ratio - (4.0 / 5.0)) < 1e-12
+
+
+def test_index_boards_http_and_ui_copy(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    store.append(_snap("2026-12-23T18:00:00+08:00", win={"1": 5.0, "2": 8.0, "3": 9.0}))
+    store.append(_snap("2026-12-23T18:00:30+08:00", win={"1": 4.4, "2": 8.1, "3": 9.2}))
+    store.append(
+        _snap(
+            "2026-12-23T18:01:00+08:00",
+            win={"1": 4.2, "2": 8.2, "3": 9.3},
+            lifecycle="SEALED",
+            scene_status=5,
+        )
+    )
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[1],
+        default_scene=1,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=100,
+        min_delta_p=100,
+    )
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/")
+        html = conn.getresponse().read().decode()
+        assert "賠率縮短" in html
+        assert "位置錢追上來" in html
+        assert "歷史賠率縮短" in html
+        assert "歷史位置錢追上來" in html
+        assert "不取代最新區間排名" in html
+        assert "第一幀" in html
+        assert "/api/index-boards" in html
+        assert "密封" not in html
+        assert "封盤" in html
+        assert "赔率缩短" not in html
+        live_html = html[html.find('id="view-live"') : html.find('id="view-history"')]
+        hist_html = html[html.find('id="view-history"') : html.find('id="view-ops"')]
+        assert "賠率縮短" in live_html
+        assert "位置錢追上來" in live_html
+        assert "歷史賠率縮短" in hist_html
+        assert "最新區間排名" in live_html
+        assert "累計分數參考" in live_html
+
+        conn.request("GET", "/api/index-boards?scene=1")
+        payload = json.loads(conn.getresponse().read())
+        assert payload["is_reference"] is True
+        assert payload["frozen"] is True
+        assert payload["baseline"] == "first_frame"
+        assert payload["shorten"]["leaderboard"]
+        assert payload["shorten"]["leaderboard"][0]["score"] is not None
+        assert payload["hit_rate_available"] is False
+        assert "密封" not in json.dumps(payload, ensure_ascii=False)
+
+        conn.request("GET", "/api/index-boards?scene=1&date_id=573")
+        hist = json.loads(conn.getresponse().read())
+        assert hist["date_id"] == 573
+        assert hist["shorten"]["top6"] == payload["shorten"]["top6"]
+
+        conn.request("GET", "/api/leaderboard?scene=1")
+        live = json.loads(conn.getresponse().read())
+        assert live["window"]["kind"] == "adjacent"
+        assert "ratio" not in live["leaderboard"][0]
+    finally:
+        httpd.shutdown()
+        state.stop_poller()
+
+
+def test_page_html_uses_traditional_index_names():
+    assert "賠率縮短" in PAGE_HTML
+    assert "位置錢追上來" in PAGE_HTML
+    assert "歷史賠率縮短" in PAGE_HTML
+    assert "歷史位置錢追上來" in PAGE_HTML
+    assert "赔率缩短" not in PAGE_HTML
+    assert "位置钱追上来" not in PAGE_HTML
+    assert "入圍率要有名次才能算" in PAGE_HTML
+    assert "正分前6次數" in PAGE_HTML
+    assert "第一幀" in PAGE_HTML
+    assert "密封" not in PAGE_HTML
+    assert "比較幀是時間不晚於現在減 25 秒" not in PAGE_HTML

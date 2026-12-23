@@ -58,6 +58,7 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
+| `GET /api/index-boards?scene=&date_id=` | 賠率縮短 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
 | `GET /api/history` | Retained ~15 race days + per-scene curve/checkpoint flags |
@@ -247,6 +248,17 @@ Reference board only. It does not replace **最新區間排名**, and it does no
 
 From the first snapshot of the scene, every usable adjacent interval is ranked by the current ΔWIN+ΔPLA score. Rank 1 gets 8 points, rank 2 gets 7, … rank 8 gets 1, rank 9 and after get 0. Equal amounts rank the smaller horse number first; ranks are not shared. An interval counts only when its end is not later than the first 封盤 frame, and only when WIN pool, PLA pool, WIN odds, or PLA odds changed. After 封盤 the board stays at the pre-seal totals. Live and history pages both show this board, labelled **參考**.
 
+### 賠率縮短 / 位置錢追上來
+
+Reference boards only. They do not replace **最新區間排名**, and they do not change sudden-inflow thresholds, `PLA_SCORE_WEIGHT`, or the cumulative rank-point board.
+
+Both boards accumulate from the scene’s first snapshot to now, then freeze at the first 封盤 frame. They do not compare the latest quote with the previous snapshot or with a 25-second lookback. Cashflow has no `win_drop`, so 賠率縮短 does not invent a fallback.
+
+- **賠率縮短:** `ratio = now WIN / first-frame WIN`. Keep horses whose WIN odds on both frames are `> 1`. Board score = `1 - ratio`. Only a lower WIN than the first frame earns a positive score. Equal to the first frame scores 0, is not ranked, and may sit at the bottom with no rank. Higher than the first frame keeps a negative score. An intermediate rebound still counts as shortened when now is still below the first frame. Rank by score descending, then horse number. Top 6 marks only positive-score horses.
+- **位置錢追上來:** each frame normalizes `1/odds` into WIN share and PLA share; odds `<= 1` are left out. Gap = PLA share − WIN share. Score only when the gap from the first frame to now has widened. Unchanged or narrowed scores 0, with no deduction and no place on the positive board. Rank by score descending, then horse number. Top 6 marks only positive-score horses.
+
+Stats use these cumulative scores and count how often each horse entered the positive-score top 6 on frames sampled at least 25 seconds apart from the first snapshot through the first 封盤 frame. After 封盤 the boards freeze. Snapshots have no finishing order, and the page has no results source, so hit rate is not shown; the copy says 入圍率 needs finishing places.
+
 ### 突發流入次數 / 即時流入異常
 
 Reference boards only. Computed from **raw** adjacent snapshots for every horse (not the interval rank boards, downsampled curves, or interpolated checkpoints). Ranking is **event count**, not cumulative ΔWIN+ΔPLA.
@@ -274,6 +286,7 @@ src/cashflow/
   ranking.py           # PLA_SCORE_WEIGHT=1.0 (backup 0.5 comment only)
   anomalies.py         # sudden-inflow count + live jump boards from raw snaps
   rank_points.py       # adjacent-interval rank points (reference board)
+  index_boards.py      # first-frame 賠率縮短 / 位置錢追上來 (reference boards)
   leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1
