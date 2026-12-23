@@ -173,6 +173,8 @@ def test_http_endpoints(tmp_path):
         assert "假設投注回報" in hist_html_chk
         assert "/api/hypothetical-returns" in html
         assert "returns-scroll" in html
+        assert "histReturnsSeq" in html
+        assert "seq !== state.histReturnsSeq" in html
         assert "未中場次派彩 0" in html
         assert "入圍率要有名次才能算" in html
         assert "赔率缩短" not in html

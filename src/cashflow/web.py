@@ -559,6 +559,7 @@ const state = {
   histRankCurveHorses: null,
   histReturnsPool: 'WIN',
   histReturnsScope: 'all',
+  histReturnsSeq: 0,
 };
 
 function qsParam(name) {
@@ -1941,6 +1942,7 @@ async function loadHypotheticalReturns() {
   const scopeEl = $('histReturnsScope');
   if (poolEl) state.histReturnsPool = poolEl.value || 'WIN';
   if (scopeEl) state.histReturnsScope = scopeEl.value || 'all';
+  const seq = ++state.histReturnsSeq;
   let url = '/api/hypothetical-returns?pool=' + encodeURIComponent(state.histReturnsPool);
   if (state.histReturnsScope === 'day' && state.histDateId != null) {
     url += '&date_id=' + encodeURIComponent(state.histDateId);
@@ -1951,9 +1953,11 @@ async function loadHypotheticalReturns() {
   try {
     const res = await fetch(url);
     const data = await res.json();
+    if (seq !== state.histReturnsSeq) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
     renderHypotheticalReturns(data);
   } catch (e) {
+    if (seq !== state.histReturnsSeq) return;
     if ($('histReturnsBoard')) {
       $('histReturnsBoard').innerHTML = '<p class="empty">假設投注回報載入失敗：'
         + (e.message || e) + '</p>';
