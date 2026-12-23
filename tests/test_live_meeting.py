@@ -374,3 +374,175 @@ console.log('ok');
         )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "ok" in proc.stdout
+
+
+def test_live_checkpoint_refresh_replaces_provisional_node_and_formats_odds():
+    """A later live tick must repaint checkpoint rows from the newest sample."""
+    import subprocess
+    import tempfile
+
+    html = PAGE_HTML
+    start = html.find("<script>") + len("<script>")
+    end = html.rfind("</script>")
+    script = html[start:end].replace("boot();", "")
+    runner = r"""
+const fs = require('fs');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+const els = {};
+function el(id) {
+  if (!els[id]) {
+    els[id] = {
+      id,
+      innerHTML: '',
+      textContent: '',
+      className: '',
+      classList: { contains: () => false, toggle: () => {} },
+      hidden: false,
+      disabled: false,
+      value: '',
+      options: [],
+      checked: false,
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      getAttribute: () => null,
+      closest: () => null,
+      getContext: () => ({
+        clearRect: () => {},
+        fillText: () => {},
+        beginPath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        stroke: () => {},
+        setLineDash: () => {},
+        fillRect: () => {},
+        measureText: () => ({ width: 0 }),
+        arc: () => {},
+        fill: () => {},
+      }),
+      removeAttribute: () => {},
+      setAttribute: () => {},
+      width: 640,
+      height: 220,
+    };
+  }
+  return els[id];
+}
+global.document = { getElementById: (id) => el(id) };
+global.location = { search: '', href: 'http://local/', pathname: '/' };
+global.history = { replaceState: () => {} };
+global.URL = URL;
+global.URLSearchParams = URLSearchParams;
+
+function board(sampleT, odds) {
+  return {
+    sealed: false,
+    latest_label: 'T-4',
+    frames: [{
+      label: 'T-4',
+      t: sampleT,
+      target_t: sampleT,
+      offset_sec: 0,
+      interval_from: 'T-5',
+      delta_pool: 1000,
+      cum_delta_pool: 2000,
+      leaderboard: [{
+        rank: 1, horse: '12', delta_investment_est: 10, delta_win: 6, delta_pla: 4,
+        share_of_delta_pool: 0.2, cum_combined: 20, odds: odds,
+      }],
+      cumulative_leaderboard: [],
+    }],
+    rank_curve: { horses: ['12'], points: [{ label: 'T-4', ranks: { '12': 1 }, amounts: { '12': 10 } }] },
+  };
+}
+
+let checkpointCalls = 0;
+global.fetch = async (url) => {
+  const u = String(url);
+  if (u.includes('/api/leaderboard')) {
+    return {
+      ok: true,
+      json: async () => ({
+        scene_num: 3,
+        lifecycle: 'LATE',
+        race_state: 'open',
+        leaderboard: [{ rank: 1, horse: '12', delta_investment_est: 10, delta_win: 6, delta_pla: 4, share_of_delta_pool: 1, odds_t1: 3, odds_t2: 2.9, confidence: 'ok' }],
+        delta_pool: 10,
+        window: { t1: 't1', t2: 'LIVE' },
+        suggested_refresh_sec: 2,
+        meeting_active: true,
+      }),
+    };
+  }
+  if (u.includes('/api/checkpoints')) {
+    if (u.includes('date_id=')) {
+      console.error('live checkpoints must not pin a history date_id', u);
+      process.exit(1);
+    }
+    checkpointCalls += 1;
+    const latest = checkpointCalls > 1;
+    return {
+      ok: true,
+      json: async () => ({
+        scene_num: 3,
+        date_id: 573,
+        board: latest
+          ? board('2026-12-23T19:25:54.398+08:00', 3.0643814599483203)
+          : board('2026-12-23T19:22:31+08:00', 8.720997271540986),
+      }),
+    };
+  }
+  return { ok: true, json: async () => ({ scenes: [], points: [], count_board: [], live_board: [], board: null, series: null }) };
+};
+
+require('vm').runInThisContext(script);
+state.scene = 3;
+state.cfg = { scenes: [3] };
+state.secondaryAt = Date.now();
+await load(false);
+const firstMeta = document.getElementById('cpMeta').textContent;
+const firstBoard = document.getElementById('cpBoard').innerHTML;
+if (!firstMeta.includes('19:22:31')) {
+  console.error('first sample time missing', firstMeta);
+  process.exit(1);
+}
+if (!firstBoard.includes('8.72') || firstBoard.includes('8.720997271540986')) {
+  console.error('first odds not formatted', firstBoard);
+  process.exit(1);
+}
+state.loadSeq += 1;
+await load(false, { light: true });
+await new Promise((resolve) => setTimeout(resolve, 20));
+const nextMeta = document.getElementById('cpMeta').textContent;
+const nextBoard = document.getElementById('cpBoard').innerHTML;
+if (!nextMeta.includes('19:25:54')) {
+  console.error('refreshed sample time missing', nextMeta);
+  process.exit(1);
+}
+if (nextMeta.includes('19:22:31')) {
+  console.error('stale provisional node kept', nextMeta);
+  process.exit(1);
+}
+if (!nextBoard.includes('3.06') || nextBoard.includes('3.0643814599483203')) {
+  console.error('refreshed odds not formatted', nextBoard);
+  process.exit(1);
+}
+console.log('ok');
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        script_path = Path(tmp) / "page.js"
+        runner_path = Path(tmp) / "run.cjs"
+        script_path.write_text(script, encoding="utf-8")
+        runner_path.write_text(
+            "const run = async () => {\n" + runner + "\n};\nrun().catch((e) => { console.error(e); process.exit(1); });\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            ["node", str(runner_path), str(script_path)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "ok" in proc.stdout
+    assert "/api/checkpoints?scene=' + encodeURIComponent(scene)\n      + '&date_id='" in PAGE_HTML
+    assert "密封" not in PAGE_HTML

@@ -331,3 +331,14 @@ def test_scene_picker_highlight_follows_shown_scene():
     assert "clearLiveSceneView()" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "封盤" in PAGE_HTML
+    assert "function fmtOdds(" in PAGE_HTML
+    table = PAGE_HTML[
+        PAGE_HTML.find("function renderIntervalTable") : PAGE_HTML.find("function frameByLabel")
+    ]
+    assert "fmtOdds(e.odds)" in table
+    assert "(e.odds != null ? e.odds : '—')" not in table
+    live_load = PAGE_HTML[
+        PAGE_HTML.find("async function load(live") : PAGE_HTML.find("function render(data)")
+    ]
+    assert "loadCheckpoints(seq, scene)" in live_load
+    assert "Keep checkpoint nodes on the latest live sample" in PAGE_HTML

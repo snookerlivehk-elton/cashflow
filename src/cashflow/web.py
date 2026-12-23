@@ -441,6 +441,8 @@ const state = {
   replayIndex: null,
   checkpoints: null,
   cpLabel: null,
+  cpLabelPinned: false,
+  cpFetchSeq: 0,
   nodeReplayIndex: 0,
   rankCurveHorses: null,
   histDateId: null,
@@ -467,6 +469,13 @@ function setQs(patch) {
 function fmt(n) {
   if (n == null || Number.isNaN(n)) return '—';
   return Number(n).toLocaleString('en-HK', { maximumFractionDigits: 0 });
+}
+function fmtOdds(n) {
+  if (n == null || n === '' || Number.isNaN(Number(n))) return '—';
+  const x = Number(n);
+  const rounded = Math.round(x * 100) / 100;
+  if (Math.abs(rounded - Math.round(rounded)) < 1e-9) return String(Math.round(rounded));
+  return String(rounded);
 }
 function pct(n) {
   if (n == null) return '—';
@@ -633,6 +642,7 @@ async function boot() {
     const btn = ev.target.closest('button[data-label]');
     if (!btn) return;
     state.cpLabel = btn.getAttribute('data-label');
+    state.cpLabelPinned = true;
     renderCheckpoints('cpTabs', 'cpMeta', 'cpBoard', state.checkpoints, state.cpLabel, (l) => { state.cpLabel = l; });
     syncNodeReplayFromLabel(state.checkpoints, state.cpLabel, false);
   });
@@ -756,6 +766,9 @@ function armTimer() {
 async function tick() {
   if (state.page !== 'live') return;
   if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
+    if (!state.checkpoints || !state.checkpoints.sealed) {
+      await loadCheckpoints(state.loadSeq, state.scene);
+    }
     await maybeJumpScene();
     armTimer();
     return;
@@ -809,6 +822,7 @@ async function maybeJumpScene() {
   state.lastJumpedFrom = cur;
   state.scene = next;
   state.rankCurveHorses = null;
+  clearLiveSceneView();
   setQs({ scene: next });
   showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
   await refreshSceneStatus();
@@ -905,6 +919,9 @@ function clearLiveSceneView() {
   if ($('cpMeta')) $('cpMeta').textContent = '';
   state.curve = null;
   state.checkpoints = null;
+  state.cpLabel = null;
+  state.cpLabelPinned = false;
+  state.cpFetchSeq += 1;
   drawCurve('curveCanvas', 'curveLegend', null, null);
 }
 
@@ -959,7 +976,7 @@ async function scrubReplay(index) {
       html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
         + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
         + '</td><td>' + fmt(e.delta_pla) + '</td><td>'
-        + (e.odds != null ? e.odds : '—') + '</td></tr>';
+        + fmtOdds(e.odds) + '</td></tr>';
     });
     html += '</tbody></table>';
     $('replayBoard').innerHTML = html;
@@ -1050,7 +1067,7 @@ function renderIntervalTable(rows, emptyText) {
       + fmt(e.delta_investment_est) + '</td><td class="mono">' + fmt(e.delta_win)
       + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>' + pct(e.share_of_delta_pool)
       + '</td><td class="mono">' + fmt(e.cum_combined) + '</td><td>'
-      + (e.odds != null ? e.odds : '—') + '</td></tr>';
+      + fmtOdds(e.odds) + '</td></tr>';
   });
   html += '</tbody></table>';
   return html;
@@ -1296,20 +1313,34 @@ function applyNodeReplay(history) {
   }
 }
 
+function liveCheckpointCurrent(fetchId, scene) {
+  return fetchId === state.cpFetchSeq && Number(scene) === Number(state.scene);
+}
+
+function checkpointSampleTime(frame) {
+  return frame && frame.t ? frame.t : (frame && frame.target_t) || null;
+}
+
 async function loadCheckpoints(seq, scene) {
   seq = seq == null ? state.loadSeq : seq;
   scene = scene == null ? state.scene : scene;
+  const fetchId = ++state.cpFetchSeq;
   try {
     const res = await fetch('/api/checkpoints?scene=' + encodeURIComponent(scene));
     const data = await res.json();
-    if (!liveLoadCurrent(seq, scene)) return;
+    if (!liveCheckpointCurrent(fetchId, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
     state.checkpoints = data.board || null;
     if (state.checkpoints && state.checkpoints.frames && state.checkpoints.frames.length) {
       const labels = state.checkpoints.frames.map((f) => f.label);
-      if (!state.cpLabel || !labels.includes(state.cpLabel)) {
-        state.cpLabel = state.checkpoints.latest_label
-          || (labels.includes('SEALED') ? 'SEALED' : labels[labels.length - 1]);
+      const latest = state.checkpoints.latest_label
+        || (labels.includes('SEALED') ? 'SEALED' : labels[labels.length - 1]);
+      if (state.checkpoints.sealed) {
+        if (!state.cpLabelPinned || !state.cpLabel || !labels.includes(state.cpLabel)) {
+          state.cpLabel = labels.includes('SEALED') ? 'SEALED' : latest;
+        }
+      } else if (!state.cpLabelPinned || !state.cpLabel || !labels.includes(state.cpLabel)) {
+        state.cpLabel = latest;
       }
     } else state.cpLabel = null;
     renderCheckpoints('cpTabs', 'cpMeta', 'cpBoard', state.checkpoints, state.cpLabel, (l) => { state.cpLabel = l; });
@@ -1317,7 +1348,7 @@ async function loadCheckpoints(seq, scene) {
     renderLiveIntervalBoard();
     applyNodeReplay(false);
   } catch (e) {
-    if (!liveLoadCurrent(seq, scene)) return;
+    if (!liveCheckpointCurrent(fetchId, scene)) return;
     state.checkpoints = null;
     $('cpTabs').innerHTML = '';
     $('cpMeta').textContent = '';
@@ -1349,7 +1380,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     : '';
   meta.textContent = [
     '區間 ' + intervalFromZh(frame) + ' → ' + labelZh(frame.label),
-    '實際時間 ' + shortTime(frame.t),
+    '實際時間 ' + shortTime(checkpointSampleTime(frame)),
     off,
     '區間ΔP ' + fmt(frame.delta_pool),
     '累計ΔP參考 ' + fmt(frame.cum_delta_pool),
@@ -1433,15 +1464,19 @@ async function load(live, opts) {
       await loadCurve(seq, scene);
       await loadCheckpoints(seq, scene);
       state.secondaryAt = Date.now();
-    } else if (Date.now() - (state.secondaryAt || 0) > 8000) {
-      state.secondaryAt = Date.now();
-      loadAnomalies(seq, scene);
-      loadCurve(seq, scene);
+    } else {
+      // Keep checkpoint nodes on the latest live sample while the race is open.
       loadCheckpoints(seq, scene);
+      if (Date.now() - (state.secondaryAt || 0) > 8000) {
+        state.secondaryAt = Date.now();
+        loadAnomalies(seq, scene);
+        loadCurve(seq, scene);
+      }
     }
     if (!liveLoadCurrent(seq, scene)) return;
     if (data.race_state === 'sealed' || data.race_state === 'finished'
         || data.lifecycle === 'SEALED' || data.lifecycle === 'CLOSED') {
+      await loadCheckpoints(seq, scene);
       if (state.curve && state.curve.points && state.curve.points.length) {
         $('replayScrub').disabled = !$('replayMode').checked;
       }
