@@ -260,6 +260,24 @@ PAGE_HTML = """<!DOCTYPE html>
     margin: 0.2rem 0 0.7rem;
   }
   .returns-tools select { min-width: 8rem; }
+  .returns-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+  #histReturnsBoard table {
+    width: max-content;
+    min-width: 100%;
+  }
+  #histReturnsBoard th:first-child,
+  #histReturnsBoard td:first-child {
+    text-align: left;
+    white-space: nowrap;
+  }
+  #histReturnsBoard th,
+  #histReturnsBoard td {
+    white-space: nowrap;
+  }
 </style>
 </head>
 <body>
@@ -1905,7 +1923,7 @@ function renderHypotheticalReturns(data) {
         + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
     });
     html += '</tbody></table>';
-    board.innerHTML = html;
+    board.innerHTML = '<div class="returns-scroll">' + html + '</div>';
   }
   const unsettled = data.unsettled || [];
   if (!unsettledBox) return;
