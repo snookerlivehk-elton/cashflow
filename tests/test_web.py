@@ -323,8 +323,11 @@ def test_scene_picker_highlight_follows_shown_scene():
     ]
     assert "syncSceneNavActive('histSceneNav', scene)" in hist_load
     live_load = PAGE_HTML[
-        PAGE_HTML.find("async function load(live)") : PAGE_HTML.find("function render(data)")
+        PAGE_HTML.find("async function load(live") : PAGE_HTML.find("function render(data)")
     ]
     assert "syncSceneNavActive('sceneNav', scene)" in live_load
+    assert "await refreshSceneStatus()" not in live_load
+    assert "liveLoadCurrent(seq, scene)" in live_load
+    assert "clearLiveSceneView()" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "封盤" in PAGE_HTML

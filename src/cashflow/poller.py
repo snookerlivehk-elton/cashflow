@@ -87,6 +87,7 @@ class Poller:
         self._last_global_poll = 0.0
         self.polls_done = 0
         self.date_id: int | None = None
+        self.focus_scene: int | None = None
         self.running_status: int | None = None
         self.meeting_active: bool = True
         self._was_off_meeting: bool = False
@@ -263,6 +264,7 @@ class Poller:
         self.last_running_time = timely.get("last_running_time")
 
         focus = timely.get("focus_scene")
+        self.focus_scene = focus if isinstance(focus, int) else None
         focus_type = timely.get("focus_type")
         result_scene = timely.get("result_scene")
         written: list[OddsSnapshot] = []
@@ -440,6 +442,7 @@ class Poller:
             self._ensure_schedule()
 
         focus = timely.get("focus_scene")
+        self.focus_scene = focus if isinstance(focus, int) else None
         focus_type = timely.get("focus_type")
         result_scene = timely.get("result_scene")
         return self._poll_scene(

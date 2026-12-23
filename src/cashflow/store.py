@@ -3,25 +3,52 @@
 from __future__ import annotations
 
 import json
+import threading
+from collections import defaultdict
 from pathlib import Path
 from typing import Iterable, Iterator
 
 from .models import OddsSnapshot
 
 
+def meeting_date_id(
+    store: "JsonlSnapshotStore", poller_date_id: int | None = None
+) -> int | None:
+    """Live meeting date: poller date_id when known, else newest stored date."""
+    if poller_date_id is not None:
+        return int(poller_date_id)
+    return store.latest_date_id()
+
+
 class JsonlSnapshotStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._by_scene: dict[int, list[OddsSnapshot]] = defaultdict(list)
+        self._date_ids: set[int] = set()
+        self._offset = 0
+        self._ino: int | None = None
+        self._mtime_ns: int | None = None
 
     def append(self, snapshot: OddsSnapshot) -> None:
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(snapshot.to_dict(), ensure_ascii=False) + "\n")
+        with self._lock:
+            self._refresh_index()
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(snapshot.to_dict(), ensure_ascii=False) + "\n")
+            self._ingest(snapshot)
+            self._remember_stat()
 
     def extend(self, snapshots: Iterable[OddsSnapshot]) -> None:
-        with self.path.open("a", encoding="utf-8") as fh:
-            for snap in snapshots:
-                fh.write(json.dumps(snap.to_dict(), ensure_ascii=False) + "\n")
+        rows = list(snapshots)
+        with self._lock:
+            self._refresh_index()
+            with self.path.open("a", encoding="utf-8") as fh:
+                for snap in rows:
+                    fh.write(json.dumps(snap.to_dict(), ensure_ascii=False) + "\n")
+            for snap in rows:
+                self._ingest(snap)
+            self._remember_stat()
 
     def iter_all(self) -> Iterator[OddsSnapshot]:
         if not self.path.exists():
@@ -36,17 +63,88 @@ class JsonlSnapshotStore:
     def load_scene(
         self, scene_num: int, *, date_id: int | None = None
     ) -> list[OddsSnapshot]:
-        out = [
-            s
-            for s in self.iter_all()
-            if s.scene_num == scene_num
-            and (date_id is None or s.date_id == date_id)
-        ]
-        out.sort(key=lambda s: s.fetched_at)
-        return out
+        with self._lock:
+            self._refresh_index()
+            snaps = list(self._by_scene.get(int(scene_num), ()))
+        if date_id is not None:
+            snaps = [s for s in snaps if s.date_id == date_id]
+        snaps.sort(key=lambda s: s.fetched_at)
+        return snaps
+
+    def latest_date_id(self) -> int | None:
+        """Newest numeric date_id currently in the store."""
+        with self._lock:
+            self._refresh_index()
+            if not self._date_ids:
+                return None
+            return max(self._date_ids)
 
     def count(self) -> int:
+        with self._lock:
+            self._refresh_index()
+            return sum(len(rows) for rows in self._by_scene.values())
+
+    def _ingest(self, snap: OddsSnapshot) -> None:
+        self._by_scene[int(snap.scene_num)].append(snap)
+        if snap.date_id is not None:
+            self._date_ids.add(int(snap.date_id))
+
+    def _remember_stat(self) -> None:
         if not self.path.exists():
-            return 0
+            self._offset = 0
+            self._ino = None
+            self._mtime_ns = None
+            return
+        st = self.path.stat()
+        self._offset = st.st_size
+        self._ino = st.st_ino
+        self._mtime_ns = st.st_mtime_ns
+
+    def _reset_index(self) -> None:
+        self._by_scene = defaultdict(list)
+        self._date_ids = set()
+        self._offset = 0
+
+    def _refresh_index(self) -> None:
+        """Read only new JSONL bytes; rebuild if the file was rewritten."""
+        if not self.path.exists():
+            self._reset_index()
+            self._ino = None
+            self._mtime_ns = None
+            return
+
+        st = self.path.stat()
+        rewritten = (
+            self._ino is not None
+            and (
+                st.st_ino != self._ino
+                or st.st_size < self._offset
+                or (st.st_size == self._offset and st.st_mtime_ns != self._mtime_ns)
+            )
+        )
+        if rewritten or self._ino is None:
+            self._reset_index()
+
+        if st.st_size == self._offset and not rewritten and self._ino is not None:
+            return
+
         with self.path.open(encoding="utf-8") as fh:
-            return sum(1 for line in fh if line.strip())
+            fh.seek(self._offset)
+            chunk = fh.read()
+            self._offset = fh.tell()
+
+        if not chunk:
+            self._ino = st.st_ino
+            self._mtime_ns = st.st_mtime_ns
+            return
+
+        for line in chunk.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            self._ingest(OddsSnapshot.from_dict(json.loads(line)))
+
+        st = self.path.stat()
+        self._ino = st.st_ino
+        self._mtime_ns = st.st_mtime_ns
+        self._offset = st.st_size
