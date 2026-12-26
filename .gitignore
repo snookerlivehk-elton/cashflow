@@ -6,4 +6,6 @@ dist/
 build/
 *.egg-info/
 data/*.jsonl
+data/results/
+data/returns/
 !data/.gitkeep

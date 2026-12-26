@@ -112,6 +112,7 @@ class CheckpointFrame:
     delta_pool_win: float = 0.0
     delta_pool_pla: float = 0.0
     cumulative_leaderboard: list[CheckpointHorse] = field(default_factory=list)
+    stat_boards: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -136,6 +137,7 @@ class CheckpointFrame:
             "cumulative_leaderboard": [
                 h.to_dict() for h in self.cumulative_leaderboard
             ],
+            "stat_boards": self.stat_boards,
         }
 
     @classmethod
@@ -164,6 +166,7 @@ class CheckpointFrame:
             delta_pool_win=float(data.get("delta_pool_win") or 0.0),
             delta_pool_pla=float(data.get("delta_pool_pla") or 0.0),
             cumulative_leaderboard=cum_board,
+            stat_boards=data.get("stat_boards"),
         )
 
 
@@ -179,6 +182,7 @@ class CheckpointBoard:
     source_snapshots: int = 0
     tolerance_sec: dict[str, float] = field(default_factory=lambda: dict(TOLERANCE_SEC))
     latest_label: str | None = None
+    stat_boards_locked: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -192,6 +196,7 @@ class CheckpointBoard:
             "tolerance_sec": dict(self.tolerance_sec),
             "labels": [f.label for f in self.frames],
             "latest_label": self.latest_label,
+            "stat_boards_locked": self.stat_boards_locked,
             "rank_basis": RANK_BASIS,
             "cumulative_is_reference": True,
             "frames": [f.to_dict() for f in self.frames],
@@ -217,6 +222,7 @@ class CheckpointBoard:
             source_snapshots=int(data.get("source_snapshots") or 0),
             tolerance_sec={str(k): float(v) for k, v in tol.items()},
             latest_label=data.get("latest_label"),
+            stat_boards_locked=bool(data.get("stat_boards_locked")),
         )
 
 
