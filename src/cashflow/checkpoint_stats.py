@@ -49,6 +49,11 @@ def label_zh(label: str) -> str:
     return "封盤" if label == SEALED_LABEL else label
 
 
+def checkpoint_return_zh(label: str) -> str:
+    """Returns selector label. 封盤 stays the original frozen-rank settlement."""
+    return "封盤節點" if label == SEALED_LABEL else label
+
+
 def normalize_checkpoint_label(raw: str | None) -> str | None:
     if raw is None:
         return None

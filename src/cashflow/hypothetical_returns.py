@@ -25,6 +25,7 @@ from typing import Any, Iterable, Mapping
 from .anomalies import build_anomaly_boards
 from .checkpoint_stats import (
     CHECKPOINT_LABELS,
+    checkpoint_return_zh,
     label_zh,
     normalize_checkpoint_label,
     pick_list_from_stat_boards,
@@ -619,8 +620,8 @@ def build_checkpoint_settled_race_record(
         "date_id": int(date_id),
         "scene_num": int(scene_num),
         "checkpoint": label,
-        "checkpoint_zh": label_zh(label),
-        "checkpoint_t": frame_t,
+            "checkpoint_zh": checkpoint_return_zh(label),
+            "checkpoint_t": frame_t,
         "status": "settled",
         "status_zh": "已結算",
         "settled_at": _now_iso(),
@@ -668,7 +669,7 @@ def settle_and_store_checkpoint_meeting(
         sealed = scene_is_sealed(snaps)
         race = official.get(key)
         board = None
-        if snaps:
+        if snaps and sealed:
             board = ensure_checkpoints_for_scene(
                 store, checkpoints, scene, date_id=date_id
             )
@@ -705,7 +706,7 @@ def settle_and_store_checkpoint_meeting(
         {
             "date_id": int(date_id),
             "checkpoint": label,
-            "checkpoint_zh": label_zh(label),
+            "checkpoint_zh": checkpoint_return_zh(label),
             "race_date": meeting.get("race_date") or stored.get("race_date"),
             "venue_zh": meeting.get("venue_zh") or stored.get("venue_zh"),
             "source_url": meeting.get("source_url") or stored.get("source_url"),
@@ -845,7 +846,7 @@ def evaluate_checkpoint_returns(
             -int(row["n_valid"]),
         )
     )
-    node_zh = label_zh(label)
+    node_zh = checkpoint_return_zh(label)
     return {
         "pool": pool_code,
         "pool_zh": POOL_ZH[pool_code],
@@ -863,7 +864,7 @@ def evaluate_checkpoint_returns(
         "checkpoint": label,
         "checkpoint_zh": node_zh,
         "checkpoints": [
-            {"id": item, "label_zh": label_zh(item)} for item in CHECKPOINT_LABELS
+            {"id": item, "label_zh": checkpoint_return_zh(item)} for item in CHECKPOINT_LABELS
         ],
         "hint_zh": (
             "假設投注回報只列歷史結果，不寫進即時排行。"
@@ -1025,6 +1026,6 @@ def evaluate_hypothetical_returns(
         "checkpoint_zh": "封盤",
         "checkpoints": [
             {"id": "", "label_zh": "封盤"},
-            *[{"id": item, "label_zh": label_zh(item)} for item in CHECKPOINT_LABELS],
+            *[{"id": item, "label_zh": checkpoint_return_zh(item)} for item in CHECKPOINT_LABELS],
         ],
     }

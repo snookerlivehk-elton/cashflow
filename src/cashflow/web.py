@@ -2623,7 +2623,7 @@ async function loadStatsReturns() {
   }
 }
 
-async function loadStatsScene() {
+async function loadStatsScene(refreshReturns) {
   const scene = state.statsScene;
   if (scene == null) return;
   let url = '/api/stats?scene=' + encodeURIComponent(scene);
@@ -2643,7 +2643,7 @@ async function loadStatsScene() {
   } catch (e) {
     if ($('statsBoard')) $('statsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
   }
-  loadStatsReturns();
+  if (refreshReturns !== false) loadStatsReturns();
 }
 
 async function loadStatsPage() {
@@ -2693,7 +2693,7 @@ async function loadStatsPage() {
     await loadStatsScene();
     if (state.statsTimer) clearInterval(state.statsTimer);
     state.statsTimer = setInterval(() => {
-      if (state.page === 'stats') loadStatsScene();
+      if (state.page === 'stats') loadStatsScene(false);
     }, 15000);
   } catch (e) {
     if ($('statsHint')) $('statsHint').textContent = '統計載入失敗：' + (e.message || e);

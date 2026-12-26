@@ -203,6 +203,19 @@ def test_checkpoint_returns_do_not_overwrite_sealed_returns(tmp_path):
     }
     stored_after = returns.load(571)
     assert stored_after == stored_before
+    sealed_node = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_id=571,
+        fetch=False,
+        checkpoint="SEALED",
+        checkpoint_returns=checkpoint_returns,
+        checkpoints=checkpoints,
+    )
+    assert sealed_node["checkpoint_zh"] == "封盤節點"
+    assert returns.load(571) == stored_before
     node_store = checkpoint_returns.load(571)
     assert node_store is not None
     assert "T-5" in (node_store.get("checkpoints") or {})
@@ -259,3 +272,5 @@ def test_page_html_has_stats_view_and_glow():
     assert "封盤" in PAGE_HTML
     assert "累計分數 15、賠率縮短 20、位置錢追上來 20" in PAGE_HTML
     assert "累計分數 25、賠率縮短 15、位置錢追上來 15" not in PAGE_HTML
+    assert "loadStatsScene(false)" in PAGE_HTML
+    assert "封盤節點" in PAGE_HTML
