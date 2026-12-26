@@ -1,4 +1,4 @@
-"""賠率縮短 and 位置錢追上來 accumulate from the first frame."""
+"""賠率縮短指數 and 位置追趕指數 accumulate from the first frame."""
 
 from __future__ import annotations
 
@@ -336,11 +336,11 @@ def test_index_boards_http_and_ui_copy(tmp_path):
         conn = HTTPConnection("127.0.0.1", port, timeout=5)
         conn.request("GET", "/")
         html = conn.getresponse().read().decode()
-        assert "賠率縮短" in html
-        assert "位置錢追上來" in html
-        assert "歷史賠率縮短" in html
-        assert "歷史位置錢追上來" in html
-        assert "不取代最新區間排名" in html
+        assert "賠率縮短指數" in html
+        assert "位置追趕指數" in html
+        assert "歷史賠率縮短指數" in html
+        assert "歷史位置追趕指數" in html
+        assert "不取代區間資金指數" in html
         assert "第一幀" in html
         assert "/api/index-boards" in html
         assert "密封" not in html
@@ -348,11 +348,11 @@ def test_index_boards_http_and_ui_copy(tmp_path):
         assert "赔率缩短" not in html
         live_html = html[html.find('id="view-live"') : html.find('id="view-history"')]
         hist_html = html[html.find('id="view-history"') : html.find('id="view-ops"')]
-        assert "賠率縮短" in live_html
-        assert "位置錢追上來" in live_html
-        assert "歷史賠率縮短" in hist_html
-        assert "最新區間排名" in live_html
-        assert "累計分數參考" in live_html
+        assert "賠率縮短指數" in live_html
+        assert "位置追趕指數" in live_html
+        assert "歷史賠率縮短指數" in hist_html
+        assert "區間資金指數" in live_html
+        assert "累計名次指數" in live_html
 
         conn.request("GET", "/api/index-boards?scene=1")
         payload = json.loads(conn.getresponse().read())
@@ -379,10 +379,10 @@ def test_index_boards_http_and_ui_copy(tmp_path):
 
 
 def test_page_html_uses_traditional_index_names():
-    assert "賠率縮短" in PAGE_HTML
-    assert "位置錢追上來" in PAGE_HTML
-    assert "歷史賠率縮短" in PAGE_HTML
-    assert "歷史位置錢追上來" in PAGE_HTML
+    assert "賠率縮短指數" in PAGE_HTML
+    assert "位置追趕指數" in PAGE_HTML
+    assert "歷史賠率縮短指數" in PAGE_HTML
+    assert "歷史位置追趕指數" in PAGE_HTML
     assert "赔率缩短" not in PAGE_HTML
     assert "位置钱追上来" not in PAGE_HTML
     assert "入圍率要有名次才能算" in PAGE_HTML
