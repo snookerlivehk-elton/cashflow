@@ -481,7 +481,7 @@ PAGE_HTML = """<!DOCTYPE html>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="consensusPanel">
-      <h2>綜合號碼</h2>
+      <h2>綜合指數</h2>
       <p class="hint">六種排序按名次換分後加權：最新區間排名 30、累計分數 15、賠率縮短 20、位置錢追上來 20、累計資金 10、突發次數 5。每種第 1 名 6 分，直到第 6 名 1 分。只列綜合分最高的 6 匹，跟著刷新更新。</p>
       <div id="consensusBoard"><p class="empty">載入中…</p></div>
     </section>
@@ -593,14 +593,14 @@ PAGE_HTML = """<!DOCTYPE html>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel" id="histConsensusPanel">
-      <h2>綜合號碼</h2>
+      <h2>綜合指數</h2>
       <p class="hint">與臨場相同的加權算法：最新區間排名 30、累計分數 15、賠率縮短 20、位置錢追上來 20、累計資金 10、突發次數 5。按目前選中的賽馬日與場次計算。只列綜合分最高的 6 匹。</p>
       <div id="histConsensusBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
   </section>
 
   <section class="view" id="view-stats" hidden>
-    <p class="hint" id="statsHint">五榜與綜合號碼的臨場值，以及各檢查點的分數、名次和相對上一節點的變動。綜合號碼權重：最新區間排名 30、累計分數 15、賠率縮短 20、位置錢追上來 20、累計資金 10、突發次數 5。名次分第 1 名 6 分到第 6 名 1 分。封盤後節點鎖定。</p>
+    <p class="hint" id="statsHint">五榜與綜合指數的臨場值，以及各檢查點的分數、名次和相對上一節點的變動。綜合指數權重：最新區間排名 30、累計分數 15、賠率縮短 20、位置錢追上來 20、累計資金 10、突發次數 5。名次分第 1 名 6 分到第 6 名 1 分。封盤後節點鎖定。</p>
     <div class="day-nav" id="statsDayNav"></div>
     <div class="scene-nav" id="statsSceneNav" aria-label="統計場次"></div>
     <div class="meta" id="statsMeta"></div>
@@ -613,7 +613,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="statsReturnsPanel">
       <h2>假設投注回報</h2>
-      <p class="hint" id="statsReturnsHint">可選每個檢查點。封盤回報仍用原本的封盤凍結排名，另外保存。未封盤或節點尚未固定的場次不結算。正分榜只取正分馬。綜合號碼也列入可選回報。</p>
+      <p class="hint" id="statsReturnsHint">可選每個檢查點。封盤回報仍用原本的封盤凍結排名，另外保存。未封盤或節點尚未固定的場次不結算。正分榜只取正分馬。綜合指數也列入可選回報。</p>
       <div class="returns-tools">
         <label>彩池
           <select id="statsReturnsPool">
@@ -1509,7 +1509,7 @@ function renderConsensus(boardId, data) {
   if (!box) return;
   const rows = (data && Array.isArray(data.horses)) ? data.horses : [];
   if (!rows.length) {
-    box.innerHTML = '<p class="empty">尚無綜合號碼</p>';
+    box.innerHTML = '<p class="empty">尚無綜合指數</p>';
     return;
   }
   const rankLabels = [
@@ -2461,7 +2461,7 @@ const STATS_BOARDS = [
   { id: 'odds_shorten', title: '賠率縮短', score: '分數' },
   { id: 'pla_catchup', title: '位置錢追上來', score: '分數' },
   { id: 'burst_count', title: '突發流入次數', score: '次數' },
-  { id: 'consensus', title: '綜合號碼', score: '綜合分' },
+  { id: 'consensus', title: '綜合指數', score: '綜合分' },
 ];
 
 function fmtChange(n, digits) {
@@ -3153,7 +3153,7 @@ def stats_payload(
         interval_rows=interval.get("leaderboard") or [],
         cumulative_rows=_cumulative_rows_for(board),
     )
-    # Live 綜合號碼 keeps the same live interval rank as the 臨場 page.
+    # Live 綜合指數 keeps the same live interval rank as the 臨場 page.
     consensus = consensus_payload(app, scene=scene, date_id=resolved)
     live["consensus"] = {
         "horses": list(consensus.get("horses") or []),
@@ -3206,7 +3206,7 @@ def stats_payload(
         "weights": dict((consensus.get("weights") or {})),
         "hint_zh": (
             "臨場顯示最新值。檢查點分數和名次由該節點時間之前的快照重算後保存。"
-            "變動相對上一檢查點。封盤後節點鎖定。綜合號碼的檢查點用該節點已存的區間排名和累計資金名次。"
+            "變動相對上一檢查點。封盤後節點鎖定。綜合指數的檢查點用該節點已存的區間排名和累計資金名次。"
         ),
     }
 
