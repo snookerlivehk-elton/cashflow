@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
-from .leaderboard import looks_sealed
+from .leaderboard import SEALED_STAGNANT_FRAMES, SEALED_WIN_EPS, looks_sealed
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount, score_horse
 
@@ -112,6 +112,7 @@ class CheckpointFrame:
     delta_pool_win: float = 0.0
     delta_pool_pla: float = 0.0
     cumulative_leaderboard: list[CheckpointHorse] = field(default_factory=list)
+    stat_boards: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -136,6 +137,7 @@ class CheckpointFrame:
             "cumulative_leaderboard": [
                 h.to_dict() for h in self.cumulative_leaderboard
             ],
+            "stat_boards": self.stat_boards,
         }
 
     @classmethod
@@ -164,6 +166,7 @@ class CheckpointFrame:
             delta_pool_win=float(data.get("delta_pool_win") or 0.0),
             delta_pool_pla=float(data.get("delta_pool_pla") or 0.0),
             cumulative_leaderboard=cum_board,
+            stat_boards=data.get("stat_boards"),
         )
 
 
@@ -179,6 +182,7 @@ class CheckpointBoard:
     source_snapshots: int = 0
     tolerance_sec: dict[str, float] = field(default_factory=lambda: dict(TOLERANCE_SEC))
     latest_label: str | None = None
+    stat_boards_locked: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -192,6 +196,7 @@ class CheckpointBoard:
             "tolerance_sec": dict(self.tolerance_sec),
             "labels": [f.label for f in self.frames],
             "latest_label": self.latest_label,
+            "stat_boards_locked": self.stat_boards_locked,
             "rank_basis": RANK_BASIS,
             "cumulative_is_reference": True,
             "frames": [f.to_dict() for f in self.frames],
@@ -217,6 +222,7 @@ class CheckpointBoard:
             source_snapshots=int(data.get("source_snapshots") or 0),
             tolerance_sec={str(k): float(v) for k, v in tol.items()},
             latest_label=data.get("latest_label"),
+            stat_boards_locked=bool(data.get("stat_boards_locked")),
         )
 
 
@@ -242,21 +248,43 @@ def _label_for_offset(minutes: int) -> str:
     return f"T-{int(minutes)}"
 
 
+def first_sealed_snapshot(
+    snapshots: list[OddsSnapshot],
+) -> OddsSnapshot | None:
+    """First frame that marks 封盤: lifecycle SEALED/CLOSED, else stagnant onset."""
+    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    for snap in snaps:
+        if snap.lifecycle in {"SEALED", "CLOSED"}:
+            return snap
+    n = SEALED_STAGNANT_FRAMES
+    ever_post = False
+    for i, snap in enumerate(snaps):
+        if (snap.scene_status is not None and snap.scene_status >= 5) or snap.lifecycle in {
+            "AT_POST",
+            "SEALED",
+        }:
+            ever_post = True
+        if not ever_post or i < n:
+            continue
+        recent = snaps[i - n : i + 1]
+        if all(
+            abs(b.pool_win - a.pool_win) < SEALED_WIN_EPS
+            for a, b in zip(recent, recent[1:])
+        ):
+            return snap
+    return None
+
+
 def resolve_post_time(snapshots: list[OddsSnapshot]) -> tuple[datetime, str, str]:
     """Return (post_dt, post_iso, anchor).
 
-    Prefer first SEALED/CLOSED frame after at_post; else first looks_sealed moment;
-    else last snapshot.
+    Prefer first SEALED/CLOSED frame; else the first looks_sealed onset;
+    else last snapshot. After 封盤 the axis stays on that sealed post time.
     """
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
-    for i, s in enumerate(snaps):
-        if s.lifecycle in {"SEALED", "CLOSED"}:
-            return parse_fetched_at(s.fetched_at), s.fetched_at, "sealed"
-    # Detect sealed via stagnant rule — use last frame in the stagnant window
-    if looks_sealed(snaps):
-        # Approximate sealed onset: last snapshot
-        last = snaps[-1]
-        return parse_fetched_at(last.fetched_at), last.fetched_at, "sealed"
+    sealed = first_sealed_snapshot(snaps)
+    if sealed is not None:
+        return parse_fetched_at(sealed.fetched_at), sealed.fetched_at, "sealed"
     last = snaps[-1]
     return parse_fetched_at(last.fetched_at), last.fetched_at, "last_snapshot"
 
@@ -770,14 +798,24 @@ def build_checkpoint_board(
         prev_sample = sample
         prev_label = label
 
-    # 封盤 frame: first sealed/closed point, else last point
+    # 封盤 frame: first sealed/closed/stagnant-onset point, else last point
     sealed_pt = None
-    for p in series:
-        if p.lifecycle in {"SEALED", "CLOSED"} or "sealed" in p.flags:
-            sealed_pt = p
-            break
-    if sealed_pt is None and looks_sealed(windowed):
-        sealed_pt = series[-1]
+    freeze = first_sealed_snapshot(snaps)
+    if freeze is not None:
+        for p in series:
+            if p.t == freeze.fetched_at:
+                sealed_pt = p
+                break
+        if sealed_pt is None:
+            freeze_dt = parse_fetched_at(freeze.fetched_at)
+            sealed_pt, _, _, _ = sample_at(
+                series, freeze_dt, tolerance_sec=float(tol.get(SEALED_LABEL, 30.0))
+            )
+    if sealed_pt is None:
+        for p in series:
+            if p.lifecycle in {"SEALED", "CLOSED"} or "sealed" in p.flags:
+                sealed_pt = p
+                break
     if sealed_pt is None:
         sealed_pt = series[-1]
 

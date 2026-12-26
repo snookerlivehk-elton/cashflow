@@ -91,7 +91,10 @@ def _scene_row(
 ) -> dict[str, Any]:
     from .leaderboard import looks_sealed, race_state_for
 
-    snaps = state.store.load_scene(scene_num)
+    from .store import meeting_date_id
+
+    date_id = meeting_date_id(state.store, getattr(state.poller, "date_id", None))
+    snaps = state.store.load_scene(scene_num, date_id=date_id)
     if not snaps:
         return {
             "scene_num": scene_num,
@@ -134,18 +137,24 @@ def _scene_row(
 
 def meeting_payload(state: Any) -> dict[str, Any]:
     """Current meeting + all scenes (lifecycle / 封盤) for J18 bootstrap."""
-    from .parse import parse_timely
+    from .store import meeting_date_id
 
-    scenes = [_scene_row(state, n) for n in state.scenes]
-    date_ids = [s["date_id"] for s in scenes if s.get("date_id") is not None]
-    date_id = max(date_ids) if date_ids else None
-
-    focus = None
-    try:
-        timely = parse_timely(state.client.fetch_timely())
-        focus = timely.get("focus_scene")
-    except Exception:  # noqa: BLE001 — optional
-        focus = None
+    date_id = meeting_date_id(state.store, getattr(state.poller, "date_id", None))
+    meeting_has_snaps = any(
+        state.store.load_scene(n, date_id=date_id) for n in state.scenes
+    ) if date_id is not None else False
+    scenes = []
+    for n in state.scenes:
+        row = _scene_row(state, n)
+        leftover_only = (
+            meeting_has_snaps
+            and not row.get("snapshot_count")
+            and bool(state.store.load_scene(n))
+        )
+        if leftover_only:
+            continue
+        scenes.append(row)
+    focus = getattr(state.poller, "focus_scene", None)
 
     return {
         "api_version": API_VERSION,

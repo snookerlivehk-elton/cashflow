@@ -10,6 +10,7 @@ import json
 import logging
 from pathlib import Path
 
+from .checkpoint_stats import attach_stat_boards, board_has_stat_boards
 from .checkpoints import (
     CHECKPOINT_OFFSETS_MIN,
     DEFAULT_MIN_ABS_DELTA_I,
@@ -18,6 +19,7 @@ from .checkpoints import (
     build_checkpoint_board,
 )
 from .curves import DEFAULT_LATE_WINDOW_SEC
+from .leaderboard import looks_sealed
 from .models import OddsSnapshot
 from .store import JsonlSnapshotStore
 
@@ -68,6 +70,19 @@ class CheckpointBoardStore:
         top_n: int | None = DEFAULT_TOP_N,
         min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
     ) -> CheckpointBoard | None:
+        existing = self.load(snapshots[-1].scene_num, date_id=snapshots[-1].date_id) if snapshots else None
+        sealed_now = bool(snapshots) and (
+            looks_sealed(snapshots)
+            or snapshots[-1].lifecycle in {"SEALED", "CLOSED"}
+        )
+        if (
+            existing is not None
+            and existing.sealed
+            and existing.stat_boards_locked
+            and board_has_stat_boards(existing)
+            and sealed_now
+        ):
+            return existing
         board = build_checkpoint_board(
             snapshots,
             late_window_sec=late_window_sec,
@@ -77,6 +92,7 @@ class CheckpointBoardStore:
         )
         if board is None:
             return None
+        attach_stat_boards(board, snapshots)
         self.save(board)
         return board
 
