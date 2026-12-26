@@ -132,6 +132,9 @@ def test_unsealed_or_missing_results_are_unsettled(tmp_path):
     payload = evaluate_hypothetical_returns(
         store, results, returns, pool="WIN", date_id=573, fetch=False
     )
+    assert "模擬投注回報" in payload["hint_zh"]
+    assert "假設投注" not in payload["hint_zh"]
+    assert "封盤" in payload["hint_zh"]
     assert payload["n_unsettled"] == 1
     assert payload["unsettled"][0]["status_zh"] == "未結算"
     assert all(row["n_races"] == 0 for row in payload["rows"])
