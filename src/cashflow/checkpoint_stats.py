@@ -507,6 +507,28 @@ def live_stat_boards(
     )
 
 
+def previous_live_snapshots(
+    snapshots: list[OddsSnapshot],
+) -> list[OddsSnapshot]:
+    """Snapshots for the live board just before the current scoring frame.
+
+    After 封盤 the scoring frame stays on the first seal snapshot, so the
+    previous board is the last pre-seal slice.
+    """
+    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    if len(snaps) < 2:
+        return []
+    sealed_at = None
+    for i, snap in enumerate(snaps):
+        if snap.lifecycle in {"SEALED", "CLOSED"}:
+            sealed_at = i
+            break
+    end = sealed_at if sealed_at is not None else len(snaps) - 1
+    if end < 1:
+        return []
+    return snaps[:end]
+
+
 def _score_key(board_id: str) -> str:
     if board_id == "rank_points":
         return "points"
@@ -566,10 +588,12 @@ def build_board_timeline(
     live_boards: Mapping[str, Any],
     frames: list[CheckpointFrame],
     board_id: str,
+    previous_live_boards: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Live rows plus each checkpoint's score, rank, and change vs the previous node."""
     score_key = _score_key(board_id)
     live_rows = _rows_for_board(live_boards, board_id)
+    prev_live_map = _index_by_horse(_rows_for_board(previous_live_boards, board_id))
     horses: list[str] = []
     seen: set[str] = set()
     for row in live_rows:
@@ -606,11 +630,18 @@ def build_board_timeline(
                 }
             )
             prev = current
+        live_rank = None if live_row is None else live_row.get("rank")
+        prev_live = prev_live_map.get(horse)
+        prev_rank = None if prev_live is None else prev_live.get("rank")
+        live_rank_change = None
+        if live_rank is not None and prev_rank is not None:
+            live_rank_change = int(prev_rank) - int(live_rank)
         rows.append(
             {
                 "horse": horse,
-                "live_rank": None if live_row is None else live_row.get("rank"),
+                "live_rank": live_rank,
                 "live_score": None if live_row is None else live_row.get(score_key),
+                "live_rank_change": live_rank_change,
                 "odds_win": None if live_row is None else live_row.get("odds_win"),
                 "checkpoints": checkpoints,
             }

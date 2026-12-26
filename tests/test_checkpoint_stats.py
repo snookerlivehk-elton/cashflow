@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from cashflow.checkpoint_stats import snapshots_up_to
+from cashflow.checkpoint_stats import previous_live_snapshots, snapshots_up_to
 from cashflow.checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from cashflow.checkpoints import SEALED_LABEL, frame_by_label
 from cashflow.hypothetical_returns import evaluate_hypothetical_returns
@@ -69,6 +69,16 @@ def test_snapshots_up_to_cuts_at_node_time():
     cut = snapshots_up_to(snaps, snaps[5].fetched_at)
     assert cut[-1].fetched_at == snaps[5].fetched_at
     assert len(cut) == 6
+
+
+def test_previous_live_snapshots_uses_prior_scoring_frame():
+    open_snaps = _series(sealed=False)
+    prev_open = previous_live_snapshots(open_snaps)
+    assert prev_open[-1].fetched_at == open_snaps[-2].fetched_at
+    sealed_snaps = _series(sealed=True)
+    prev_sealed = previous_live_snapshots(sealed_snaps)
+    assert prev_sealed[-1].lifecycle != "SEALED"
+    assert prev_sealed[-1].fetched_at == sealed_snaps[-2].fetched_at
 
 
 def test_checkpoint_nodes_store_board_scores_and_consensus(tmp_path):
@@ -249,8 +259,13 @@ def test_stats_payload_has_live_and_checkpoint_changes(tmp_path):
     assert len(row["checkpoints"]) == 9
     assert row["checkpoints"][0]["label"] == "T-30"
     assert row["checkpoints"][-1]["label_zh"] == "封盤"
+    assert "live_rank_change" in row
+    ranked = [item for item in board["rows"] if item.get("live_rank") is not None]
+    assert ranked
+    assert any(item.get("live_rank_change") is not None for item in ranked)
     consensus = payload["boards"]["consensus"]
     assert consensus["rows"]
+    assert "live_rank_change" in consensus["rows"][0]
     assert payload["weights"] == {
         "interval": 30,
         "rank_points": 15,
@@ -309,6 +324,12 @@ def test_page_html_has_stats_view_and_glow():
     assert "/api/stats" in PAGE_HTML
     assert "histReturnsCheckpoint" in PAGE_HTML
     assert "statsReturnsCheckpoint" in PAGE_HTML
+    assert 'id="statsOverview"' in PAGE_HTML
+    assert 'id="statsOverviewPanel"' in PAGE_HTML
+    assert "五指數總覽" in PAGE_HTML
+    assert "總覽" in PAGE_HTML
+    assert "live_rank_change" in PAGE_HTML
+    assert "statsBoard: 'overview'" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "封盤" in PAGE_HTML
     assert "累計名次指數 15、賠率縮短指數 20、位置追趕指數 20" in PAGE_HTML
