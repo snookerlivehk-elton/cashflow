@@ -2578,19 +2578,11 @@ def consensus_payload(
     if resolved is None and snaps and snaps[-1].date_id is not None:
         latest_date = snaps[-1].date_id
         snaps = [snap for snap in snaps if snap.date_id == latest_date]
+    latest = snaps[-1] if snaps else None
     for row in payload["horses"]:
         horse = str(row["horse"])
-        odds_win = None
-        odds_pla = None
-        for snap in reversed(snaps):
-            if odds_win is None and horse in snap.win:
-                odds_win = snap.win.get(horse)
-            if odds_pla is None and horse in snap.pla:
-                odds_pla = snap.pla.get(horse)
-            if odds_win is not None and odds_pla is not None:
-                break
-        row["odds_win"] = odds_win
-        row["odds_pla"] = odds_pla
+        row["odds_win"] = None if latest is None else latest.win.get(horse)
+        row["odds_pla"] = None if latest is None else latest.pla.get(horse)
     return payload
 
 
