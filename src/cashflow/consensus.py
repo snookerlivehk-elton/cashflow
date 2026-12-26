@@ -90,17 +90,12 @@ def combine_rankings(boards: Mapping[str, Mapping[str, int]]) -> list[dict[str, 
     scored.sort(key=lambda item: (-item[1], horse_sort_key(item[0])))
     rows: list[dict[str, Any]] = []
     for index, (horse, total, parts) in enumerate(scored[:TOP_N], start=1):
-        ranks = {
-            method: boards.get(method, {}).get(horse)
-            for method in WEIGHTS
-        }
         rows.append(
             {
                 "rank": index,
                 "horse": horse,
                 "score": total,
                 "parts": parts,
-                "ranks": ranks,
             }
         )
     return rows

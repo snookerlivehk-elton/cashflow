@@ -119,7 +119,6 @@ def test_http_endpoints(tmp_path):
         assert "綜合號碼" in html
         assert "consensusBoard" in html
         assert "histConsensusBoard" in html
-        assert "所獲名次" in html
         assert "上一幀到這一幀" in html
         assert "保留約 15 個賽馬日" in html
         assert "密封" not in html

@@ -64,5 +64,3 @@ def test_only_six_horses_are_returned():
         sudden_rows=[],
     )
     assert [row["horse"] for row in payload["horses"]] == ["1", "2", "3", "4", "5", "6"]
-    assert payload["horses"][0]["ranks"]["interval"] == 1
-    assert payload["horses"][0]["ranks"]["sudden"] is None
