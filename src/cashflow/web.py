@@ -392,73 +392,83 @@ PAGE_HTML = """<!DOCTYPE html>
   .stats-overview-rows {
     display: flex;
     flex-direction: column;
-    border: 1px solid #d9e2ea;
-    border-radius: 8px;
-    background: #f7f5ef;
-    overflow: hidden;
+    gap: 0.38rem;
+    padding: 0.45rem;
+    border: 1px solid #e4d3a4;
+    border-radius: 10px;
+    background: #faebd7;
   }
   .stats-overview-row {
     display: grid;
     grid-template-columns: 7.6rem minmax(0, 1fr);
     align-items: center;
-    gap: 0.4rem 0.65rem;
-    padding: 0.42rem 0.6rem;
-    border-top: 1px solid #e4ddd0;
-    background: #fffdf8;
+    gap: 0.35rem 0.55rem;
+    min-height: 2.7rem;
+    padding: 0.28rem 0.45rem 0.28rem 0.32rem;
+    border-radius: 999px;
+    background: #ffebac;
   }
-  .stats-overview-row:nth-child(even) { background: #f4f7fb; }
-  .stats-overview-row:first-child { border-top: 0; }
   .stats-overview-label {
     all: unset;
     cursor: pointer;
     box-sizing: border-box;
     display: flex;
     align-items: center;
+    justify-content: center;
     min-height: 2rem;
-    padding: 0.28rem 0.45rem;
-    border-radius: 6px;
+    padding: 0.28rem 0.5rem;
+    border-radius: 999px;
     background: #134086;
     color: #fff;
     font-size: 0.78rem;
     font-weight: 700;
     line-height: 1.25;
+    text-align: center;
   }
   .stats-overview-label:hover { background: #1b569f; }
   .stats-overview-picks {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 0.28rem 0.55rem;
+    gap: 0.22rem 0.42rem;
+    min-width: 0;
   }
   .stats-overview-pick {
     display: inline-flex;
     align-items: center;
-    gap: 0.16rem;
+    gap: 0.12rem;
     font-variant-numeric: tabular-nums;
+    flex: 0 0 auto;
   }
   .stats-overview-pick .horse {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 1.7rem;
-    height: 1.7rem;
-    padding: 0 0.22rem;
-    border-radius: 5px;
-    border: 1px solid rgba(19, 64, 134, 0.18);
-    font-size: 0.98rem;
+    width: 1.85rem;
+    height: 1.85rem;
+    border-radius: 50%;
+    border: 1px solid #ff9d00;
+    background: #fff9d9;
+    color: #134086;
+    font-size: 0.95rem;
     font-weight: 800;
     line-height: 1;
   }
-  .stats-overview-pick .chg { font-size: 0.66rem; font-weight: 700; }
+  .stats-overview-pick .chg { font-size: 0.66rem; font-weight: 700; color: #415779; }
   .stats-overview-rows .chg-up { color: #1f8a46; }
   .stats-overview-rows .chg-down { color: #d12b2b; }
   @media (max-width: 420px) {
+    .stats-overview-rows { padding: 0.32rem; gap: 0.28rem; }
     .stats-overview-row {
-      grid-template-columns: 5.6rem minmax(0, 1fr);
-      padding: 0.38rem 0.42rem;
+      grid-template-columns: 5.35rem minmax(0, 1fr);
+      padding: 0.22rem 0.28rem;
+      min-height: 2.35rem;
+      gap: 0.22rem 0.28rem;
     }
-    .stats-overview-label { font-size: 0.7rem; padding: 0.24rem 0.32rem; }
-    .stats-overview-pick .horse { min-width: 1.5rem; height: 1.5rem; font-size: 0.9rem; }
+    .stats-overview-label { font-size: 0.66rem; padding: 0.2rem 0.22rem; }
+    .stats-overview-picks { gap: 0.12rem 0.18rem; }
+    .stats-overview-pick .horse { width: 1.42rem; height: 1.42rem; font-size: 0.78rem; }
+    .stats-overview-pick .chg { font-size: 0.58rem; }
   }
 </style>
 </head>
@@ -2651,7 +2661,7 @@ function renderStatsOverview() {
     } else {
       html += '<div class="stats-overview-picks">';
       rows.forEach((row) => {
-        html += '<span class="stats-overview-pick"><span class="horse" style="' + horseChipStyle(row.horse) + '">'
+        html += '<span class="stats-overview-pick"><span class="horse">'
           + row.horse + '</span>'
           + '<span class="chg">' + fmtChange(row.live_rank_change) + '</span></span>';
       });
@@ -2687,7 +2697,7 @@ function renderStatsBoard() {
   if ($('statsBoardMeta')) {
     const lock = data.locked ? '已封盤，節點已鎖定' : '未封盤，節點尚未固定';
     $('statsBoardMeta').textContent = lock
-      + (data.anchor ? ' · 軸心 ' + data.anchor : '')
+      + (data.anchor ? ' · 軸心 ' + (data.anchor === 'SEALED' ? '封盤' : data.anchor) : '')
       + (nodes.length ? ' · 節點 ' + nodes.length : '');
   }
   const rows = board.rows || [];

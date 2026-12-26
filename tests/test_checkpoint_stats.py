@@ -357,6 +357,9 @@ def test_page_html_has_stats_view_and_glow():
     assert "horseChipStyle" in PAGE_HTML
     assert "#134086" in PAGE_HTML
     assert "#fff9d9" in PAGE_HTML
+    assert "#ff9d00" in PAGE_HTML
+    assert "#ffebac" in PAGE_HTML
+    assert "border-radius: 50%" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "封盤" in PAGE_HTML
     assert "累計名次指數 15、賠率縮短指數 20、位置追趕指數 20" in PAGE_HTML
