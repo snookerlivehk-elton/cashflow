@@ -23,6 +23,14 @@ from itertools import combinations
 from typing import Any, Iterable, Mapping
 
 from .anomalies import build_anomaly_boards
+from .checkpoint_stats import (
+    CHECKPOINT_LABELS,
+    label_zh,
+    normalize_checkpoint_label,
+    pick_list_from_stat_boards,
+)
+from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
+from .checkpoints import SEALED_LABEL, frame_by_label
 from .hkjc_results import combo_key, fetch_and_parse_meeting
 from .index_boards import build_index_boards
 from .leaderboard import build_live_leaderboard, looks_sealed
@@ -68,6 +76,34 @@ BOARD_DEFS = (
     {
         "id": "burst_count",
         "label_zh": "突發流入次數",
+        "positive_only": False,
+    },
+)
+
+CHECKPOINT_BOARD_DEFS = (
+    {
+        "id": "rank_points",
+        "label_zh": "累計分數參考",
+        "positive_only": False,
+    },
+    {
+        "id": "odds_shorten",
+        "label_zh": "賠率縮短",
+        "positive_only": True,
+    },
+    {
+        "id": "pla_catchup",
+        "label_zh": "位置錢追上來",
+        "positive_only": True,
+    },
+    {
+        "id": "burst_count",
+        "label_zh": "突發流入次數",
+        "positive_only": False,
+    },
+    {
+        "id": "consensus",
+        "label_zh": "綜合號碼",
         "positive_only": False,
     },
 )
@@ -535,6 +571,313 @@ def race_date_in_range(
     return True
 
 
+def checkpoint_board_ranks(frame_stat_boards: Mapping[str, Any] | None) -> dict[str, list[str]]:
+    ranks: dict[str, list[str]] = {}
+    for board in CHECKPOINT_BOARD_DEFS:
+        ranks[board["id"]] = pick_list_from_stat_boards(
+            frame_stat_boards,
+            board["id"],
+            positive_only=bool(board["positive_only"]),
+        )
+    return ranks
+
+
+def build_checkpoint_settled_race_record(
+    *,
+    date_id: int,
+    scene_num: int,
+    label: str,
+    frame_t: str | None,
+    ranks: dict[str, list[str]],
+    race: Mapping[str, Any],
+) -> dict[str, Any]:
+    boards: dict[str, Any] = {}
+    for board in CHECKPOINT_BOARD_DEFS:
+        ranked = list(ranks.get(board["id"]) or [])
+        pools = {
+            pool: _pool_record(ranked, pool, race) if ranked else {
+                "status": "skipped",
+                "status_zh": "跳過",
+                "tickets": [],
+                "n_bets": 0,
+                "cost": 0.0,
+                "payout": 0.0,
+                "net": 0.0,
+                "hits": 0,
+                "return_rate": None,
+            }
+            for pool in POOLS
+        }
+        boards[board["id"]] = {
+            "board": board["id"],
+            "board_zh": board["label_zh"],
+            "ranked": ranked,
+            "n_valid": 1 if ranked else 0,
+            "pools": pools,
+        }
+    return {
+        "date_id": int(date_id),
+        "scene_num": int(scene_num),
+        "checkpoint": label,
+        "checkpoint_zh": label_zh(label),
+        "checkpoint_t": frame_t,
+        "status": "settled",
+        "status_zh": "已結算",
+        "settled_at": _now_iso(),
+        "ranks": ranks,
+        "boards": boards,
+    }
+
+
+def settle_and_store_checkpoint_meeting(
+    store: JsonlSnapshotStore,
+    results: ResultStore,
+    checkpoint_returns: ReturnStore,
+    checkpoints: CheckpointBoardStore,
+    date_id: int,
+    label: str,
+    *,
+    fetch: bool = True,
+    force_fetch: bool = False,
+) -> dict[str, Any]:
+    """Settle one checkpoint node. Does not write the 封盤 returns file."""
+    stored_all = checkpoint_returns.load(date_id) or {
+        "date_id": int(date_id),
+        "checkpoints": {},
+    }
+    nodes = dict(stored_all.get("checkpoints") or {})
+    stored = dict(nodes.get(label) or {"date_id": int(date_id), "checkpoint": label, "races": {}})
+    stored_races = dict(stored.get("races") or {})
+    meeting = ensure_meeting_results(
+        store, results, date_id, fetch=fetch, force=force_fetch
+    )
+    official = meeting.get("races") or {}
+    scenes = set(_scenes_for_date(store, date_id))
+    for key in stored_races:
+        try:
+            scenes.add(int(key))
+        except (TypeError, ValueError):
+            continue
+    changed = False
+    for scene in sorted(scenes):
+        key = str(scene)
+        existing = stored_races.get(key)
+        if race_is_stored_settled(existing):
+            continue
+        snaps = store.load_scene(scene, date_id=date_id)
+        sealed = scene_is_sealed(snaps)
+        race = official.get(key)
+        board = None
+        if snaps:
+            board = ensure_checkpoints_for_scene(
+                store, checkpoints, scene, date_id=date_id
+            )
+        locked = bool(board and board.sealed and board.stat_boards_locked)
+        frame = frame_by_label(board, label) if board is not None else None
+        if sealed and locked and frame is not None and race_result_ready(race) and snaps:
+            ranks = checkpoint_board_ranks(frame.stat_boards)
+            stored_races[key] = build_checkpoint_settled_race_record(
+                date_id=date_id,
+                scene_num=scene,
+                label=label,
+                frame_t=frame.t,
+                ranks=ranks,
+                race=race or {},
+            )
+            changed = True
+            continue
+        if snaps and not sealed:
+            reason = "未封盤"
+        elif snaps and sealed and not locked:
+            reason = "節點尚未固定"
+        else:
+            reason = "未結算"
+        stored_races[key] = {
+            "date_id": int(date_id),
+            "scene_num": int(scene),
+            "checkpoint": label,
+            "status": "unsettled",
+            "status_zh": "未結算",
+            "reason_zh": reason,
+        }
+        changed = True
+    stored.update(
+        {
+            "date_id": int(date_id),
+            "checkpoint": label,
+            "checkpoint_zh": label_zh(label),
+            "race_date": meeting.get("race_date") or stored.get("race_date"),
+            "venue_zh": meeting.get("venue_zh") or stored.get("venue_zh"),
+            "source_url": meeting.get("source_url") or stored.get("source_url"),
+            "fetched_at": meeting.get("fetched_at") or stored.get("fetched_at"),
+            "fetch_error": meeting.get("fetch_error"),
+            "updated_at": _now_iso(),
+            "races": stored_races,
+        }
+    )
+    settled_n = sum(
+        1 for race in stored_races.values() if race_is_stored_settled(race)
+    )
+    stored["status"] = "ok" if settled_n else "unsettled"
+    stored["settled_races"] = settled_n
+    nodes[label] = stored
+    stored_all.update(
+        {
+            "date_id": int(date_id),
+            "race_date": meeting.get("race_date") or stored_all.get("race_date"),
+            "venue_zh": meeting.get("venue_zh") or stored_all.get("venue_zh"),
+            "updated_at": _now_iso(),
+            "checkpoints": nodes,
+        }
+    )
+    if changed or checkpoint_returns.load(date_id) is None:
+        checkpoint_returns.save(date_id, stored_all)
+    return stored
+
+
+def evaluate_checkpoint_returns(
+    store: JsonlSnapshotStore,
+    results: ResultStore,
+    checkpoint_returns: ReturnStore,
+    checkpoints: CheckpointBoardStore,
+    *,
+    label: str,
+    pool: str = "WIN",
+    date_id: int | None = None,
+    date_from: str | date | None = None,
+    date_to: str | date | None = None,
+    fetch: bool = True,
+    force_fetch: bool = False,
+) -> dict[str, Any]:
+    pool_code = pool if pool in POOLS else "WIN"
+    start = date_from if isinstance(date_from, date) else parse_race_date(date_from)
+    end = date_to if isinstance(date_to, date) else parse_race_date(date_to)
+    date_ids = _history_date_ids(store, checkpoint_returns, date_id)
+    buckets = {board["id"]: empty_bucket() for board in CHECKPOINT_BOARD_DEFS}
+    meetings: list[dict[str, Any]] = []
+    unsettled: list[dict[str, Any]] = []
+    available_dates: list[str] = []
+
+    for did in date_ids:
+        stored = settle_and_store_checkpoint_meeting(
+            store,
+            results,
+            checkpoint_returns,
+            checkpoints,
+            did,
+            label,
+            fetch=fetch,
+            force_fetch=force_fetch,
+        )
+        race_day = parse_race_date(stored.get("race_date"))
+        if race_day is not None:
+            available_dates.append(race_day.isoformat())
+        if not race_date_in_range(race_day, start, end):
+            continue
+        races = stored.get("races") or {}
+        meeting_unsettled = 0
+        meeting_settled = 0
+        for key in sorted(races, key=lambda item: int(item) if str(item).isdigit() else 0):
+            record = races[key]
+            scene = int(record.get("scene_num") or key)
+            if not race_is_stored_settled(record):
+                meeting_unsettled += 1
+                unsettled.append(
+                    {
+                        "date_id": did,
+                        "scene_num": scene,
+                        "status_zh": "未結算",
+                        "reason_zh": record.get("reason_zh") or "未結算",
+                    }
+                )
+                for board in CHECKPOINT_BOARD_DEFS:
+                    buckets[board["id"]]["n_unsettled"] += 1
+                continue
+            meeting_settled += 1
+            for board in CHECKPOINT_BOARD_DEFS:
+                board_row = (record.get("boards") or {}).get(board["id"]) or {}
+                if int(board_row.get("n_valid") or 0) > 0:
+                    buckets[board["id"]]["n_valid"] += 1
+                pool_row = (board_row.get("pools") or {}).get(pool_code) or {}
+                if pool_row.get("status") != "settled":
+                    continue
+                add_settle(buckets[board["id"]], pool_row)
+        meetings.append(
+            {
+                "date_id": did,
+                "race_date": stored.get("race_date"),
+                "venue_zh": stored.get("venue_zh"),
+                "status": stored.get("status") or ("ok" if meeting_settled else "unsettled"),
+                "source_url": stored.get("source_url"),
+                "fetched_at": stored.get("fetched_at"),
+                "fetch_error": stored.get("fetch_error"),
+                "stored_races": meeting_settled,
+                "settled_races": meeting_settled,
+                "unsettled_races": meeting_unsettled,
+            }
+        )
+
+    rows = []
+    for board in CHECKPOINT_BOARD_DEFS:
+        bucket = finalize_bucket(buckets[board["id"]])
+        rate = bucket["return_rate"]
+        rows.append(
+            {
+                "board": board["id"],
+                "board_zh": board["label_zh"],
+                "positive_only": board["positive_only"],
+                "n_races": bucket["n_races"],
+                "cost": bucket["cost"],
+                "payout": bucket["payout"],
+                "net": bucket["net"],
+                "return_rate": rate,
+                "return_rate_pct": None if rate is None else round(rate * 100.0, 2),
+                "hits": bucket["hits"],
+                "n_valid": bucket["n_valid"],
+                "n_unsettled": bucket["n_unsettled"],
+                "n_bets": bucket["n_bets"],
+            }
+        )
+    rows.sort(
+        key=lambda row: (
+            row["return_rate"] is None,
+            -(row["return_rate"] or 0.0),
+            -int(row["n_valid"]),
+        )
+    )
+    node_zh = label_zh(label)
+    return {
+        "pool": pool_code,
+        "pool_zh": POOL_ZH[pool_code],
+        "pools": [{"id": code, "label_zh": POOL_ZH[code]} for code in POOLS],
+        "unit_stake": UNIT_STAKE,
+        "date_id": date_id,
+        "date_ids": [m["date_id"] for m in meetings],
+        "date_from": None if start is None else start.isoformat(),
+        "date_to": None if end is None else end.isoformat(),
+        "available_dates": sorted(set(available_dates)),
+        "meetings": meetings,
+        "rows": rows,
+        "unsettled": unsettled,
+        "n_unsettled": len(unsettled),
+        "checkpoint": label,
+        "checkpoint_zh": node_zh,
+        "checkpoints": [
+            {"id": item, "label_zh": label_zh(item)} for item in CHECKPOINT_LABELS
+        ],
+        "hint_zh": (
+            "假設投注回報只列歷史結果，不寫進即時排行。"
+            f"落注名單用該場 {node_zh} 檢查點已存的排名。"
+            "正分才入選的榜只取正分馬。"
+            "獨贏、位置：頭兩位各 $10。連贏、位置Q：頭三位兩兩組合，每注 $10。"
+            "派彩用馬會官方金額。未封盤或節點尚未固定的場次標成未結算。"
+            "檢查點回報另外保存，不會覆寫封盤回報。"
+        ),
+        "pick_rule_zh": f"{node_zh} 檢查點排名；獨贏／位置頭兩位；連贏／位置Q頭三位組合",
+        "source": "stored_checkpoint_returns",
+    }
+
+
 def evaluate_hypothetical_returns(
     store: JsonlSnapshotStore,
     results: ResultStore,
@@ -546,7 +889,27 @@ def evaluate_hypothetical_returns(
     date_to: str | date | None = None,
     fetch: bool = True,
     force_fetch: bool = False,
+    checkpoint: str | None = None,
+    checkpoint_returns: ReturnStore | None = None,
+    checkpoints: CheckpointBoardStore | None = None,
 ) -> dict[str, Any]:
+    label = normalize_checkpoint_label(checkpoint)
+    if label is not None:
+        if checkpoint_returns is None or checkpoints is None:
+            raise ValueError("checkpoint returns need checkpoint stores")
+        return evaluate_checkpoint_returns(
+            store,
+            results,
+            checkpoint_returns,
+            checkpoints,
+            label=label,
+            pool=pool,
+            date_id=date_id,
+            date_from=date_from,
+            date_to=date_to,
+            fetch=fetch,
+            force_fetch=force_fetch,
+        )
     pool_code = pool if pool in POOLS else "WIN"
     start = date_from if isinstance(date_from, date) else parse_race_date(date_from)
     end = date_to if isinstance(date_to, date) else parse_race_date(date_to)
@@ -658,4 +1021,10 @@ def evaluate_hypothetical_returns(
         "hint_zh": HINT_ZH,
         "pick_rule_zh": "封盤凍結排名；獨贏／位置頭兩位；連贏／位置Q頭三位組合",
         "source": "stored_returns",
+        "checkpoint": None,
+        "checkpoint_zh": "封盤",
+        "checkpoints": [
+            {"id": "", "label_zh": "封盤"},
+            *[{"id": item, "label_zh": label_zh(item)} for item in CHECKPOINT_LABELS],
+        ],
     }

@@ -11,5 +11,9 @@ def default_returns_dir(store_path: str | Path) -> Path:
     return Path(store_path).resolve().parent / "returns"
 
 
+def default_checkpoint_returns_dir(store_path: str | Path) -> Path:
+    return default_returns_dir(store_path) / "checkpoints"
+
+
 class ReturnStore(ResultStore):
     """Same dated-JSON layout as meeting results, under ``returns/``."""

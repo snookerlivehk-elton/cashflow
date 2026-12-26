@@ -127,6 +127,9 @@ def test_http_endpoints(tmp_path):
         assert "sceneNav" in html
         assert 'data-page="history"' in html
         assert 'data-page="ops"' in html
+        assert 'data-page="stats"' in html
+        assert 'id="view-stats"' in html
+        assert "scene-live-glow" in html
         assert 'id="scene"' not in html  # no scene dropdown
         # Live is display-only; window/refresh/reload live under 運維 overrides
         live_html = html[html.find('id="view-live"') : html.find('id="view-history"')]
