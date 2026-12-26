@@ -837,6 +837,8 @@ const state = {
   statsReturnsPool: 'WIN',
   statsReturnsCheckpoint: '',
   statsReturnsSeq: 0,
+  statsSceneSeq: 0,
+  statsPageSeq: 0,
   statsTimer: null,
 };
 
@@ -2810,34 +2812,48 @@ async function loadStatsReturns() {
   }
 }
 
+function statsSelectionMatches(dateId, scene, seq) {
+  if (seq != null && seq !== state.statsSceneSeq) return false;
+  if (Number(state.statsScene) !== Number(scene)) return false;
+  if (Number(state.statsDateId || 0) !== Number(dateId || 0)) return false;
+  return true;
+}
+
 async function loadStatsScene(refreshReturns) {
   const scene = state.statsScene;
+  const dateId = state.statsDateId;
+  const seq = ++state.statsSceneSeq;
   if (scene == null) return;
   let url = '/api/stats?scene=' + encodeURIComponent(scene);
-  if (state.statsDateId) url += '&date_id=' + encodeURIComponent(state.statsDateId);
+  if (dateId) url += '&date_id=' + encodeURIComponent(dateId);
   try {
     const res = await fetch(url);
     const data = await res.json();
-    if (state.statsScene !== scene) return;
+    if (!statsSelectionMatches(dateId, scene, seq)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    if (data.date_id != null && dateId != null && Number(data.date_id) !== Number(dateId)) return;
+    if (data.scene_num != null && Number(data.scene_num) !== Number(scene)) return;
     state.statsPayload = data;
     if ($('statsMeta')) {
-      $('statsMeta').innerHTML = '<span>賽日 <strong>' + (data.date_id || '—')
+      $('statsMeta').innerHTML = '<span>賽日 <strong>' + (data.date_id || dateId || '—')
         + '</strong></span><span>場次 <strong>' + scene + '</strong></span>'
         + '<span>狀態 <strong>' + (data.sealed ? '封盤' : '未封盤') + '</strong></span>';
     }
     renderStatsBoard();
   } catch (e) {
+    if (!statsSelectionMatches(dateId, scene, seq)) return;
     if ($('statsOverview')) $('statsOverview').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('statsBoard')) $('statsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
   }
-  if (refreshReturns !== false) loadStatsReturns();
+  if (refreshReturns !== false && statsSelectionMatches(dateId, scene, seq)) loadStatsReturns();
 }
 
 async function loadStatsPage() {
+  const pageSeq = ++state.statsPageSeq;
   renderStatsTabs();
   try {
     const hist = await (await fetch('/api/history')).json();
+    if (pageSeq !== state.statsPageSeq) return;
     const days = hist.days || [];
     const dateIds = hist.date_ids || days.map((d) => d.date_id);
     if (state.statsDateId == null && dateIds.length) {
@@ -2851,8 +2867,19 @@ async function loadStatsPage() {
       $('statsDayNav').onclick = (ev) => {
         const btn = ev.target.closest('button[data-date]');
         if (!btn) return;
-        state.statsDateId = Number(btn.getAttribute('data-date'));
+        const nextDate = Number(btn.getAttribute('data-date'));
+        if (Number(nextDate) === Number(state.statsDateId) && state.statsScene != null) return;
+        state.statsDateId = nextDate;
         state.statsScene = null;
+        state.statsPayload = null;
+        state.statsSceneSeq += 1;
+        if ($('statsMeta')) {
+          $('statsMeta').innerHTML = '<span>賽日 <strong>' + nextDate
+            + '</strong></span><span>場次 <strong>—</strong></span>'
+            + '<span>狀態 <strong>—</strong></span>';
+        }
+        if ($('statsOverview')) $('statsOverview').innerHTML = '<p class="empty">載入中…</p>';
+        if ($('statsOverviewMeta')) $('statsOverviewMeta').textContent = '';
         loadStatsPage();
       };
     }
@@ -2864,11 +2891,13 @@ async function loadStatsPage() {
     let statusRows = [];
     try {
       const live = await (await fetch('/api/scenes')).json();
+      if (pageSeq !== state.statsPageSeq) return;
       if (!state.statsDateId || Number(live.date_id) === Number(state.statsDateId)) {
         statusRows = live.scenes || [];
         if (!scenes.length) scenes = statusRows.map((s) => s.scene_num);
       }
     } catch (e) {}
+    if (pageSeq !== state.statsPageSeq) return;
     if (!scenes.length) scenes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
     if (state.statsScene == null || !scenes.includes(Number(state.statsScene))) {
       state.statsScene = scenes[0];
@@ -2879,11 +2908,13 @@ async function loadStatsPage() {
       loadStatsScene();
     }, statusRows);
     await loadStatsScene();
+    if (pageSeq !== state.statsPageSeq) return;
     if (state.statsTimer) clearInterval(state.statsTimer);
     state.statsTimer = setInterval(() => {
       if (state.page === 'stats') loadStatsScene(false);
     }, 15000);
   } catch (e) {
+    if (pageSeq !== state.statsPageSeq) return;
     if ($('statsHint')) $('statsHint').textContent = '統計載入失敗：' + (e.message || e);
   }
 }

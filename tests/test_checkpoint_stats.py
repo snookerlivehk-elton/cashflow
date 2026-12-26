@@ -205,12 +205,22 @@ def test_checkpoint_returns_do_not_overwrite_sealed_returns(tmp_path):
     )
     assert checkpoint["source"] == "stored_checkpoint_returns"
     assert {row["board_zh"] for row in checkpoint["rows"]} == {
+        "區間資金指數",
         "累計名次指數",
         "賠率縮短指數",
         "位置追趕指數",
         "突發流入指數",
         "綜合指數",
     }
+    interval = next(row for row in checkpoint["rows"] if row["board"] == "latest_interval")
+    assert interval["board_zh"] == "區間資金指數"
+    assert interval["n_unsettled"] == 0
+    t5_store = checkpoint_returns.load(571)
+    assert t5_store is not None
+    t5_race = ((t5_store.get("checkpoints") or {}).get("T-5") or {}).get("races", {}).get("5")
+    assert t5_race is not None
+    assert t5_race["ranks"]["latest_interval"]
+    assert "latest_interval" in t5_race["boards"]
     stored_after = returns.load(571)
     assert stored_after == stored_before
     sealed_node = evaluate_hypothetical_returns(
@@ -225,13 +235,91 @@ def test_checkpoint_returns_do_not_overwrite_sealed_returns(tmp_path):
         checkpoints=checkpoints,
     )
     assert sealed_node["checkpoint_zh"] == "封盤節點"
+    assert {row["board"] for row in sealed_node["rows"]} >= {"latest_interval"}
     assert returns.load(571) == stored_before
+    assert {row["board"] for row in sealed["rows"]} >= {"latest_interval"}
     node_store = checkpoint_returns.load(571)
     assert node_store is not None
     assert "T-5" in (node_store.get("checkpoints") or {})
     shorten = next(row for row in checkpoint["rows"] if row["board"] == "odds_shorten")
     # Positive-only board may skip a race with no positive scores.
     assert shorten["n_unsettled"] == 0
+
+
+def test_stored_checkpoint_returns_fill_interval_board(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    for snap in _series(sealed=True):
+        store.append(snap)
+    results = ResultStore(tmp_path / "results")
+    returns = ReturnStore(tmp_path / "returns")
+    checkpoint_returns = ReturnStore(tmp_path / "returns" / "checkpoints")
+    checkpoints = CheckpointBoardStore(tmp_path / "checkpoints")
+    results.save(
+        571,
+        {
+            "date_id": 571,
+            "race_date": "2026-12-16",
+            "venue_zh": "跑馬地",
+            "status": "ok",
+            "races": {
+                "5": {
+                    "scene_num": 5,
+                    "finish": [{"place": 1, "horse": "1"}],
+                    "payouts": {
+                        "WIN": [{"combo": "1", "amount": 40.0}],
+                    },
+                    "settled": True,
+                }
+            },
+        },
+    )
+    first = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_id=571,
+        fetch=False,
+        checkpoint="T-5",
+        checkpoint_returns=checkpoint_returns,
+        checkpoints=checkpoints,
+    )
+    stored = checkpoint_returns.load(571)
+    assert stored is not None
+    race = stored["checkpoints"]["T-5"]["races"]["5"]
+    kept = {
+        board_id: race["boards"][board_id]
+        for board_id in race["boards"]
+        if board_id != "latest_interval"
+    }
+    race["boards"].pop("latest_interval", None)
+    race["ranks"].pop("latest_interval", None)
+    checkpoint_returns.save(571, stored)
+
+    again = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_id=571,
+        fetch=False,
+        checkpoint="T-5",
+        checkpoint_returns=checkpoint_returns,
+        checkpoints=checkpoints,
+    )
+    filled = checkpoint_returns.load(571)["checkpoints"]["T-5"]["races"]["5"]
+    assert "latest_interval" in filled["boards"]
+    assert filled["ranks"]["latest_interval"]
+    for board_id, board in kept.items():
+        assert filled["boards"][board_id] == board
+    interval = next(row for row in again["rows"] if row["board"] == "latest_interval")
+    assert interval["n_races"] == 1
+    first_interval = next(row for row in first["rows"] if row["board"] == "latest_interval")
+    assert interval["net"] == first_interval["net"]
+    sealed = evaluate_hypothetical_returns(
+        store, results, returns, pool="WIN", date_id=571, fetch=False
+    )
+    assert {row["board"] for row in sealed["rows"]} >= {"latest_interval"}
 
 
 def test_stats_payload_has_live_and_checkpoint_changes(tmp_path):
@@ -366,3 +454,7 @@ def test_page_html_has_stats_view_and_glow():
     assert "累計分數 25、賠率縮短 15、位置錢追上來 15" not in PAGE_HTML
     assert "loadStatsScene(false)" in PAGE_HTML
     assert "封盤節點" in PAGE_HTML
+    scene_js = PAGE_HTML.split("async function loadStatsScene(", 1)[1].split("async function loadStatsPage(", 1)[0]
+    assert "state.statsDateId" in scene_js
+    assert "statsSelectionMatches" in PAGE_HTML
+    assert "Number(state.statsDateId || 0) !== Number(dateId || 0)" in PAGE_HTML

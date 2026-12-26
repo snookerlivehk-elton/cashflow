@@ -89,6 +89,11 @@ BOARD_DEFS = (
 
 CHECKPOINT_BOARD_DEFS = (
     {
+        "id": "latest_interval",
+        "label_zh": "區間資金指數",
+        "positive_only": False,
+    },
+    {
         "id": "rank_points",
         "label_zh": "累計名次指數",
         "positive_only": False,
@@ -652,15 +657,78 @@ def race_date_in_range(
     return True
 
 
-def checkpoint_board_ranks(frame_stat_boards: Mapping[str, Any] | None) -> dict[str, list[str]]:
+def _checkpoint_interval_picks(interval_leaderboard: Iterable[Any] | None) -> list[str]:
+    """Horse order from the checkpoint interval board, ranked horses only."""
+    ranked: list[tuple[int, str]] = []
+    for row in interval_leaderboard or []:
+        if hasattr(row, "horse"):
+            horse = str(getattr(row, "horse") or "")
+            rank = getattr(row, "rank", None)
+        elif isinstance(row, Mapping):
+            horse = str(row.get("horse") or "")
+            rank = row.get("rank")
+        else:
+            continue
+        if not horse or rank is None:
+            continue
+        try:
+            ranked.append((int(rank), horse))
+        except (TypeError, ValueError):
+            continue
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [horse for _, horse in ranked]
+
+
+def checkpoint_board_ranks(
+    frame_stat_boards: Mapping[str, Any] | None,
+    interval_leaderboard: Iterable[Any] | None = None,
+) -> dict[str, list[str]]:
     ranks: dict[str, list[str]] = {}
     for board in CHECKPOINT_BOARD_DEFS:
+        if board["id"] == "latest_interval":
+            ranks[board["id"]] = _checkpoint_interval_picks(interval_leaderboard)
+            continue
         ranks[board["id"]] = pick_list_from_stat_boards(
             frame_stat_boards,
             board["id"],
             positive_only=bool(board["positive_only"]),
         )
     return ranks
+
+
+def _missing_checkpoint_return_boards(record: Mapping[str, Any]) -> list[str]:
+    boards = record.get("boards") or {}
+    return [board["id"] for board in CHECKPOINT_BOARD_DEFS if board["id"] not in boards]
+
+
+def _fill_missing_checkpoint_return_boards(
+    record: dict[str, Any],
+    *,
+    ranks: dict[str, list[str]],
+    race: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Add newly listed checkpoint boards. Keep stored payouts for the others."""
+    missing = _missing_checkpoint_return_boards(record)
+    if not missing:
+        return record
+    fresh = build_checkpoint_settled_race_record(
+        date_id=int(record.get("date_id") or 0),
+        scene_num=int(record.get("scene_num") or 0),
+        label=str(record.get("checkpoint") or ""),
+        frame_t=record.get("checkpoint_t"),
+        ranks=ranks,
+        race=race,
+    )
+    boards = dict(record.get("boards") or {})
+    stored_ranks = dict(record.get("ranks") or {})
+    for board_id in missing:
+        if board_id in (fresh.get("boards") or {}):
+            boards[board_id] = fresh["boards"][board_id]
+        if board_id in (fresh.get("ranks") or {}):
+            stored_ranks[board_id] = fresh["ranks"][board_id]
+    record["boards"] = boards
+    record["ranks"] = stored_ranks
+    return record
 
 
 def build_checkpoint_settled_race_record(
@@ -743,8 +811,6 @@ def settle_and_store_checkpoint_meeting(
     for scene in sorted(scenes):
         key = str(scene)
         existing = stored_races.get(key)
-        if race_is_stored_settled(existing):
-            continue
         snaps = store.load_scene(scene, date_id=date_id)
         sealed = scene_is_sealed(snaps)
         race = official.get(key)
@@ -755,8 +821,25 @@ def settle_and_store_checkpoint_meeting(
             )
         locked = bool(board and board.sealed and board.stat_boards_locked)
         frame = frame_by_label(board, label) if board is not None else None
+        ranks = None
         if sealed and locked and frame is not None and race_result_ready(race) and snaps:
-            ranks = checkpoint_board_ranks(frame.stat_boards)
+            ranks = checkpoint_board_ranks(
+                frame.stat_boards,
+                interval_leaderboard=frame.leaderboard,
+            )
+        if race_is_stored_settled(existing):
+            if (
+                ranks is not None
+                and _missing_checkpoint_return_boards(existing)
+            ):
+                stored_races[key] = _fill_missing_checkpoint_return_boards(
+                    dict(existing),
+                    ranks=ranks,
+                    race=race or {},
+                )
+                changed = True
+            continue
+        if ranks is not None and frame is not None:
             stored_races[key] = build_checkpoint_settled_race_record(
                 date_id=date_id,
                 scene_num=scene,
