@@ -13,16 +13,40 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from .anomalies import build_anomaly_boards
+from .anomalies import (
+    LARGE_INFLOW_MULTIPLE,
+    _interval_rows as anomaly_interval_rows,
+    build_anomaly_boards,
+    nominal_gap_sec,
+    scaled_threshold,
+    scheduled_post_time,
+)
+from .leaderboard import SEALED_STAGNANT_FRAMES, SEALED_WIN_EPS
 from .checkpoints import (
     SEALED_LABEL,
     CheckpointBoard,
     CheckpointFrame,
 )
 from .consensus import consensus_from_boards
-from .index_boards import build_index_boards
+from .index_boards import (
+    build_index_boards,
+    gap_widen_scores,
+    is_zero_score,
+    rank_by_score,
+    scoring_snaps,
+    shorten_ratios,
+    shorten_scores,
+)
 from .models import OddsSnapshot, parse_fetched_at
-from .rank_points import build_interval_rank_points
+from .ranking import field_horses_from_snapshots, horse_sort_key
+from .rank_points import (
+    _interval_board,
+    build_interval_rank_points,
+    first_seal_index,
+    interval_pair_changed,
+    points_for_rank,
+    scoring_end_index,
+)
 
 STAT_BOARD_IDS = (
     "rank_points",
@@ -198,19 +222,268 @@ def score_boards_at_snapshots(
     }
 
 
+def _prefix_len(snapshots: list[OddsSnapshot], node_t: str) -> int:
+    sliced = snapshots_up_to(snapshots, node_t)
+    if sliced:
+        return len(sliced)
+    return 1 if snapshots else 0
+
+
+def _rank_point_rows_from_totals(
+    totals: dict[str, int],
+    field: list[str],
+    odds_snap: OddsSnapshot | None,
+) -> list[dict[str, Any]]:
+    merged = dict(totals)
+    for horse in field:
+        merged.setdefault(horse, 0)
+    ranked = sorted(
+        merged.items(),
+        key=lambda item: (-int(item[1]), horse_sort_key(item[0])),
+    )
+    rows = []
+    for i, (horse, points) in enumerate(ranked, start=1):
+        rows.append(
+            {
+                "rank": i,
+                "horse": horse,
+                "points": int(points),
+                "odds_win": None if odds_snap is None else odds_snap.win.get(horse),
+            }
+        )
+    return rows
+
+
+def _index_rows_at(first: OddsSnapshot, now: OddsSnapshot) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    ratios = shorten_ratios(now.win, first.win)
+    shorten = shorten_scores(ratios)
+    gap = gap_widen_scores(now.win, now.pla, first.win, first.pla)
+
+    def rows_for(scores: dict[str, float]) -> list[dict[str, Any]]:
+        ranked = rank_by_score(scores)
+        out = []
+        rank_n = 0
+        for horse, score in ranked:
+            zero = is_zero_score(score)
+            if not zero:
+                rank_n += 1
+            out.append(
+                {
+                    "rank": None if zero else rank_n,
+                    "horse": horse,
+                    "score": score,
+                    "ranked": not zero,
+                    "odds_win": now.win.get(horse),
+                }
+            )
+        return out
+
+    return rows_for(shorten), rows_for(gap)
+
+
+def _through_seal_fast(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
+    """Same cutoff as anomalies._through_seal, without rescanning the prefix."""
+    if not snapshots:
+        return []
+    out: list[OddsSnapshot] = []
+    ever_post = False
+    need = SEALED_STAGNANT_FRAMES + 1
+    for snap in snapshots:
+        out.append(snap)
+        if (snap.scene_status is not None and snap.scene_status >= 5) or snap.lifecycle in {
+            "AT_POST",
+            "SEALED",
+        }:
+            ever_post = True
+        if snap.lifecycle in {"SEALED", "CLOSED"}:
+            break
+        if snap.lifecycle in {"CLOSED"} or not ever_post or len(out) < need:
+            continue
+        recent = out[-need:]
+        if all(
+            abs(b.pool_win - a.pool_win) < SEALED_WIN_EPS
+            for a, b in zip(recent, recent[1:])
+        ):
+            break
+    return out
+
+
+def _burst_rows_from_events(
+    events: dict[str, list[dict[str, Any]]],
+    last: OddsSnapshot | None,
+) -> list[dict[str, Any]]:
+    ranked = []
+    for horse, evs in events.items():
+        if not evs:
+            continue
+        large_evs = [e for e in evs if e["large_inflow"]]
+        ranked.append(
+            {
+                "horse": horse,
+                "event_count": len(evs),
+                "large_count": len(large_evs),
+                "last_event_at": evs[-1]["t"],
+                "odds_win": None if last is None else last.win.get(horse),
+            }
+        )
+    ranked.sort(
+        key=lambda r: (
+            -int(r["event_count"]),
+            -int(r["large_count"]),
+            -(
+                parse_fetched_at(r["last_event_at"]).timestamp()
+                if r["last_event_at"]
+                else 0.0
+            ),
+            (int(r["horse"]), r["horse"])
+            if str(r["horse"]).isdigit()
+            else (10**9, str(r["horse"])),
+        )
+    )
+    rows = []
+    for i, row in enumerate(ranked, start=1):
+        rows.append(
+            {
+                "rank": i,
+                "horse": str(row["horse"]),
+                "event_count": row["event_count"],
+                "odds_win": row["odds_win"],
+            }
+        )
+    return rows
+
+
+def _burst_events_through(
+    snaps: list[OddsSnapshot],
+    end_i: int,
+    post_dt: Any,
+    interval_cache: dict[int, dict[str, Any] | None],
+    event_cache: dict[str, tuple[int, dict[str, list[dict[str, Any]]]]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Event lists after interval ``end_i``, scored with one post time."""
+    key_post = "" if post_dt is None else post_dt.isoformat()
+    prev_end, events = event_cache.get(key_post, (0, {}))
+    if prev_end >= end_i:
+        return events
+    events = {horse: list(rows) for horse, rows in events.items()}
+    for i in range(prev_end + 1, end_i + 1):
+        if i not in interval_cache:
+            interval_cache[i] = anomaly_interval_rows(snaps[i - 1], snaps[i])
+        row = interval_cache[i]
+        if row is None or not row["short"]:
+            continue
+        t2 = snaps[i]
+        nominal = nominal_gap_sec(t2, float(row["duration_sec"]), post_dt=post_dt)
+        threshold = scaled_threshold(nominal, float(row["duration_sec"]))
+        for horse, cur in row["horses"].items():
+            amount = float(cur["inflow"])
+            if amount < threshold:
+                continue
+            events.setdefault(horse, []).append(
+                {
+                    "amount": amount,
+                    "large_inflow": amount > threshold * LARGE_INFLOW_MULTIPLE,
+                    "t": row["t2"],
+                }
+            )
+    event_cache[key_post] = (end_i, events)
+    return events
+
+
+def _burst_rows_for_prefix(
+    prefix: list[OddsSnapshot],
+    scene_snaps: list[OddsSnapshot],
+    interval_cache: dict[int, dict[str, Any] | None],
+    event_cache: dict[str, tuple[int, dict[str, list[dict[str, Any]]]]],
+) -> list[dict[str, Any]]:
+    snaps = _through_seal_fast(prefix)
+    if len(snaps) < 2:
+        return []
+    post_dt = scheduled_post_time(snaps)
+    events = _burst_events_through(
+        scene_snaps, len(snaps) - 1, post_dt, interval_cache, event_cache
+    )
+    return _burst_rows_from_events(events, snaps[-1])
+
+
 def attach_stat_boards(
     board: CheckpointBoard, snapshots: list[OddsSnapshot]
 ) -> CheckpointBoard:
-    """Fill each frame's stored board scores from snapshots up to that node."""
+    """Fill each frame's stored board scores from snapshots up to that node.
+
+    Walk the scene once. Re-scoring every node from the first frame made a
+    sealed day take longer than the HTTP request could wait.
+    """
+    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    if not snaps:
+        board.stat_boards_locked = bool(board.sealed)
+        return board
+
+    # Rank-point totals after each prefix length. Interval i ends at snaps[i].
+    totals_at: list[dict[str, int]] = [dict() for _ in range(len(snaps))]
+    totals: dict[str, int] = {}
+    sealed_at = first_seal_index(snaps)
+    score_limit = len(snaps) - 1 if sealed_at is None else sealed_at
+    for i in range(1, len(snaps)):
+        if i <= score_limit:
+            t1, t2 = snaps[i - 1], snaps[i]
+            if interval_pair_changed(t1, t2):
+                ranked = _interval_board(snaps[: i + 1])
+                if ranked is not None:
+                    for entry in ranked.leaderboard:
+                        totals[entry.horse] = totals.get(entry.horse, 0) + points_for_rank(
+                            entry.rank
+                        )
+        totals_at[i] = dict(totals)
+        if sealed_at is not None and i >= sealed_at:
+            # Later prefixes stay frozen at the first 封盤 frame.
+            for j in range(i, len(snaps)):
+                totals_at[j] = dict(totals)
+            break
+
+    interval_cache: dict[int, dict[str, Any] | None] = {}
+    event_cache: dict[str, tuple[int, dict[str, list[dict[str, Any]]]]] = {}
     for frame in board.frames:
-        sliced = snapshots_up_to(snapshots, frame.t)
-        if len(sliced) < 1:
-            sliced = list(snapshots[:1]) if snapshots else []
-        frame.stat_boards = score_boards_at_snapshots(
-            sliced,
-            interval_rows=_interval_rows(frame),
-            cumulative_rows=_cumulative_rows(frame),
+        n = _prefix_len(snaps, frame.t)
+        prefix = snaps[:n] if n else snaps[:1]
+        end_i = scoring_end_index(prefix)
+        odds_snap = prefix[end_i] if end_i >= 0 else prefix[-1]
+        field = field_horses_from_snapshots(prefix[: end_i + 1] if end_i >= 0 else prefix)
+        rank_rows = _rank_point_rows_from_totals(
+            totals_at[len(prefix) - 1],
+            field,
+            odds_snap,
         )
+        scoring = scoring_snaps(prefix)
+        if scoring:
+            shorten_rows, gap_rows = _index_rows_at(scoring[0], scoring[-1])
+        else:
+            shorten_rows, gap_rows = [], []
+        sudden_rows = _burst_rows_for_prefix(
+            prefix, snaps, interval_cache, event_cache
+        )
+        consensus = consensus_from_boards(
+            interval_rows=_interval_rows(frame),
+            rank_point_rows=rank_rows,
+            shorten_rows=shorten_rows,
+            gap_rows=gap_rows,
+            cumulative_rows=_cumulative_rows(frame),
+            sudden_rows=sudden_rows,
+        )
+        _attach_odds(list(consensus.get("horses") or []), prefix)
+        frame.stat_boards = {
+            "rank_points": rank_rows,
+            "odds_shorten": shorten_rows,
+            "pla_catchup": gap_rows,
+            "burst_count": sudden_rows,
+            "consensus": {
+                "horses": list(consensus.get("horses") or []),
+                "weights": dict(consensus.get("weights") or {}),
+                "empty": bool(consensus.get("empty")),
+            },
+            "snapshot_count": len(prefix),
+            "node_t": prefix[-1].fetched_at if prefix else None,
+        }
     board.stat_boards_locked = bool(board.sealed)
     return board
 

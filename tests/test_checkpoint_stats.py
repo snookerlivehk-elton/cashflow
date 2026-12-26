@@ -261,6 +261,45 @@ def test_stats_payload_has_live_and_checkpoint_changes(tmp_path):
     }
 
 
+def test_fast_checkpoint_scores_match_full_rescore():
+    from cashflow.checkpoint_stats import (
+        attach_stat_boards,
+        score_boards_at_snapshots,
+        snapshots_up_to,
+        _cumulative_rows,
+        _interval_rows,
+    )
+    from cashflow.checkpoints import build_checkpoint_board
+
+    snaps = _series(sealed=True)
+    board = build_checkpoint_board(snaps)
+    assert board is not None
+    attach_stat_boards(board, snaps)
+    for frame in board.frames:
+        sliced = snapshots_up_to(snaps, frame.t) or snaps[:1]
+        old = score_boards_at_snapshots(
+            sliced,
+            interval_rows=_interval_rows(frame),
+            cumulative_rows=_cumulative_rows(frame),
+        )
+        new = frame.stat_boards or {}
+        for key in ("rank_points", "odds_shorten", "pla_catchup", "burst_count"):
+            assert [
+                (row.get("horse"), row.get("rank"), row.get("points", row.get("score", row.get("event_count"))))
+                for row in new.get(key) or []
+            ] == [
+                (row.get("horse"), row.get("rank"), row.get("points", row.get("score", row.get("event_count"))))
+                for row in old.get(key) or []
+            ]
+        assert [
+            (row["horse"], row["rank"], row["score"])
+            for row in (new.get("consensus") or {}).get("horses") or []
+        ] == [
+            (row["horse"], row["rank"], row["score"])
+            for row in (old.get("consensus") or {}).get("horses") or []
+        ]
+
+
 def test_page_html_has_stats_view_and_glow():
     assert 'data-page="stats"' in PAGE_HTML
     assert 'id="view-stats"' in PAGE_HTML
