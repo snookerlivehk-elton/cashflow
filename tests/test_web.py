@@ -110,6 +110,8 @@ def test_http_endpoints(tmp_path):
         assert "rankCurveCanvas" in html
         assert "rankCurvePicks" in html
         assert "histRankCurvePicks" in html
+        assert "pick-swatch" in html
+        assert "horseCurveColor(h)" in html
         assert "RANK_CURVE_DEFAULT_N = 6" in html
         assert "預設只畫此圖旁邊排名的前 6 匹" in html
         assert "排名表仍列出全場" in html

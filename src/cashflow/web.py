@@ -211,6 +211,15 @@ PAGE_HTML = """<!DOCTYPE html>
     border-radius: 6px; border: 1px solid var(--line);
     background: var(--panel); color: var(--muted); cursor: pointer;
   }
+  .rank-picks button.rank-pick {
+    display: inline-flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 0.18rem;
+    padding: 0.22rem 0.42rem 0.26rem;
+  }
+  .rank-picks button.rank-pick .pick-swatch {
+    display: block; width: 1.35rem; height: 3px; border-radius: 2px;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28);
+  }
   .rank-picks button.on {
     background: var(--accent); color: #04140c; border-color: transparent;
   }
@@ -1396,7 +1405,10 @@ function renderRankCurvePicks(history, frame) {
     + ranked.map((h) => {
       const on = selected.has(h) ? ' on' : '';
       return '<button type="button" class="rank-pick' + on + '" data-horse="' + h
-        + '" aria-pressed="' + (selected.has(h) ? 'true' : 'false') + '">馬 ' + h + '</button>';
+        + '" aria-pressed="' + (selected.has(h) ? 'true' : 'false') + '">'
+        + '<span class="pick-name">馬 ' + h + '</span>'
+        + '<i class="pick-swatch" style="background:' + horseCurveColor(h) + '"></i>'
+        + '</button>';
     }).join('')
     + (pickOn ? '<button type="button" class="reset" data-reset="1">前 6</button>' : '');
 }
