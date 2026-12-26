@@ -265,6 +265,8 @@ def test_page_html_has_stats_view_and_glow():
     assert 'data-page="stats"' in PAGE_HTML
     assert 'id="view-stats"' in PAGE_HTML
     assert "scene-live-glow" in PAGE_HTML
+    assert "0 0 12px 3px rgba(61, 154, 106, 0.7)" in PAGE_HTML
+    assert "outline: 1px solid var(--accent)" in PAGE_HTML
     assert "/api/stats" in PAGE_HTML
     assert "histReturnsCheckpoint" in PAGE_HTML
     assert "statsReturnsCheckpoint" in PAGE_HTML

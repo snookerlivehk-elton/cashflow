@@ -145,8 +145,8 @@ PAGE_HTML = """<!DOCTYPE html>
     border-color: var(--accent); color: var(--accent);
   }
   @keyframes scene-live-glow {
-    0%, 100% { box-shadow: 0 0 6px rgba(61, 154, 106, 0.32); }
-    50% { box-shadow: 0 0 14px rgba(61, 154, 106, 0.72); }
+    0%, 100% { box-shadow: 0 0 10px 3px rgba(61, 154, 106, 0.55); }
+    50% { box-shadow: 0 0 18px 5px rgba(90, 210, 140, 0.9); }
   }
   #sceneNav button.life-late,
   #sceneNav button.life-near,
@@ -154,12 +154,15 @@ PAGE_HTML = """<!DOCTYPE html>
   #statsSceneNav button.life-late,
   #statsSceneNav button.life-near,
   #statsSceneNav button.life-at_post {
+    border-color: var(--accent);
+    box-shadow: 0 0 12px 3px rgba(61, 154, 106, 0.7);
     animation: scene-live-glow 1.8s ease-in-out infinite;
   }
   #sceneNav button.active,
   #statsSceneNav button.active {
     border-color: var(--accent);
-    box-shadow: inset 0 0 0 1px var(--accent);
+    outline: 1px solid var(--accent);
+    outline-offset: 0;
   }
   #sceneNav button.active.life-late,
   #sceneNav button.active.life-near,
@@ -167,11 +170,8 @@ PAGE_HTML = """<!DOCTYPE html>
   #statsSceneNav button.active.life-late,
   #statsSceneNav button.active.life-near,
   #statsSceneNav button.active.life-at_post {
-    animation: scene-live-glow-active 1.8s ease-in-out infinite;
-  }
-  @keyframes scene-live-glow-active {
-    0%, 100% { box-shadow: inset 0 0 0 1px var(--accent), 0 0 6px rgba(61, 154, 106, 0.32); }
-    50% { box-shadow: inset 0 0 0 1px var(--accent), 0 0 14px rgba(61, 154, 106, 0.72); }
+    box-shadow: 0 0 12px 3px rgba(61, 154, 106, 0.7);
+    animation: scene-live-glow 1.8s ease-in-out infinite;
   }
   .scene-nav button.life-sealed, .scene-nav button.life-closed {
     opacity: 0.72; color: var(--warn);
