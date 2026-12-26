@@ -195,11 +195,11 @@ def test_checkpoint_returns_do_not_overwrite_sealed_returns(tmp_path):
     )
     assert checkpoint["source"] == "stored_checkpoint_returns"
     assert {row["board_zh"] for row in checkpoint["rows"]} == {
-        "累計分數參考",
-        "賠率縮短",
-        "位置錢追上來",
-        "突發流入次數",
-        "綜合號碼",
+        "累計名次指數",
+        "賠率縮短指數",
+        "位置追趕指數",
+        "突發流入指數",
+        "綜合指數",
     }
     stored_after = returns.load(571)
     assert stored_after == stored_before
@@ -272,7 +272,7 @@ def test_page_html_has_stats_view_and_glow():
     assert "statsReturnsCheckpoint" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "封盤" in PAGE_HTML
-    assert "累計分數 15、賠率縮短 20、位置錢追上來 20" in PAGE_HTML
+    assert "累計名次指數 15、賠率縮短指數 20、位置追趕指數 20" in PAGE_HTML
     assert "累計分數 25、賠率縮短 15、位置錢追上來 15" not in PAGE_HTML
     assert "loadStatsScene(false)" in PAGE_HTML
     assert "封盤節點" in PAGE_HTML

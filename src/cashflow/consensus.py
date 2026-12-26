@@ -24,12 +24,12 @@ WEIGHTS: dict[str, int] = {
 }
 
 METHOD_LABELS: dict[str, str] = {
-    "interval": "最新區間排名",
-    "rank_points": "累計分數參考",
-    "shorten": "賠率縮短",
-    "gap": "位置錢追上來",
+    "interval": "區間資金指數",
+    "rank_points": "累計名次指數",
+    "shorten": "賠率縮短指數",
+    "gap": "位置追趕指數",
     "cumulative": "累計資金參考",
-    "sudden": "突發流入次數",
+    "sudden": "突發流入指數",
 }
 
 
@@ -125,7 +125,7 @@ def consensus_from_boards(
     }
     horses = combine_rankings(boards)
     return {
-        "title": "綜合號碼",
+        "title": "綜合指數",
         "top_n": TOP_N,
         "weights": dict(WEIGHTS),
         "rank_points": {str(rank): rank_points(rank) for rank in range(1, TOP_N + 1)},

@@ -177,11 +177,11 @@ def test_unsealed_or_missing_results_are_unsettled(tmp_path):
     assert latest["n_races"] == 1
     assert latest["cost"] == 20.0
     assert {row["board_zh"] for row in payload["rows"]} == {
-        "最新區間排名",
-        "累計分數參考",
-        "賠率縮短",
-        "位置錢追上來",
-        "突發流入次數",
+        "區間資金指數",
+        "累計名次指數",
+        "賠率縮短指數",
+        "位置追趕指數",
+        "突發流入指數",
     }
     stored = returns.load(573)
     assert stored is not None
