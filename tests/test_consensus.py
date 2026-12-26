@@ -1,4 +1,16 @@
-from cashflow.consensus import combine_rankings, consensus_from_boards, rank_points
+from cashflow.consensus import WEIGHTS, combine_rankings, consensus_from_boards, rank_points
+
+
+def test_hardcoded_weights():
+    assert WEIGHTS == {
+        "interval": 30,
+        "rank_points": 15,
+        "shorten": 20,
+        "gap": 20,
+        "cumulative": 10,
+        "sudden": 5,
+    }
+    assert sum(WEIGHTS.values()) == 100
 
 
 def test_rank_points_only_top_six():
@@ -18,13 +30,13 @@ def test_weights_prefer_interval_and_rank_points():
         "sudden": {"9": 1},
     }
     rows = combine_rankings(boards)
-    # 9: interval 5*30 + four reference boards at 6 points = 420
-    # 2: interval 6*30 + rank_points 6*25 = 330
-    # 8: rank_points 5*25 = 125
+    # 9: interval 5*30 + shorten 6*20 + gap 6*20 + cumulative 6*10 + sudden 6*5 = 480
+    # 2: interval 6*30 + rank_points 6*15 = 270
+    # 8: rank_points 5*15 = 75
     assert [row["horse"] for row in rows] == ["9", "2", "8"]
-    assert rows[0]["score"] == 420
-    assert rows[1]["score"] == 330
-    assert rows[2]["score"] == 125
+    assert rows[0]["score"] == 480
+    assert rows[1]["score"] == 270
+    assert rows[2]["score"] == 75
 
 
 def test_zero_scores_and_ties_use_horse_number():
@@ -46,11 +58,11 @@ def test_zero_scores_and_ties_use_horse_number():
         sudden_rows=[],
     )
     horses = [row["horse"] for row in payload["horses"]]
-    # horse 1: interval 5*30 + rank_points 5*25 = 275
-    # horse 4: interval 6*30 + shorten 6*15 = 270; rank-points ignored because points are 0
-    assert horses == ["1", "4"]
-    assert payload["horses"][0]["score"] == 275
-    assert payload["horses"][1]["score"] == 270
+    # horse 1: interval 5*30 + rank_points 5*15 = 225
+    # horse 4: interval 6*30 + shorten 6*20 = 300; rank-points ignored because points are 0
+    assert horses == ["4", "1"]
+    assert payload["horses"][0]["score"] == 300
+    assert payload["horses"][1]["score"] == 225
 
 
 def test_only_six_horses_are_returned():

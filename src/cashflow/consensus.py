@@ -16,9 +16,9 @@ TOP_N = 6
 # Weights sum to 100. Latest interval rank is the primary board.
 WEIGHTS: dict[str, int] = {
     "interval": 30,
-    "rank_points": 25,
-    "shorten": 15,
-    "gap": 15,
+    "rank_points": 15,
+    "shorten": 20,
+    "gap": 20,
     "cumulative": 10,
     "sudden": 5,
 }

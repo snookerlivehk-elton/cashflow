@@ -1,0 +1,278 @@
+"""Checkpoint node scores, lock after 封盤, and separate checkpoint returns."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from cashflow.checkpoint_stats import snapshots_up_to
+from cashflow.checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
+from cashflow.checkpoints import SEALED_LABEL, frame_by_label
+from cashflow.hypothetical_returns import evaluate_hypothetical_returns
+from cashflow.models import OddsSnapshot
+from cashflow.result_store import ResultStore
+from cashflow.return_store import ReturnStore
+from cashflow.store import JsonlSnapshotStore
+from cashflow.web import PAGE_HTML, stats_payload, AppState
+
+HKT = timezone(timedelta(hours=8))
+POST = datetime(2026, 12, 16, 20, 30, 0, tzinfo=HKT)
+
+
+def _ts(minutes_before_post: float) -> str:
+    return (POST - timedelta(minutes=minutes_before_post)).isoformat()
+
+
+def _snap(
+    minutes_before_post: float,
+    *,
+    pool: float,
+    win: dict[str, float],
+    lifecycle: str = "LATE",
+    sealed: bool = False,
+) -> OddsSnapshot:
+    life = "SEALED" if sealed else lifecycle
+    return OddsSnapshot(
+        fetched_at=_ts(minutes_before_post),
+        date_id=571,
+        scene_num=5,
+        win=win,
+        pla={h: max(1.2, v / 2) for h, v in win.items()},
+        pool={"WIN": pool, "PLA": pool * 0.55},
+        lifecycle=life,
+        scene_status=5 if sealed or life == "AT_POST" else 1,
+    )
+
+
+def _series(*, sealed: bool) -> list[OddsSnapshot]:
+    snaps: list[OddsSnapshot] = []
+    pool = 2_500_000.0
+    o1, o2, o7 = 12.0, 6.0, 3.5
+    minutes = [35 - i * 1.5 for i in range(0, 24)]
+    for m in minutes:
+        o1 = max(7.5, o1 - 0.08)
+        pool += 18_000
+        life = "NEAR" if m <= 5 else ("LATE" if m <= 30 else "OPEN")
+        if m <= 1.5:
+            life = "AT_POST"
+        snaps.append(
+            _snap(m, pool=pool, win={"1": round(o1, 2), "2": o2, "7": o7}, lifecycle=life)
+        )
+    if sealed:
+        snaps.append(
+            _snap(0.0, pool=pool, win={"1": round(o1, 2), "2": o2, "7": o7}, sealed=True)
+        )
+    return snaps
+
+
+def test_snapshots_up_to_cuts_at_node_time():
+    snaps = _series(sealed=False)
+    cut = snapshots_up_to(snaps, snaps[5].fetched_at)
+    assert cut[-1].fetched_at == snaps[5].fetched_at
+    assert len(cut) == 6
+
+
+def test_checkpoint_nodes_store_board_scores_and_consensus(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    for snap in _series(sealed=True):
+        store.append(snap)
+    checkpoints = CheckpointBoardStore(tmp_path / "checkpoints")
+    board = ensure_checkpoints_for_scene(store, checkpoints, 5, date_id=571)
+    assert board is not None
+    assert board.sealed is True
+    assert board.stat_boards_locked is True
+    t5 = frame_by_label(board, "T-5")
+    sealed = frame_by_label(board, SEALED_LABEL)
+    assert t5 is not None and t5.stat_boards
+    assert sealed is not None and sealed.stat_boards
+    assert t5.stat_boards["rank_points"]
+    assert "consensus" in t5.stat_boards
+    horses = t5.stat_boards["consensus"]["horses"]
+    if horses:
+        interval_ranks = {row.horse: row.rank for row in t5.leaderboard}
+        cum_ranks = {row.horse: row.rank for row in t5.cumulative_leaderboard}
+        top = horses[0]
+        horse = str(top["horse"])
+        assert top["ranks"]["interval"] == interval_ranks.get(horse)
+        assert top["ranks"]["cumulative"] == cum_ranks.get(horse)
+
+
+def test_sealed_nodes_lock_and_do_not_rewrite(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    snaps = _series(sealed=True)
+    for snap in snaps:
+        store.append(snap)
+    checkpoints = CheckpointBoardStore(tmp_path / "checkpoints")
+    first = ensure_checkpoints_for_scene(store, checkpoints, 5, date_id=571)
+    assert first is not None
+    path = tmp_path / "checkpoints" / "571_scene5.json"
+    before = path.read_text(encoding="utf-8")
+    # Extra sealed frames must not move locked node scores.
+    store.append(
+        _snap(-1.0, pool=3_000_000, win={"1": 7.4, "2": 6.0, "7": 3.5}, sealed=True)
+    )
+    second = ensure_checkpoints_for_scene(store, checkpoints, 5, date_id=571)
+    assert second is not None
+    assert second.stat_boards_locked is True
+    after = path.read_text(encoding="utf-8")
+    assert after == before
+    t30_a = frame_by_label(first, "T-30")
+    t30_b = frame_by_label(second, "T-30")
+    assert t30_a is not None and t30_b is not None
+    assert t30_a.stat_boards == t30_b.stat_boards
+
+
+def test_unsealed_checkpoint_returns_stay_unsettled(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    for snap in _series(sealed=False):
+        store.append(snap)
+    results = ResultStore(tmp_path / "results")
+    returns = ReturnStore(tmp_path / "returns")
+    checkpoint_returns = ReturnStore(tmp_path / "returns" / "checkpoints")
+    checkpoints = CheckpointBoardStore(tmp_path / "checkpoints")
+    payload = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_id=571,
+        fetch=False,
+        checkpoint="T-5",
+        checkpoint_returns=checkpoint_returns,
+        checkpoints=checkpoints,
+    )
+    assert payload["n_unsettled"] == 1
+    assert payload["unsettled"][0]["reason_zh"] == "未封盤"
+    assert payload["source"] == "stored_checkpoint_returns"
+    assert returns.load(571) is None or not (returns.load(571) or {}).get("races", {}).get("5", {}).get("status") == "settled"
+
+
+def test_checkpoint_returns_do_not_overwrite_sealed_returns(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    for snap in _series(sealed=True):
+        store.append(snap)
+    results = ResultStore(tmp_path / "results")
+    returns = ReturnStore(tmp_path / "returns")
+    checkpoint_returns = ReturnStore(tmp_path / "returns" / "checkpoints")
+    checkpoints = CheckpointBoardStore(tmp_path / "checkpoints")
+    results.save(
+        571,
+        {
+            "date_id": 571,
+            "race_date": "2026-12-16",
+            "venue_zh": "跑馬地",
+            "status": "ok",
+            "races": {
+                "5": {
+                    "scene_num": 5,
+                    "finish": [{"place": 1, "horse": "1"}],
+                    "payouts": {
+                        "WIN": [{"combo": "1", "amount": 40.0}],
+                        "PLACE": [{"combo": "1", "amount": 18.0}],
+                        "QUINELLA": [{"combo": "1,2", "amount": 80.0}],
+                        "QUINELLA PLACE": [{"combo": "1,2", "amount": 40.0}],
+                    },
+                    "settled": True,
+                }
+            },
+        },
+    )
+    sealed = evaluate_hypothetical_returns(
+        store, results, returns, pool="WIN", date_id=571, fetch=False
+    )
+    assert sealed["source"] == "stored_returns"
+    stored_before = returns.load(571)
+    assert stored_before is not None
+    checkpoint = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_id=571,
+        fetch=False,
+        checkpoint="T-5",
+        checkpoint_returns=checkpoint_returns,
+        checkpoints=checkpoints,
+    )
+    assert checkpoint["source"] == "stored_checkpoint_returns"
+    assert {row["board_zh"] for row in checkpoint["rows"]} == {
+        "累計分數參考",
+        "賠率縮短",
+        "位置錢追上來",
+        "突發流入次數",
+        "綜合號碼",
+    }
+    stored_after = returns.load(571)
+    assert stored_after == stored_before
+    sealed_node = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_id=571,
+        fetch=False,
+        checkpoint="SEALED",
+        checkpoint_returns=checkpoint_returns,
+        checkpoints=checkpoints,
+    )
+    assert sealed_node["checkpoint_zh"] == "封盤節點"
+    assert returns.load(571) == stored_before
+    node_store = checkpoint_returns.load(571)
+    assert node_store is not None
+    assert "T-5" in (node_store.get("checkpoints") or {})
+    shorten = next(row for row in checkpoint["rows"] if row["board"] == "odds_shorten")
+    # Positive-only board may skip a race with no positive scores.
+    assert shorten["n_unsettled"] == 0
+
+
+def test_stats_payload_has_live_and_checkpoint_changes(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    for snap in _series(sealed=True):
+        store.append(snap)
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5],
+        default_scene=5,
+        window=0,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        fetch_hkjc_results=False,
+    )
+    payload = stats_payload(state, scene=5, date_id=571)
+    assert payload["locked"] is True
+    assert payload["labels"][-1] == "SEALED"
+    board = payload["boards"]["rank_points"]
+    assert board["rows"]
+    row = board["rows"][0]
+    assert "live_rank" in row and "live_score" in row
+    assert len(row["checkpoints"]) == 9
+    assert row["checkpoints"][0]["label"] == "T-30"
+    assert row["checkpoints"][-1]["label_zh"] == "封盤"
+    consensus = payload["boards"]["consensus"]
+    assert consensus["rows"]
+    assert payload["weights"] == {
+        "interval": 30,
+        "rank_points": 15,
+        "shorten": 20,
+        "gap": 20,
+        "cumulative": 10,
+        "sudden": 5,
+    }
+
+
+def test_page_html_has_stats_view_and_glow():
+    assert 'data-page="stats"' in PAGE_HTML
+    assert 'id="view-stats"' in PAGE_HTML
+    assert "scene-live-glow" in PAGE_HTML
+    assert "0 0 12px 3px rgba(61, 154, 106, 0.7)" in PAGE_HTML
+    assert "outline: 1px solid var(--accent)" in PAGE_HTML
+    assert "/api/stats" in PAGE_HTML
+    assert "histReturnsCheckpoint" in PAGE_HTML
+    assert "statsReturnsCheckpoint" in PAGE_HTML
+    assert "密封" not in PAGE_HTML
+    assert "封盤" in PAGE_HTML
+    assert "累計分數 15、賠率縮短 20、位置錢追上來 20" in PAGE_HTML
+    assert "累計分數 25、賠率縮短 15、位置錢追上來 15" not in PAGE_HTML
+    assert "loadStatsScene(false)" in PAGE_HTML
+    assert "封盤節點" in PAGE_HTML
