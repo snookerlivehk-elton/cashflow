@@ -266,6 +266,11 @@ def test_stats_payload_has_live_and_checkpoint_changes(tmp_path):
     consensus = payload["boards"]["consensus"]
     assert consensus["rows"]
     assert "live_rank_change" in consensus["rows"][0]
+    interval = payload["boards"]["latest_interval"]
+    assert interval["rows"]
+    assert interval["rows"][0]["live_rank"] == 1
+    assert "live_rank_change" in interval["rows"][0]
+    assert interval["rows"][0]["checkpoints"][-1]["rank"] is not None
     assert payload["weights"] == {
         "interval": 30,
         "rank_points": 15,
@@ -326,10 +331,28 @@ def test_page_html_has_stats_view_and_glow():
     assert "statsReturnsCheckpoint" in PAGE_HTML
     assert 'id="statsOverview"' in PAGE_HTML
     assert 'id="statsOverviewPanel"' in PAGE_HTML
-    assert "五指數總覽" in PAGE_HTML
+    assert "指數總覽" in PAGE_HTML
+    assert "五指數總覽" not in PAGE_HTML
     assert "總覽" in PAGE_HTML
     assert "live_rank_change" in PAGE_HTML
     assert "statsBoard: 'overview'" in PAGE_HTML
+    overview_ids = [
+        "consensus",
+        "latest_interval",
+        "odds_shorten",
+        "pla_catchup",
+        "rank_points",
+        "burst_count",
+    ]
+    board_block = PAGE_HTML.split("const STATS_BOARDS = [", 1)[1].split("];", 1)[0]
+    positions = [board_block.find("id: '" + board_id + "'") for board_id in overview_ids]
+    assert all(pos >= 0 for pos in positions)
+    assert positions == sorted(positions)
+    assert "區間資金指數" in board_block
+    overview_js = PAGE_HTML.split("function renderStatsOverview()", 1)[1].split("function renderStatsBoard()", 1)[0]
+    assert 'class="ord"' not in overview_js
+    assert "row.live_rank + '</span>'" not in overview_js
+    assert "grid-template-columns: 1fr;" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "封盤" in PAGE_HTML
     assert "累計名次指數 15、賠率縮短指數 20、位置追趕指數 20" in PAGE_HTML

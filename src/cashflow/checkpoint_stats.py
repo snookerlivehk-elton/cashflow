@@ -539,6 +539,36 @@ def _score_key(board_id: str) -> str:
     return "score"
 
 
+def interval_stat_rows(rows: list[Mapping[str, Any]] | None) -> list[dict[str, Any]]:
+    """Normalize live interval-rank rows for the stats timeline."""
+    out = []
+    for row in rows or []:
+        horse = row.get("horse")
+        if horse is None:
+            continue
+        out.append(
+            {
+                "rank": row.get("rank"),
+                "horse": str(horse),
+                "score": row.get("delta_investment_est", row.get("score")),
+                "odds_win": row.get("odds_t2", row.get("odds_win", row.get("odds"))),
+            }
+        )
+    return out
+
+
+def _frame_interval_rows(frame: CheckpointFrame) -> list[dict[str, Any]]:
+    return [
+        {
+            "rank": row.rank,
+            "horse": str(row.horse),
+            "score": row.delta_investment_est,
+            "odds_win": row.odds,
+        }
+        for row in frame.leaderboard
+    ]
+
+
 def _rows_for_board(stat_boards: Mapping[str, Any] | None, board_id: str) -> list[dict[str, Any]]:
     if not stat_boards:
         return []
@@ -603,7 +633,11 @@ def build_board_timeline(
             horses.append(horse)
     node_maps: list[dict[str, Mapping[str, Any]]] = []
     for frame in frames:
-        mapped = _index_by_horse(_rows_for_board(frame.stat_boards, board_id))
+        if board_id == "latest_interval":
+            mapped_rows = _frame_interval_rows(frame)
+        else:
+            mapped_rows = _rows_for_board(frame.stat_boards, board_id)
+        mapped = _index_by_horse(mapped_rows)
         node_maps.append(mapped)
         for horse in mapped:
             if horse not in seen:

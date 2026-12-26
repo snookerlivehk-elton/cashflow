@@ -33,6 +33,7 @@ from .checkpoint_stats import (
     CHECKPOINT_LABELS,
     build_board_timeline,
     label_zh as checkpoint_label_zh,
+    interval_stat_rows,
     live_stat_boards,
     previous_live_snapshots,
 )
@@ -391,10 +392,14 @@ PAGE_HTML = """<!DOCTYPE html>
   .stats-overview-grid {
     display: grid;
     gap: 0.7rem;
-    grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+    grid-template-columns: 1fr;
   }
-  @media (min-width: 920px) {
-    .stats-overview-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  @media (min-width: 720px) {
+    .stats-overview-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1100px) {
+    main:has(#view-stats:not([hidden])) { max-width: 1180px; }
+    .stats-overview-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   }
   .stats-overview-card {
     background: rgba(26,34,44,0.85);
@@ -415,17 +420,14 @@ PAGE_HTML = """<!DOCTYPE html>
   .stats-overview-card h3 button:hover { color: var(--accent); }
   .stats-overview-list { list-style: none; margin: 0; padding: 0; }
   .stats-overview-list li {
-    display: flex; align-items: baseline; justify-content: space-between;
-    gap: 0.4rem; padding: 0.18rem 0;
+    display: flex; align-items: baseline; justify-content: flex-start;
+    gap: 0.35rem; padding: 0.18rem 0;
     border-top: 1px solid rgba(42, 53, 66, 0.7);
     font-variant-numeric: tabular-nums;
   }
   .stats-overview-list li:first-child { border-top: 0; }
-  .stats-overview-list li.head { color: var(--muted); font-size: 0.68rem; font-weight: 600; }
-  .stats-overview-list li.head .horse { font-size: 0.68rem; font-weight: 600; }
-  .stats-overview-list .ord { color: var(--muted); font-size: 0.72rem; min-width: 1rem; }
   .stats-overview-list .horse { font-size: 1.15rem; font-weight: 700; }
-  .stats-overview-list .chg { font-size: 0.78rem; min-width: 2.1rem; text-align: right; }
+  .stats-overview-list .chg { font-size: 0.68rem; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -653,14 +655,14 @@ PAGE_HTML = """<!DOCTYPE html>
   </section>
 
   <section class="view" id="view-stats" hidden>
-    <p class="hint" id="statsHint">總覽同時列出五個指數的臨場前 6 名馬號和即時名次變動，以及假設投注回報。詳細分數和檢查點表留在分頁。綜合指數權重：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。名次分第 1 名 6 分到第 6 名 1 分。封盤後節點鎖定。</p>
+    <p class="hint" id="statsHint">總覽同時列出綜合指數和各指數的臨場前 6 名馬號和即時名次變動，以及假設投注回報。順序是綜合指數、區間資金指數、賠率縮短指數、位置追趕指數、累計名次指數、突發流入指數。詳細分數和檢查點表留在分頁。綜合指數權重：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。名次分第 1 名 6 分到第 6 名 1 分。封盤後節點鎖定。</p>
     <div class="day-nav" id="statsDayNav"></div>
     <div class="scene-nav" id="statsSceneNav" aria-label="統計場次"></div>
     <div class="meta" id="statsMeta"></div>
     <div class="stats-tabs" id="statsBoardTabs"></div>
     <section class="panel" id="statsOverviewPanel">
-      <h2>五指數總覽</h2>
-      <p class="hint">每個指數只列臨場前 6 名馬號和即時名次變動。名次上升為正。點分頁可看該指數的詳細數字。</p>
+      <h2>指數總覽</h2>
+      <p class="hint">每個指數只列臨場前 6 名馬號，由上而下就是名次。旁邊的小字是即時名次變動，上升為正。點分頁可看該指數的詳細數字。</p>
       <div class="cp-meta" id="statsOverviewMeta"></div>
       <div id="statsOverview"><p class="empty">載入中…</p></div>
     </section>
@@ -2524,11 +2526,12 @@ async function loadOps() {
 }
 
 const STATS_BOARDS = [
-  { id: 'rank_points', title: '累計名次指數', score: '分數' },
+  { id: 'consensus', title: '綜合指數', score: '綜合分' },
+  { id: 'latest_interval', title: '區間資金指數', score: '金額' },
   { id: 'odds_shorten', title: '賠率縮短指數', score: '分數' },
   { id: 'pla_catchup', title: '位置追趕指數', score: '分數' },
+  { id: 'rank_points', title: '累計名次指數', score: '分數' },
   { id: 'burst_count', title: '突發流入指數', score: '次數' },
-  { id: 'consensus', title: '綜合指數', score: '綜合分' },
 ];
 
 function fmtChange(n, digits) {
@@ -2542,11 +2545,13 @@ function fmtChange(n, digits) {
 function fmtStatsScore(n, boardId) {
   if (n == null || Number.isNaN(Number(n))) return '—';
   if (boardId === 'odds_shorten' || boardId === 'pla_catchup') return Number(n).toFixed(4);
+  if (boardId === 'latest_interval') return Number(n).toFixed(2);
   return String(n);
 }
 function fmtStatsChange(cell, boardId) {
   if (!cell || (cell.rank_change == null && cell.score_change == null)) return '—';
-  const digits = (boardId === 'odds_shorten' || boardId === 'pla_catchup') ? 4 : 0;
+  const digits = (boardId === 'odds_shorten' || boardId === 'pla_catchup') ? 4
+    : (boardId === 'latest_interval' ? 2 : 0);
   return fmtChange(cell.rank_change) + ' / ' + fmtChange(cell.score_change, digits);
 }
 
@@ -2590,11 +2595,9 @@ function renderStatsOverview() {
     if (!rows.length) {
       html += '<p class="empty">尚無前 6</p>';
     } else {
-      html += '<ol class="stats-overview-list">'
-        + '<li class="head"><span class="ord"></span><span class="horse">馬號</span><span class="chg">變動</span></li>';
+      html += '<ol class="stats-overview-list">';
       rows.forEach((row) => {
-        html += '<li><span class="ord">' + row.live_rank + '</span>'
-          + '<span class="horse">' + row.horse + '</span>'
+        html += '<li><span class="horse">' + row.horse + '</span>'
           + '<span class="chg">' + fmtChange(row.live_rank_change) + '</span></li>';
       });
       html += '</ol>';
@@ -3292,6 +3295,7 @@ def stats_payload(
         "weights": dict(consensus.get("weights") or {}),
         "empty": bool(consensus.get("empty")),
     }
+    live["latest_interval"] = interval_stat_rows(interval.get("leaderboard") or [])
     prev_snaps = previous_live_snapshots(snaps)
     previous_live = None
     if len(prev_snaps) >= 2:
@@ -3324,6 +3328,7 @@ def stats_payload(
             "weights": dict(prev_consensus.get("weights") or {}),
             "empty": bool(prev_consensus.get("empty")),
         }
+        previous_live["latest_interval"] = interval_stat_rows(prev_interval_rows)
     frames = list(board.frames) if board is not None else []
     nodes = []
     sealed_now = bool(board and board.sealed) or (
@@ -3344,11 +3349,12 @@ def stats_payload(
         )
     boards = {}
     for board_id in (
-        "rank_points",
+        "consensus",
+        "latest_interval",
         "odds_shorten",
         "pla_catchup",
+        "rank_points",
         "burst_count",
-        "consensus",
     ):
         boards[board_id] = build_board_timeline(
             live_boards=live,
@@ -3372,7 +3378,7 @@ def stats_payload(
         "boards": boards,
         "weights": dict((consensus.get("weights") or {})),
         "hint_zh": (
-            "總覽列出五個指數的臨場前 6 名馬號和即時名次變動。"
+            "總覽列出綜合指數、區間資金指數、賠率縮短指數、位置追趕指數、累計名次指數、突發流入指數的臨場前 6 名馬號和即時名次變動。"
             "臨場顯示最新值。檢查點分數和名次由該節點時間之前的快照重算後保存。"
             "檢查點變動相對上一檢查點。即時名次變動相對上一幀計分。"
             "封盤後節點鎖定。綜合指數的檢查點用該節點已存的區間排名和累計資金名次。"
