@@ -104,7 +104,7 @@ CHECKPOINT_BOARD_DEFS = (
     },
     {
         "id": "consensus",
-        "label_zh": "綜合號碼",
+        "label_zh": "綜合指數",
         "positive_only": False,
     },
 )

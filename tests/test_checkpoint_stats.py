@@ -199,7 +199,7 @@ def test_checkpoint_returns_do_not_overwrite_sealed_returns(tmp_path):
         "賠率縮短",
         "位置錢追上來",
         "突發流入次數",
-        "綜合號碼",
+        "綜合指數",
     }
     stored_after = returns.load(571)
     assert stored_after == stored_before

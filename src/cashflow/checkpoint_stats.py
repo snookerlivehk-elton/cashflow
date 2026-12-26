@@ -1,8 +1,8 @@
 """Recompute ranking-board scores at each checkpoint node.
 
 Each node uses snapshots whose time is at or before that node's sample time.
-The four reference boards and 綜合號碼 are stored on the checkpoint JSON.
-綜合號碼 at a node uses that node's stored interval rank and cumulative-money
+The four reference boards and 綜合指數 are stored on the checkpoint JSON.
+綜合指數 at a node uses that node's stored interval rank and cumulative-money
 rank, plus the node's stored board ranks.
 
 After 封盤 the stored node scores lock and later reads do not rewrite them.

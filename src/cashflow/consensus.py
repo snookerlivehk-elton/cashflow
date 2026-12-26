@@ -125,7 +125,7 @@ def consensus_from_boards(
     }
     horses = combine_rankings(boards)
     return {
-        "title": "綜合號碼",
+        "title": "綜合指數",
         "top_n": TOP_N,
         "weights": dict(WEIGHTS),
         "rank_points": {str(rank): rank_points(rank) for rank in range(1, TOP_N + 1)},
