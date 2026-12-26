@@ -458,3 +458,10 @@ def test_page_html_has_stats_view_and_glow():
     assert "state.statsDateId" in scene_js
     assert "statsSelectionMatches" in PAGE_HTML
     assert "Number(state.statsDateId || 0) !== Number(dateId || 0)" in PAGE_HTML
+    returns_js = PAGE_HTML.split("async function loadStatsReturns()", 1)[1].split("function statsSelectionMatches(", 1)[0]
+    assert "statsReturnsSelectionMatches" in PAGE_HTML
+    assert "date_id=" in returns_js
+    assert "data.date_id" in returns_js
+    day_click = PAGE_HTML.split("$('statsDayNav').onclick", 1)[1].split("const day = days.find", 1)[0]
+    assert "loadStatsReturns()" in day_click
+    assert "state.statsReturnsSeq += 1" in day_click

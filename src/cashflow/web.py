@@ -2783,16 +2783,27 @@ function renderStatsReturns(data) {
     + '。</p>';
 }
 
+function statsReturnsSelectionMatches(dateId, pool, checkpoint, seq) {
+  if (seq != null && seq !== state.statsReturnsSeq) return false;
+  if (Number(state.statsDateId || 0) !== Number(dateId || 0)) return false;
+  if (String(state.statsReturnsPool || 'WIN') !== String(pool || 'WIN')) return false;
+  if (String(state.statsReturnsCheckpoint || '') !== String(checkpoint || '')) return false;
+  return true;
+}
+
 async function loadStatsReturns() {
   const poolEl = $('statsReturnsPool');
   const cpEl = $('statsReturnsCheckpoint');
   if (poolEl) state.statsReturnsPool = poolEl.value || 'WIN';
   if (cpEl) state.statsReturnsCheckpoint = cpEl.value || '';
+  const dateId = state.statsDateId;
+  const pool = state.statsReturnsPool || 'WIN';
+  const checkpoint = state.statsReturnsCheckpoint || '';
   const seq = ++state.statsReturnsSeq;
-  let url = '/api/hypothetical-returns?pool=' + encodeURIComponent(state.statsReturnsPool);
-  if (state.statsDateId) url += '&date_id=' + encodeURIComponent(state.statsDateId);
-  if (state.statsReturnsCheckpoint) {
-    url += '&checkpoint=' + encodeURIComponent(state.statsReturnsCheckpoint);
+  let url = '/api/hypothetical-returns?pool=' + encodeURIComponent(pool);
+  if (dateId) url += '&date_id=' + encodeURIComponent(dateId);
+  if (checkpoint) {
+    url += '&checkpoint=' + encodeURIComponent(checkpoint);
   }
   if ($('statsReturnsBoard')) {
     $('statsReturnsBoard').innerHTML = '<p class="empty">載入假設投注回報…</p>';
@@ -2800,11 +2811,12 @@ async function loadStatsReturns() {
   try {
     const res = await fetch(url);
     const data = await res.json();
-    if (seq !== state.statsReturnsSeq) return;
+    if (!statsReturnsSelectionMatches(dateId, pool, checkpoint, seq)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    if (data.date_id != null && dateId != null && Number(data.date_id) !== Number(dateId)) return;
     renderStatsReturns(data);
   } catch (e) {
-    if (seq !== state.statsReturnsSeq) return;
+    if (!statsReturnsSelectionMatches(dateId, pool, checkpoint, seq)) return;
     if ($('statsReturnsBoard')) {
       $('statsReturnsBoard').innerHTML = '<p class="empty">假設投注回報載入失敗：'
         + (e.message || e) + '</p>';
@@ -2845,7 +2857,9 @@ async function loadStatsScene(refreshReturns) {
     if ($('statsOverview')) $('statsOverview').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('statsBoard')) $('statsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
   }
-  if (refreshReturns !== false && statsSelectionMatches(dateId, scene, seq)) loadStatsReturns();
+  if (refreshReturns !== false && Number(state.statsDateId || 0) === Number(dateId || 0)) {
+    loadStatsReturns();
+  }
 }
 
 async function loadStatsPage() {
@@ -2873,6 +2887,7 @@ async function loadStatsPage() {
         state.statsScene = null;
         state.statsPayload = null;
         state.statsSceneSeq += 1;
+        state.statsReturnsSeq += 1;
         if ($('statsMeta')) {
           $('statsMeta').innerHTML = '<span>賽日 <strong>' + nextDate
             + '</strong></span><span>場次 <strong>—</strong></span>'
@@ -2880,6 +2895,12 @@ async function loadStatsPage() {
         }
         if ($('statsOverview')) $('statsOverview').innerHTML = '<p class="empty">載入中…</p>';
         if ($('statsOverviewMeta')) $('statsOverviewMeta').textContent = '';
+        if ($('statsReturnsBoard')) {
+          $('statsReturnsBoard').innerHTML = '<p class="empty">載入假設投注回報…</p>';
+        }
+        if ($('statsReturnsMeta')) $('statsReturnsMeta').innerHTML = '';
+        if ($('statsReturnsUnsettled')) $('statsReturnsUnsettled').innerHTML = '';
+        loadStatsReturns();
         loadStatsPage();
       };
     }
