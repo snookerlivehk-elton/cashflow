@@ -286,6 +286,44 @@ def wrap_ops(payload: dict[str, Any]) -> dict[str, Any]:
     return {"api_version": API_VERSION, **payload}
 
 
+def wrap_rank_points(payload: dict[str, Any]) -> dict[str, Any]:
+    sealed = (
+        payload.get("frozen") is True
+        or payload.get("race_state") == "sealed"
+        or payload.get("lifecycle") == "SEALED"
+    )
+    return {
+        "api_version": API_VERSION,
+        "ranking": ranking_meta(),
+        **payload,
+        "sealed": sealed,
+        "sealed_zh": payload.get("sealed_zh") or (SEALED_ZH if sealed else None),
+    }
+
+
+def wrap_index_boards(payload: dict[str, Any]) -> dict[str, Any]:
+    sealed = (
+        payload.get("frozen") is True
+        or payload.get("race_state") == "sealed"
+        or payload.get("lifecycle") == "SEALED"
+    )
+    return {
+        "api_version": API_VERSION,
+        "ranking": ranking_meta(),
+        **payload,
+        "sealed": sealed,
+        "sealed_zh": payload.get("sealed_zh") or (SEALED_ZH if sealed else None),
+    }
+
+
+def wrap_consensus(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "api_version": API_VERSION,
+        "ranking": ranking_meta(),
+        **payload,
+    }
+
+
 def wrap_anomalies(payload: dict[str, Any]) -> dict[str, Any]:
     sealed = payload.get("race_state") == "sealed" or payload.get("lifecycle") == "SEALED"
     return {

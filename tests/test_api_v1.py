@@ -175,6 +175,42 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert anomalies["api_version"] == "v1"
         assert anomalies["rank_basis"] == "sudden_inflow_event_count"
         assert anomalies["cumulative_amount_ranked"] is False
+        assert isinstance(anomalies["count_board"], list)
+        assert isinstance(anomalies["live_board"], list)
+        assert "封盤" in (anomalies.get("count_hint_zh") or "")
+        assert "密封" not in (anomalies.get("count_hint_zh") or "")
+        assert "密封" not in (anomalies.get("live_hint_zh") or "")
+
+        conn.request("GET", "/api/v1/rank-points?scene=5")
+        points = json.loads(conn.getresponse().read())
+        assert points["api_version"] == "v1"
+        assert points["rank_basis"] == "interval_rank_points"
+        assert points["is_reference"] is True
+        assert points["replaces_latest_interval_rank"] is False
+        assert isinstance(points["leaderboard"], list)
+        assert points["points_by_rank"]["1"] == 8
+        assert "封盤" in (points.get("hint_zh") or "")
+        assert "密封" not in (points.get("hint_zh") or "")
+
+        conn.request("GET", "/api/v1/index-boards?scene=5")
+        boards = json.loads(conn.getresponse().read())
+        assert boards["api_version"] == "v1"
+        assert boards["is_reference"] is True
+        assert boards["replaces_latest_interval_rank"] is False
+        assert boards["baseline"] == "first_frame"
+        assert isinstance(boards["shorten"]["leaderboard"], list)
+        assert isinstance(boards["gap_widen"]["leaderboard"], list)
+        assert "封盤" in (boards["shorten"].get("hint_zh") or "")
+        assert "密封" not in (boards["shorten"].get("hint_zh") or "")
+        assert "密封" not in (boards["gap_widen"].get("hint_zh") or "")
+
+        conn.request("GET", "/api/v1/consensus?scene=5")
+        consensus = json.loads(conn.getresponse().read())
+        assert consensus["api_version"] == "v1"
+        assert consensus["title"] == "綜合指數"
+        assert consensus["weights"]["interval"] == 30
+        assert isinstance(consensus["horses"], list)
+        assert len(consensus["horses"]) <= 6
 
         conn.request("GET", "/api/v1/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
@@ -270,3 +306,27 @@ def test_v1_requires_api_key_when_configured(tmp_path):
     finally:
         httpd.shutdown()
         state.stop_poller()
+
+
+def test_j18_docs_cover_anomaly_pull():
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "docs" / "j18-moneyflow-api.zh-CN.md").read_text(
+        encoding="utf-8"
+    )
+    assert "/api/v1/anomalies" in text
+    assert "/api/v1/rank-points" in text
+    assert "/api/v1/index-boards" in text
+    assert "/api/v1/consensus" in text
+    assert "count_board" in text
+    assert "live_board" in text
+    assert "突发流入指数" in text
+    assert "即时流入异常" in text
+    assert "累计名次指数" in text
+    assert "赔率缩短指数" in text
+    assert "位置追赶指数" in text
+    assert "综合指数" in text
+    assert "100000" in text
+    assert "封盤" in text
+    assert "密封" not in text
+    assert "10000、2 分钟" not in text

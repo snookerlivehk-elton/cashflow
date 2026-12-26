@@ -172,10 +172,27 @@ def test_http_endpoints(tmp_path):
         assert "突發流入指數" in html
         assert "大額金額" in html
         assert "即時流入異常" in html
-        assert "參考用" in html
+        assert "臨場累積流入曲線" in html
+        assert "檢查點區間資金／排名" in html
         assert "累計資金參考" in html
+        assert "參考用" in html
+        assert "上一幀到這一幀" in html
+        assert "該區間" in html
+        assert "晚窗起點到所選節點" in html
+        assert "ΔWIN＋ΔPLA" in html
+        assert "本場第一幀到現在，直至封盤" in html
+        assert "突發次數" in html
+        assert "最新一段間隔" in html
+        assert "金額門檻" in html
+        assert "大額流入" in html
+        assert "依<strong>馬號</strong>列出" in html
+        assert "開跑前 <strong>45 分鐘</strong>" in html
+        assert "不是累積金額" in html
         assert "累計名次指數" in html
         assert "歷史累計名次指數" in html
+        assert "參考用，不取代區間資金指數" in html
+        assert "第 1 名 8 分" in html
+        assert "只列最高的 6 匹" in html
         assert "/api/anomalies" in html
         assert "/api/rank-points" in html
         assert "賠率縮短指數" in html
@@ -201,6 +218,9 @@ def test_http_endpoints(tmp_path):
         assert "入圍率要有名次才能算" in html
         assert "赔率缩短" not in html
         assert "位置钱追上来" not in html
+        assert "countPanel" in html
+        assert "curvePanel" in html
+        assert "checkpointPanel" in html
 
         conn.request("GET", "/api/anomalies?scene=5")
         anomalies = json.loads(conn.getresponse().read())

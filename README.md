@@ -47,7 +47,8 @@ Window + refresh show as read-only status; cadence follows server lifecycle (`RE
 Advanced overrides (window / refresh / reload) live under **運維 → 進階覆寫**.  
 **Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
 **Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
-Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
+Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.  
+Live boards stay on the page. Each has a short Traditional Chinese note for what it shows, the time window, and the ranking rule: **區間資金指數** sorts the latest adjacent snapshot interval’s ΔWIN+ΔPLA; **累計名次指數** sums interval rank points from the first snapshot through 封盤; **賠率縮短指數** and **位置追趕指數** score first-frame cumulative moves and freeze at 封盤; **檢查點區間資金／排名** sorts that checkpoint interval; **區間排名曲線** plots interval rank by node and draws the top 6 horses by default; **累計資金參考** and **臨場累積流入曲線** keep cumulative amounts as reference; **突發流入指數** ranks burst count from the first snapshot through 封盤 using a gap-scaled money threshold; **即時流入異常** lists horses whose latest interval reached that threshold; **綜合指數** weights the six boards and lists the top 6.
 
 | Route | Purpose |
 | --- | --- |

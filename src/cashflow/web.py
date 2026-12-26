@@ -23,7 +23,10 @@ from .api import (
     wrap_curves,
     wrap_history,
     wrap_anomalies,
+    wrap_consensus,
+    wrap_index_boards,
     wrap_leaderboard,
+    wrap_rank_points,
     wrap_ops,
     wrap_replay,
 )
@@ -223,6 +226,18 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .panel h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.3rem; }
   .panel .hint { color: var(--muted); font-size: 0.78rem; margin: 0 0 0.7rem; }
+  .board-help {
+    margin: 0 0 0.75rem; padding: 0.7rem 0.85rem;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.55);
+  }
+  .board-help h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.35rem; }
+  .board-help p {
+    margin: 0.28rem 0 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5;
+  }
+  .board-help strong { color: var(--text); font-weight: 600; }
+  .panel .hint.help { line-height: 1.5; font-size: 0.8rem; }
+  .panel .hint.help strong { color: var(--text); font-weight: 600; }
   .curve-tools {
     display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center;
     margin-bottom: 0.55rem;
@@ -495,19 +510,19 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="flags" id="flags"></div>
     <section class="panel" id="intervalTopPanel">
       <h2>區間資金指數</h2>
-      <p class="hint">每一幀新快照都按上一幀到這一幀的 ΔWIN＋ΔPLA 重排。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個間隔，不加總。</p>
+      <p class="hint help">顯示<strong>上一幀到這一幀</strong>每一匹有可用賠率的馬的 ΔWIN、ΔPLA 與合計，包括零與負流入。時間窗是該場上一張快照到最新一張快照；每一幀新快照都會重排。<strong>封盤</strong>後只留封盤前最後一個間隔，不加總。排名規則：按該間隔 <strong>ΔWIN＋ΔPLA</strong> 合計由大到小，名次 1 在最上。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="rankPointsPanel">
       <h2>累計名次指數</h2>
-      <p class="hint">參考用，不取代區間資金指數。由本場第一幀起，每一段可用相鄰快照間隔按 ΔWIN＋ΔPLA 排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。金額相同時馬號小的排前，名次不並列。只計終點不晚於第一幀封盤的間隔。獨贏池、位置池、獨贏賠率、位置賠率都沒變的間隔不計分。封盤後榜凍結在封盤前累計。</p>
+      <p class="hint help">顯示各馬<strong>累計名次指數</strong>，參考用，不取代區間資金指數。時間窗由<strong>本場第一幀</strong>起，到第一幀<strong>封盤</strong>為止；只計終點不晚於第一幀封盤、且獨贏池、位置池、獨贏賠率或位置賠率有變的相鄰間隔。排名規則：每一段可用間隔按 <strong>ΔWIN＋ΔPLA</strong> 排全場名次，第 1 名 8 分直到第 8 名 1 分，第 9 名及之後 0 分，再把各段分數加總；分數高的在前。金額相同時馬號小的排前，名次不並列。封盤後榜凍結在封盤前累計。</p>
       <div class="cp-meta" id="rankPointsMeta"></div>
       <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="indexShortenPanel">
       <h2>賠率縮短指數（參考）</h2>
-      <p class="hint">參考用，不取代區間資金指數。比較基準是本場第一幀獨贏，不是上一幀，也不是 25 秒前。從第一幀累計到當下，封盤後凍結在第一幀封盤。比值＝現在獨贏／第一幀獨贏。只留兩幀獨贏都大於 1 的馬。分數＝1－比值。現在獨贏低於第一幀才得正分。等於第一幀得 0 分，不入正分榜，可列在表底，不給名次。高於第一幀按幅度扣分。中間某一段賠率回升，只要現在仍低於第一幀，累計仍算縮短。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。正分前 6 次數只計間隔至少 25 秒的抽幀，不逐幀累加。0 分馬留在統計表底，不給名次。封盤後凍結。入圍率要有名次才能算。快照沒有賽果名次，頁面也沒有賽果來源，所以這裡只統計累計分數和入選正分前 6 的次數。</p>
+      <p class="hint help">顯示各馬相對<strong>本場第一幀</strong>的獨贏縮短分數，參考用，不取代區間資金指數。時間窗由本場第一幀累計到當下；<strong>封盤</strong>後凍結在第一幀封盤。比較基準不是上一幀，也不是 25 秒前。排名規則：比值＝現在獨贏／第一幀獨贏，只留兩幀獨贏都大於 1 的馬；分數＝1－比值。現在獨贏低於第一幀才得正分。等於第一幀得 0 分，不入正分榜，可列在表底，不給名次。高於第一幀按幅度扣分。中間某一段賠率回升，只要現在仍低於第一幀，累計仍算縮短。按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。正分前 6 次數只計間隔至少 25 秒的抽幀，不逐幀累加。0 分馬留在統計表底，不給名次。入圍率要有名次才能算。快照沒有賽果名次，頁面也沒有賽果來源，所以這裡只統計累計分數和入選正分前 6 的次數。</p>
       <div class="cp-meta" id="indexShortenMeta"></div>
       <div class="index-split">
         <div id="indexShortenBoard"><p class="empty">載入中…</p></div>
@@ -516,7 +531,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="indexGapPanel">
       <h2>位置追趕指數（參考）</h2>
-      <p class="hint">參考用，不取代區間資金指數。比較基準是本場第一幀，不用相鄰兩幀的差距增量。從第一幀累計到當下，封盤後凍結在第一幀封盤。兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 的不進占比。累計差距＝位置占比－獨贏占比。差距比第一幀擴大才得分。不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。正分前 6 次數只計間隔至少 25 秒的抽幀，不逐幀累加。0 分馬留在統計表底，不給名次。封盤後凍結。入圍率要有名次才能算。快照沒有賽果名次，頁面也沒有賽果來源，所以這裡只統計累計分數和入選正分前 6 的次數。</p>
+      <p class="hint help">顯示各馬相對<strong>本場第一幀</strong>的位置占比與獨贏占比差距，參考用，不取代區間資金指數。時間窗由本場第一幀累計到當下；<strong>封盤</strong>後凍結在第一幀封盤。比較基準不是上一幀，也不是相鄰兩幀的差距增量。排名規則：兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 的不進占比；累計差距＝位置占比－獨贏占比。差距比第一幀擴大才得分。不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。正分前 6 次數只計間隔至少 25 秒的抽幀，不逐幀累加。0 分馬留在統計表底，不給名次。入圍率要有名次才能算。快照沒有賽果名次，頁面也沒有賽果來源，所以這裡只統計累計分數和入選正分前 6 的次數。</p>
       <div class="cp-meta" id="indexGapMeta"></div>
       <div class="index-split">
         <div id="indexGapBoard"><p class="empty">載入中…</p></div>
@@ -525,7 +540,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="rankCurvePanel">
       <h2>區間排名曲線</h2>
-      <p class="hint">橫軸是節點 T-30…T-1／封盤，縱軸是該區間名次，第 1 名在頂。點上的金額是該區間合計，用來分辨名次跳動是否只是很少錢。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。</p>
+      <p class="hint help">顯示各馬在檢查點節點上的<strong>區間名次</strong>。時間窗覆蓋 T-30…T-1／封盤各區間。規則：橫軸是節點，縱軸是該區間名次且第 1 名在頂；點上金額是該區間合計，用來分辨名次跳動是否只是很少錢。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。節點重播可回看某一節點的區間排名。</p>
       <div class="curve-tools">
         <label class="inline"><input type="checkbox" id="nodeReplayMode"/> 節點重播</label>
         <label class="inline">節點
@@ -540,14 +555,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="checkpointPanel">
       <h2>檢查點區間資金／排名</h2>
-      <p class="hint">T-30…T-1／封盤。每個分頁只排該區間，累計金額只作參考，不是排序依據。</p>
+      <p class="hint help">顯示所選檢查點<strong>該區間</strong>的每馬 ΔWIN、ΔPLA 與合計（T-30…T-1／封盤）。時間窗是上一節點到該節點；T-30 從晚窗起點起算，預設約開跑前 45 分鐘。尚未封盤時錨點是目前最後一幀。排名規則：只按該區間 <strong>ΔWIN＋ΔPLA</strong> 由大到小，列出全場有可用賠率的馬。累計金額只作參考，不是排序依據。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="cumRefPanel">
       <h2>累計資金參考</h2>
-      <p class="hint">檢查點累計金額只作參考，不是臨場主排名。</p>
+      <p class="hint help">顯示由晚窗起點累積到所選檢查點的累計 ΔWIN＋ΔPLA，只作參考，不是臨場主排名。時間窗是晚窗起點到所選節點（T-30…T-1／封盤）；尚未封盤時錨點是目前最後一幀。排名規則：按累計合計由大到小，列出全場有可用賠率的馬。</p>
       <div id="cumBoard"><p class="empty">載入中…</p></div>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
@@ -555,7 +570,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="curvePanel">
       <h2>臨場累積流入曲線（參考）</h2>
-      <p class="hint">ΔWIN 實線 · ΔPLA 虛線 · 這是累計金額曲線，不是區間排名曲線。封盤後可重播。</p>
+      <p class="hint help">顯示各馬由晚窗起點累積的 <strong>ΔWIN 實線</strong>與 <strong>ΔPLA 虛線</strong>。這是累計金額曲線，不是區間排名曲線。時間窗預設約開跑前 <strong>45 分鐘</strong>到目前或<strong>封盤</strong>；尚未封盤時錨點是最後一幀。選馬規則：該窗結束時累計 ΔWIN＋ΔPLA 合計最高的前幾匹（預設 6 匹）。封盤後可重播。</p>
       <div class="curve-tools">
         <label class="inline"><input type="checkbox" id="replayMode"/> 重播</label>
         <label class="inline">時間軸
@@ -569,17 +584,17 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="countPanel">
       <h2>突發流入指數（參考）</h2>
-      <p class="hint">參考用。次數按相鄰兩幀的 ΔWIN+ΔPLA 金額門檻計算，門檻隨更新間距縮放。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
+      <p class="hint help">參考用。顯示每匹馬的<strong>突發流入指數</strong>、大額流入次數、大額金額，以及最新獨贏／位置賠率。時間窗由<strong>本場第一幀到現在，直至封盤</strong>。排名規則：按<strong>突發次數</strong>由多到少，次數相同則大額次數較多者在前；不是累積金額，也不是區間主排名。突發指相鄰兩幀之間該馬 ΔWIN＋ΔPLA 達到按更新間距縮放後的金額門檻；同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
       <h2>即時流入異常（參考）</h2>
-      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、合計，以及是否大額流入、獨贏賠率有沒有縮短。這一段不再達標就會下榜。</p>
+      <p class="hint help">參考用。顯示<strong>最新一段間隔</strong>剛達到突發金額門檻的馬，並列出時間、ΔWIN、ΔPLA、合計，以及是否大額流入、獨贏賠率有沒有縮短。時間窗只看最新一段間隔。這不是金額排名：依<strong>馬號</strong>列出；最新一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="consensusPanel">
       <h2>綜合指數</h2>
-      <p class="hint">六種排序按名次換分後加權：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。每種第 1 名 6 分，直到第 6 名 1 分。只列綜合分最高的 6 匹，跟著刷新更新。</p>
+      <p class="hint help">顯示六種排序加權後的<strong>綜合指數</strong>。時間窗跟著目前刷新：區間資金指數用最新相鄰間隔，其餘指數用各自的累計窗，直至<strong>封盤</strong>。排名規則：各指數第 1 名 6 分直到第 6 名 1 分，再按權重加總（區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金參考 10、突發流入指數 5）；綜合分高的在前，只列最高的 6 匹。</p>
       <div id="consensusBoard"><p class="empty">載入中…</p></div>
     </section>
   </section>
@@ -3847,6 +3862,60 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         wrap_checkpoints(
                             state.checkpoint_payload(scene, date_id=date_id),
                             label=label,
+                        ),
+                    )
+                    return
+                if path == "/api/v1/rank-points":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_rank_points(
+                            rank_points_payload(
+                                state.store,
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/index-boards":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_index_boards(
+                            index_boards_payload(
+                                state.store,
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/consensus":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_consensus(
+                            consensus_payload(
+                                state,
+                                scene=scene,
+                                date_id=date_id,
+                            )
                         ),
                     )
                     return
