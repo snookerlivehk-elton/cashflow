@@ -389,45 +389,77 @@ PAGE_HTML = """<!DOCTYPE html>
   .stats-tabs button.active {
     background: var(--accent); color: #04140c; border-color: transparent;
   }
-  .stats-overview-grid {
-    display: grid;
-    gap: 0.7rem;
-    grid-template-columns: 1fr;
-  }
-  @media (min-width: 720px) {
-    .stats-overview-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  }
-  @media (min-width: 1100px) {
-    main:has(#view-stats:not([hidden])) { max-width: 1180px; }
-    .stats-overview-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  }
-  .stats-overview-card {
-    background: rgba(26,34,44,0.85);
-    border: 1px solid var(--line);
+  .stats-overview-rows {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #d9e2ea;
     border-radius: 8px;
-    padding: 0.65rem 0.7rem 0.7rem;
+    background: #f7f5ef;
+    overflow: hidden;
   }
-  .stats-overview-card h3 {
-    margin: 0 0 0.45rem;
-    font-size: 0.82rem;
-    font-weight: 700;
+  .stats-overview-row {
+    display: grid;
+    grid-template-columns: 7.6rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.4rem 0.65rem;
+    padding: 0.42rem 0.6rem;
+    border-top: 1px solid #e4ddd0;
+    background: #fffdf8;
   }
-  .stats-overview-card h3 button {
+  .stats-overview-row:nth-child(even) { background: #f4f7fb; }
+  .stats-overview-row:first-child { border-top: 0; }
+  .stats-overview-label {
     all: unset;
     cursor: pointer;
-    color: inherit;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    min-height: 2rem;
+    padding: 0.28rem 0.45rem;
+    border-radius: 6px;
+    background: #134086;
+    color: #fff;
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1.25;
   }
-  .stats-overview-card h3 button:hover { color: var(--accent); }
-  .stats-overview-list { list-style: none; margin: 0; padding: 0; }
-  .stats-overview-list li {
-    display: flex; align-items: baseline; justify-content: flex-start;
-    gap: 0.35rem; padding: 0.18rem 0;
-    border-top: 1px solid rgba(42, 53, 66, 0.7);
+  .stats-overview-label:hover { background: #1b569f; }
+  .stats-overview-picks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.28rem 0.55rem;
+  }
+  .stats-overview-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.16rem;
     font-variant-numeric: tabular-nums;
   }
-  .stats-overview-list li:first-child { border-top: 0; }
-  .stats-overview-list .horse { font-size: 1.15rem; font-weight: 700; }
-  .stats-overview-list .chg { font-size: 0.68rem; font-weight: 600; }
+  .stats-overview-pick .horse {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.7rem;
+    height: 1.7rem;
+    padding: 0 0.22rem;
+    border-radius: 5px;
+    border: 1px solid rgba(19, 64, 134, 0.18);
+    font-size: 0.98rem;
+    font-weight: 800;
+    line-height: 1;
+  }
+  .stats-overview-pick .chg { font-size: 0.66rem; font-weight: 700; }
+  .stats-overview-rows .chg-up { color: #1f8a46; }
+  .stats-overview-rows .chg-down { color: #d12b2b; }
+  @media (max-width: 420px) {
+    .stats-overview-row {
+      grid-template-columns: 5.6rem minmax(0, 1fr);
+      padding: 0.38rem 0.42rem;
+    }
+    .stats-overview-label { font-size: 0.7rem; padding: 0.24rem 0.32rem; }
+    .stats-overview-pick .horse { min-width: 1.5rem; height: 1.5rem; font-size: 0.9rem; }
+  }
 </style>
 </head>
 <body>
@@ -662,7 +694,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="stats-tabs" id="statsBoardTabs"></div>
     <section class="panel" id="statsOverviewPanel">
       <h2>指數總覽</h2>
-      <p class="hint">每個指數只列臨場前 6 名馬號，由上而下就是名次。旁邊的小字是即時名次變動，上升為正。點分頁可看該指數的詳細數字。</p>
+      <p class="hint">每個指數一列。左邊是指數名稱，右邊由左到右是臨場前 6 名馬號。旁邊的小字是即時名次變動，上升為正。點名稱可看該指數的詳細數字。</p>
       <div class="cp-meta" id="statsOverviewMeta"></div>
       <div id="statsOverview"><p class="empty">載入中…</p></div>
     </section>
@@ -2525,6 +2557,27 @@ async function loadOps() {
   }
 }
 
+const HORSE_CHIP = {
+  '1': ['#e10600', '#ffffff'],
+  '2': ['#f7f7f7', '#1b1b1b'],
+  '3': ['#1f7a3a', '#ffffff'],
+  '4': ['#1d4f9c', '#ffffff'],
+  '5': ['#f2c230', '#1b1b1b'],
+  '6': ['#111111', '#ffffff'],
+  '7': ['#f28c28', '#1b1b1b'],
+  '8': ['#f4a7c3', '#1b1b1b'],
+  '9': ['#6fbf4a', '#10210a'],
+  '10': ['#5b3d9a', '#ffffff'],
+  '11': ['#8d8d8d', '#ffffff'],
+  '12': ['#7a1f2b', '#ffffff'],
+  '13': ['#7a4a24', '#ffffff'],
+  '14': ['#1f8a8a', '#ffffff'],
+};
+function horseChipStyle(horse) {
+  const pair = HORSE_CHIP[String(horse)] || ['#fff9d9', '#134086'];
+  return 'background:' + pair[0] + ';color:' + pair[1];
+}
+
 const STATS_BOARDS = [
   { id: 'consensus', title: '綜合指數', score: '綜合分' },
   { id: 'latest_interval', title: '區間資金指數', score: '金額' },
@@ -2587,22 +2640,24 @@ function renderStatsOverview() {
       + (data.sealed ? ' · 封盤' : '')
       + ((data.nodes || []).length ? ' · 節點 ' + data.nodes.length : '');
   }
-  let html = '<div class="stats-overview-grid">';
+  let html = '<div class="stats-overview-rows">';
   STATS_BOARDS.forEach((spec) => {
     const rows = top6LiveRows(data.boards[spec.id]);
-    html += '<article class="stats-overview-card" data-board="' + spec.id + '">'
-      + '<h3><button type="button" data-open-board="' + spec.id + '">' + spec.title + '</button></h3>';
+    html += '<div class="stats-overview-row" data-board="' + spec.id + '">'
+      + '<button type="button" class="stats-overview-label" data-open-board="' + spec.id + '">'
+      + spec.title + '</button>';
     if (!rows.length) {
       html += '<p class="empty">尚無前 6</p>';
     } else {
-      html += '<ol class="stats-overview-list">';
+      html += '<div class="stats-overview-picks">';
       rows.forEach((row) => {
-        html += '<li><span class="horse">' + row.horse + '</span>'
-          + '<span class="chg">' + fmtChange(row.live_rank_change) + '</span></li>';
+        html += '<span class="stats-overview-pick"><span class="horse" style="' + horseChipStyle(row.horse) + '">'
+          + row.horse + '</span>'
+          + '<span class="chg">' + fmtChange(row.live_rank_change) + '</span></span>';
       });
-      html += '</ol>';
+      html += '</div>';
     }
-    html += '</article>';
+    html += '</div>';
   });
   html += '</div>';
   box.innerHTML = html;

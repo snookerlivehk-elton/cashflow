@@ -352,7 +352,11 @@ def test_page_html_has_stats_view_and_glow():
     overview_js = PAGE_HTML.split("function renderStatsOverview()", 1)[1].split("function renderStatsBoard()", 1)[0]
     assert 'class="ord"' not in overview_js
     assert "row.live_rank + '</span>'" not in overview_js
-    assert "grid-template-columns: 1fr;" in PAGE_HTML
+    assert "stats-overview-rows" in PAGE_HTML
+    assert "stats-overview-grid" not in PAGE_HTML
+    assert "horseChipStyle" in PAGE_HTML
+    assert "#134086" in PAGE_HTML
+    assert "#fff9d9" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "封盤" in PAGE_HTML
     assert "累計名次指數 15、賠率縮短指數 20、位置追趕指數 20" in PAGE_HTML

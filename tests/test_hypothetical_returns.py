@@ -182,6 +182,7 @@ def test_unsealed_or_missing_results_are_unsettled(tmp_path):
         "賠率縮短指數",
         "位置追趕指數",
         "突發流入指數",
+        "綜合指數",
     }
     stored = returns.load(573)
     assert stored is not None
@@ -193,7 +194,10 @@ def test_unsealed_or_missing_results_are_unsettled(tmp_path):
         "odds_shorten",
         "pla_catchup",
         "burst_count",
+        "consensus",
     }
+    consensus = next(row for row in payload["rows"] if row["board"] == "consensus")
+    assert consensus["board_zh"] == "綜合指數"
     assert set(race["boards"]["latest_interval"]["pools"]) == {
         "WIN",
         "PLACE",

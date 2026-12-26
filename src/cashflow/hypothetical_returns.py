@@ -23,6 +23,7 @@ from itertools import combinations
 from typing import Any, Iterable, Mapping
 
 from .anomalies import build_anomaly_boards
+from .consensus import consensus_from_boards
 from .checkpoint_stats import (
     CHECKPOINT_LABELS,
     checkpoint_return_zh,
@@ -31,7 +32,7 @@ from .checkpoint_stats import (
     pick_list_from_stat_boards,
 )
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
-from .checkpoints import SEALED_LABEL, frame_by_label
+from .checkpoints import SEALED_LABEL, build_checkpoint_board, frame_by_label
 from .hkjc_results import combo_key, fetch_and_parse_meeting
 from .index_boards import build_index_boards
 from .leaderboard import build_live_leaderboard, looks_sealed
@@ -77,6 +78,11 @@ BOARD_DEFS = (
     {
         "id": "burst_count",
         "label_zh": "突發流入指數",
+        "positive_only": False,
+    },
+    {
+        "id": "consensus",
+        "label_zh": "綜合指數",
         "positive_only": False,
     },
 )
@@ -193,7 +199,23 @@ def frozen_board_ranks(snapshots: list[OddsSnapshot]) -> dict[str, list[str]]:
     )
 
     anomalies = build_anomaly_boards(snapshots)
-    burst = [str(row["horse"]) for row in anomalies.get("count_board") or []]
+    burst_rows = list(anomalies.get("count_board") or [])
+    burst = [str(row["horse"]) for row in burst_rows]
+    interval_rows = []
+    if board is not None:
+        interval_rows = [
+            {"horse": str(entry.horse), "rank": entry.rank}
+            for entry in board.leaderboard
+        ]
+    consensus = consensus_from_boards(
+        interval_rows=interval_rows,
+        rank_point_rows=points.get("leaderboard") or [],
+        shorten_rows=list((index.get("shorten") or {}).get("leaderboard") or []),
+        gap_rows=list((index.get("gap_widen") or {}).get("leaderboard") or []),
+        cumulative_rows=_sealed_cumulative_rows(snapshots),
+        sudden_rows=burst_rows,
+    )
+    consensus_horses = [str(row["horse"]) for row in consensus.get("horses") or []]
 
     return {
         "latest_interval": latest,
@@ -201,7 +223,24 @@ def frozen_board_ranks(snapshots: list[OddsSnapshot]) -> dict[str, list[str]]:
         "odds_shorten": shorten,
         "pla_catchup": catchup,
         "burst_count": burst,
+        "consensus": consensus_horses,
     }
+
+
+def _sealed_cumulative_rows(snapshots: list[OddsSnapshot]) -> list[dict[str, Any]]:
+    """Cumulative-money ranks at 封盤, used by 綜合指數."""
+    built = build_checkpoint_board(snapshots, min_abs_delta_i=0.0)
+    if built is None:
+        return []
+    frame = frame_by_label(built, SEALED_LABEL)
+    if frame is None and built.frames:
+        frame = built.frames[-1]
+    if frame is None:
+        return []
+    return [
+        {"horse": row.horse, "rank": row.rank, "cum_combined": row.cum_combined}
+        for row in frame.cumulative_leaderboard
+    ]
 
 
 def win_place_picks(ranked: list[str]) -> list[str]:
@@ -458,6 +497,39 @@ def race_is_stored_settled(record: Mapping[str, Any] | None) -> bool:
     return bool(record) and record.get("status") == "settled" and bool(record.get("boards"))
 
 
+def _missing_return_boards(record: Mapping[str, Any]) -> list[str]:
+    boards = record.get("boards") or {}
+    return [board["id"] for board in BOARD_DEFS if board["id"] not in boards]
+
+
+def _fill_missing_return_boards(
+    record: dict[str, Any],
+    *,
+    snaps: list[OddsSnapshot],
+    race: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Add newly listed boards to an already settled race. Keep stored payouts."""
+    missing = _missing_return_boards(record)
+    if not missing or not snaps:
+        return record
+    fresh = build_settled_race_record(
+        date_id=int(record.get("date_id") or 0),
+        scene_num=int(record.get("scene_num") or 0),
+        snaps=snaps,
+        race=race,
+    )
+    boards = dict(record.get("boards") or {})
+    ranks = dict(record.get("ranks") or {})
+    for board_id in missing:
+        if board_id in (fresh.get("boards") or {}):
+            boards[board_id] = fresh["boards"][board_id]
+        if board_id in (fresh.get("ranks") or {}):
+            ranks[board_id] = fresh["ranks"][board_id]
+    record["boards"] = boards
+    record["ranks"] = ranks
+    return record
+
+
 def settle_and_store_meeting(
     store: JsonlSnapshotStore,
     results: ResultStore,
@@ -487,9 +559,17 @@ def settle_and_store_meeting(
     for scene in sorted(scenes):
         key = str(scene)
         existing = stored_races.get(key)
-        if race_is_stored_settled(existing):
-            continue
         snaps = store.load_scene(scene, date_id=date_id)
+        if race_is_stored_settled(existing):
+            race = official.get(key)
+            if _missing_return_boards(existing) and snaps and race_result_ready(race):
+                stored_races[key] = _fill_missing_return_boards(
+                    dict(existing),
+                    snaps=snaps,
+                    race=race or {},
+                )
+                changed = True
+            continue
         sealed = scene_is_sealed(snaps)
         race = official.get(key)
         if sealed and race_result_ready(race) and snaps:
