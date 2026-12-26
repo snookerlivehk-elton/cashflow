@@ -6,6 +6,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Callable
 
 from .client import J18Client
@@ -126,10 +127,18 @@ class Poller:
         try:
             from .retention import apply_retention
 
+            results_dir = None
+            returns_dir = None
+            if self.config.store_path:
+                parent = Path(self.config.store_path).resolve().parent
+                results_dir = str(parent / "results")
+                returns_dir = str(parent / "returns")
             report = apply_retention(
                 self.store,
                 curve_dir=self.config.curve_dir,
                 checkpoint_dir=self.config.checkpoint_dir,
+                results_dir=results_dir,
+                returns_dir=returns_dir,
                 keep_race_days=self.config.retention_race_days,
             )
             if report.dropped_date_ids:

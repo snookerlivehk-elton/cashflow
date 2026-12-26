@@ -48,7 +48,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
 **Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.  
-Live boards stay on the page. Each has a short Traditional Chinese note for what it shows, the time window, and the ranking rule: **最新區間排名** sorts the latest adjacent snapshot interval’s ΔWIN+ΔPLA; **累計分數參考** sums interval rank points from the first snapshot through 封盤; **賠率縮短** and **位置錢追上來** score first-frame cumulative moves and freeze at 封盤; **檢查點區間資金／排名** sorts that checkpoint interval; **區間排名曲線** plots interval rank by node and draws the top 6 horses by default; **累計資金參考** and **臨場累積流入曲線** keep cumulative amounts as reference; **突發流入次數** ranks burst count from the first snapshot through 封盤 using a gap-scaled money threshold; **即時流入異常** lists horses whose latest interval reached that threshold.
+Live boards stay on the page. Each has a short Traditional Chinese note for what it shows, the time window, and the ranking rule: **區間資金指數** sorts the latest adjacent snapshot interval’s ΔWIN+ΔPLA; **累計名次指數** sums interval rank points from the first snapshot through 封盤; **賠率縮短指數** and **位置追趕指數** score first-frame cumulative moves and freeze at 封盤; **檢查點區間資金／排名** sorts that checkpoint interval; **區間排名曲線** plots interval rank by node and draws the top 6 horses by default; **累計資金參考** and **臨場累積流入曲線** keep cumulative amounts as reference; **突發流入指數** ranks burst count from the first snapshot through 封盤 using a gap-scaled money threshold; **即時流入異常** lists horses whose latest interval reached that threshold; **綜合指數** weights the six boards and lists the top 6.
 
 | Route | Purpose |
 | --- | --- |
@@ -63,6 +63,7 @@ Live boards stay on the page. Each has a short Traditional Chinese note for what
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
 | `GET /api/history` | Retained ~15 race days + per-scene curve/checkpoint flags |
+| `GET /api/hypothetical-returns?pool=&from=&to=` | Independent history list of period cumulative hypothetical $10 returns by ranking board |
 | `GET /api/ops` | Lean ops: event ring + snapshot gaps + retention |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 
@@ -269,6 +270,14 @@ Reference boards only. Computed from **raw** adjacent snapshots for every horse 
 
 Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).
 
+### 假設投注回報
+
+Independent history list. It is not drawn on the live ranking tables. Each row is one ranking board: 最新區間排名、累計分數參考、賠率縮短、位置錢追上來、突發流入次數. Picks use the ranking frozen at 封盤. Boards that only rank positive scores take only positive-score horses. WIN / PLACE bet the top two at $10 each. QUINELLA / QUINELLA PLACE bet every pair of the top three at $10 each. Short fields use the actual ticket count. Dividends are official HKJC WIN, PLACE, QUINELLA, and QUINELLA PLACE amounts for a $10 unit. A miss pays 0 and still counts its stake. Every settled race with tickets is included, hit or miss. A race with no dividend for that pool is skipped. Net = payout − cost and may be negative. Return rate = net / cost over all settled race costs. Snapshots have no finish or dividends; retained race days are filled from the public HKJC Results All page and stored under `data/results/`. After each race is settled, every board and every pool is written under `data/returns/`. The history list reads those stored records and can filter a race-date range. The main figures are the period cumulative return and cumulative return rate: total net divided by total cost, with miss stakes still deducted. Refreshing the page does not drop a race that already settled. Races that cannot be fetched stay 未結算.
+
+```bash
+cashflow results --store data/snapshots.jsonl
+```
+
 ## Package layout
 
 ```
@@ -286,6 +295,10 @@ src/cashflow/
   attribution.py       # WIN/PLA implied share → ΔI
   ranking.py           # PLA_SCORE_WEIGHT=1.0 (backup 0.5 comment only)
   anomalies.py         # sudden-inflow count + live jump boards from raw snaps
+  hkjc_results.py      # public HKJC Results All fetch + parse
+  result_store.py      # stored meeting finish + official dividends
+  return_store.py      # stored per-race hypothetical returns
+  hypothetical_returns.py  # 封盤-frozen $10 hypothetical returns
   rank_points.py       # adjacent-interval rank points (reference board)
   index_boards.py      # first-frame 賠率縮短 / 位置錢追上來 (reference boards)
   leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON

@@ -110,10 +110,25 @@ def test_http_endpoints(tmp_path):
         assert "rankCurveCanvas" in html
         assert "rankCurvePicks" in html
         assert "histRankCurvePicks" in html
+        assert "pick-swatch" in html
+        assert "horseCurveColor(h)" in html
         assert "RANK_CURVE_DEFAULT_N = 6" in html
         assert "預設只畫此圖旁邊排名的前 6 匹" in html
         assert "排名表仍列出全場" in html
-        assert "最新區間排名" in html
+        assert "區間資金指數" in html
+        assert "綜合指數" in html
+        assert "綜合號碼" not in html
+        assert "最新區間排名" not in html
+        assert "累計分數參考" not in html
+        assert "位置錢追上來" not in html
+        assert "突發流入次數" not in html
+        assert "賠率縮短" not in html.replace("賠率縮短指數", "")
+        conn.request("GET", "/api/consensus?scene=5")
+        consensus = json.loads(conn.getresponse().read())
+        assert consensus["title"] == "綜合指數"
+        assert "consensusBoard" in html
+        assert "histConsensusBoard" in html
+        assert "所獲名次" in html
         assert "上一幀到這一幀" in html
         assert "保留約 15 個賽馬日" in html
         assert "密封" not in html
@@ -121,6 +136,9 @@ def test_http_endpoints(tmp_path):
         assert "sceneNav" in html
         assert 'data-page="history"' in html
         assert 'data-page="ops"' in html
+        assert 'data-page="stats"' in html
+        assert 'id="view-stats"' in html
+        assert "scene-live-glow" in html
         assert 'id="scene"' not in html  # no scene dropdown
         # Live is display-only; window/refresh/reload live under 運維 overrides
         live_html = html[html.find('id="view-live"') : html.find('id="view-history"')]
@@ -151,7 +169,7 @@ def test_http_endpoints(tmp_path):
         assert "syncSceneNavActive('sceneNav', scene)" in html
         assert "前 12" not in html
         assert "每一匹有可用賠率" in html
-        assert "突發流入次數" in html
+        assert "突發流入指數" in html
         assert "大額金額" in html
         assert "即時流入異常" in html
         assert "臨場累積流入曲線" in html
@@ -170,17 +188,33 @@ def test_http_endpoints(tmp_path):
         assert "依<strong>馬號</strong>列出" in html
         assert "開跑前 <strong>45 分鐘</strong>" in html
         assert "不是累積金額" in html
-        assert "累計分數參考" in html
-        assert "歷史累計分數參考" in html
-        assert "參考用，不取代最新區間排名" in html
+        assert "累計名次指數" in html
+        assert "歷史累計名次指數" in html
+        assert "參考用，不取代區間資金指數" in html
         assert "第 1 名 8 分" in html
+        assert "只列最高的 6 匹" in html
         assert "/api/anomalies" in html
         assert "/api/rank-points" in html
-        assert "賠率縮短" in html
-        assert "位置錢追上來" in html
-        assert "歷史賠率縮短" in html
-        assert "歷史位置錢追上來" in html
+        assert "賠率縮短指數" in html
+        assert "位置追趕指數" in html
+        assert "歷史賠率縮短指數" in html
+        assert "歷史位置追趕指數" in html
         assert "/api/index-boards" in html
+        assert "假設投注回報" in html
+        assert "歷史累計名次指數" in html
+        live_html_chk = html[html.find('id="view-live"') : html.find('id="view-history"')]
+        hist_html_chk = html[html.find('id="view-history"') : html.find('id="view-ops"')]
+        assert "假設投注回報" not in live_html_chk
+        assert "假設投注回報" in hist_html_chk
+        assert "/api/hypothetical-returns" in html
+        assert "returns-scroll" in html
+        assert "histReturnsFrom" in html
+        assert "histReturnsTo" in html
+        assert "累計回報率" in html
+        assert "histReturnsSeq" in html
+        assert "seq !== state.histReturnsSeq" in html
+        assert "未中成本照扣" in html
+        assert "開始日期" in html
         assert "入圍率要有名次才能算" in html
         assert "赔率缩短" not in html
         assert "位置钱追上来" not in html

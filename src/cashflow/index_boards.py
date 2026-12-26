@@ -1,16 +1,16 @@
-"""Reference boards: 賠率縮短 and 位置錢追上來.
+"""Reference boards: 賠率縮短指數 and 位置追趕指數.
 
 Both boards accumulate from the scene's first snapshot to now, then freeze
 at the first 封盤 frame. They do not compare the latest quote with the
 previous snapshot or with a 25-second lookback.
 
 Scoring:
-- 賠率縮短: ratio = now WIN / first-frame WIN. Board score = 1 - ratio.
+- 賠率縮短指數: ratio = now WIN / first-frame WIN. Board score = 1 - ratio.
   Only a lower WIN than the first frame earns a positive score. Equal to
   the first frame scores 0 and is not ranked. Higher than the first frame
   keeps a negative score. An intermediate rebound still counts as shortened
   when now is still below the first frame.
-- 位置錢追上來: gap = PLA share − WIN share. Score only when the gap from
+- 位置追趕指數: gap = PLA share − WIN share. Score only when the gap from
   the first frame to now has widened. Unchanged or narrowed scores 0, with
   no deduction and no place on the positive board.
 
@@ -38,7 +38,7 @@ HIT_RATE_NOTE_ZH = (
 )
 
 SHORTEN_HINT_ZH = (
-    "參考用，不取代最新區間排名。"
+    "參考用，不取代區間資金指數。"
     "比較基準是本場第一幀獨贏，不是上一幀，也不是 25 秒前。"
     "從第一幀累計到當下，封盤後凍結在第一幀封盤。"
     "比值＝現在獨贏／第一幀獨贏。只留兩幀獨贏都大於 1 的馬。"
@@ -53,7 +53,7 @@ SHORTEN_HINT_ZH = (
 )
 
 GAP_HINT_ZH = (
-    "參考用，不取代最新區間排名。"
+    "參考用，不取代區間資金指數。"
     "比較基準是本場第一幀，不是上一幀，也不是相鄰兩幀的差距增量。"
     "從第一幀累計到當下，封盤後凍結在第一幀封盤。"
     "兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 的不進占比。"
