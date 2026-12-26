@@ -223,6 +223,18 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .panel h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.3rem; }
   .panel .hint { color: var(--muted); font-size: 0.78rem; margin: 0 0 0.7rem; }
+  .board-help {
+    margin: 0 0 0.75rem; padding: 0.7rem 0.85rem;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.55);
+  }
+  .board-help h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.35rem; }
+  .board-help p {
+    margin: 0.28rem 0 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5;
+  }
+  .board-help strong { color: var(--text); font-weight: 600; }
+  .panel .hint.help { line-height: 1.5; font-size: 0.8rem; }
+  .panel .hint.help strong { color: var(--text); font-weight: 600; }
   .curve-tools {
     display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center;
     margin-bottom: 0.55rem;
@@ -490,12 +502,17 @@ PAGE_HTML = """<!DOCTYPE html>
   <section class="view" id="view-live">
     <div id="banner" class="banner"></div>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
+    <div class="board-help" id="liveBoardHelp">
+      <h2>怎麼看這些表</h2>
+      <p>主排名看<strong>最近一段</strong>的資金變化：每一幀新快照都按上一幀到這一幀的 ΔWIN＋ΔPLA 重排。封盤後只留封盤前最後一個間隔。</p>
+      <p><strong>區間資金指數</strong>是這一小段裡每匹馬進了多少錢，可用來找剛剛突然湧入的冷馬，以及獨贏或位置哪一邊比較熱。<strong>檢查點區間資金／排名</strong>可切換 T-30…封盤，比較各檢查點區間誰在吸金。<strong>累計資金參考</strong>是從臨場起點累積到檢查點的金額，只作對照。</p>
+    </div>
     <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
     <section class="panel" id="intervalTopPanel">
       <h2>區間資金指數</h2>
-      <p class="hint">每一幀新快照都按上一幀到這一幀的 ΔWIN＋ΔPLA 重排。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個間隔，不加總。</p>
+      <p class="hint help">每一幀新快照都按<strong>上一幀到這一幀</strong>的 ΔWIN＋ΔPLA 重排。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個間隔，不加總。<strong>區間合計</strong>是該馬這一小段的估算流入，<strong>ΔWIN</strong>／<strong>ΔPLA</strong> 分開獨贏與位置。頁頂 Δ合計是同一段的彩池增量。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
@@ -540,14 +557,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="checkpointPanel">
       <h2>檢查點區間資金／排名</h2>
-      <p class="hint">T-30…T-1／封盤。每個分頁只排該區間，累計金額只作參考，不是排序依據。</p>
+      <p class="hint help">T-30…T-1／封盤。每個分頁只排<strong>該區間</strong>：例如 T-10 是 T-15 到 T-10 這一截，封盤是 T-1 到封盤。每列區間合計是該馬這一截的 ΔWIN＋ΔPLA；區間ΔP 是同期彩池增量。可用來比較開跑前 30 分鐘、最後幾分鐘與封盤前，資金在哪一段湧向哪幾匹馬。累計金額只作參考，不是排序依據。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="cumRefPanel">
       <h2>累計資金參考</h2>
-      <p class="hint">檢查點累計金額只作參考，不是臨場主排名。</p>
+      <p class="hint help">檢查點累計金額只作參考，不是臨場主排名。切換分頁可看從臨場窗起點累積到該節點的每馬 ΔWIN＋ΔPLA。這段累積通常會大於最新一幀的區間合計，用來對照資金是整段累積，還是只在剛剛那一下湧入。</p>
       <div id="cumBoard"><p class="empty">載入中…</p></div>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
@@ -667,14 +684,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史檢查點區間資金／排名</h2>
-      <p class="hint">每個分頁顯示該區間的排名與 ΔWIN／ΔPLA，不是累計金額排名。累計只作參考。</p>
+      <p class="hint help">每個分頁只排該區間的 ΔWIN＋ΔPLA。可回看封盤前哪一段、哪幾匹馬突然吸金。累計只作參考，不是排序依據。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel">
       <h2>歷史累計資金參考</h2>
-      <p class="hint">累計 ΔWIN＋ΔPLA 只作參考，不是歷史檢查點的排序依據。</p>
+      <p class="hint help">從臨場窗起點累積到所選檢查點的 ΔWIN＋ΔPLA，只作參考。可對照區間排名，看資金是整段累積，還是只在某一截湧入。</p>
       <div class="cp-tabs" id="histCumCpTabs"></div>
       <div class="cp-meta" id="histCumCpMeta"></div>
       <div id="histCumCpBoard"><p class="empty">選擇賽馬日與場次</p></div>

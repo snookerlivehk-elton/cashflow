@@ -161,6 +161,12 @@ def test_http_endpoints(tmp_path):
         assert "/api/curves" in html
         assert "checkpointPanel" in html
         assert "/api/checkpoints" in html
+        assert "liveBoardHelp" in html
+        assert "怎麼看這些表" in html
+        assert "區間資金指數" in html
+        assert "檢查點區間資金／排名" in html
+        assert "累計資金參考" in html
+        assert "剛剛突然湧入的冷馬" in html
         assert "封盤" in html
         assert "密封" not in html
         assert "syncSceneNavActive" in html
