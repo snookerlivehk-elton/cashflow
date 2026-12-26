@@ -56,27 +56,27 @@ POOL_ZH = {
 BOARD_DEFS = (
     {
         "id": "latest_interval",
-        "label_zh": "最新區間排名",
+        "label_zh": "區間資金指數",
         "positive_only": False,
     },
     {
         "id": "rank_points",
-        "label_zh": "累計分數參考",
+        "label_zh": "累計名次指數",
         "positive_only": False,
     },
     {
         "id": "odds_shorten",
-        "label_zh": "賠率縮短",
+        "label_zh": "賠率縮短指數",
         "positive_only": True,
     },
     {
         "id": "pla_catchup",
-        "label_zh": "位置錢追上來",
+        "label_zh": "位置追趕指數",
         "positive_only": True,
     },
     {
         "id": "burst_count",
-        "label_zh": "突發流入次數",
+        "label_zh": "突發流入指數",
         "positive_only": False,
     },
 )
@@ -84,22 +84,22 @@ BOARD_DEFS = (
 CHECKPOINT_BOARD_DEFS = (
     {
         "id": "rank_points",
-        "label_zh": "累計分數參考",
+        "label_zh": "累計名次指數",
         "positive_only": False,
     },
     {
         "id": "odds_shorten",
-        "label_zh": "賠率縮短",
+        "label_zh": "賠率縮短指數",
         "positive_only": True,
     },
     {
         "id": "pla_catchup",
-        "label_zh": "位置錢追上來",
+        "label_zh": "位置追趕指數",
         "positive_only": True,
     },
     {
         "id": "burst_count",
-        "label_zh": "突發流入次數",
+        "label_zh": "突發流入指數",
         "positive_only": False,
     },
     {
