@@ -310,7 +310,7 @@ PAGE_HTML = """<!DOCTYPE html>
     display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: stretch;
   }
   .consensus-num {
-    min-width: 7.4rem; padding: 0.45rem 0.65rem 0.55rem;
+    min-width: 4.2rem; padding: 0.45rem 0.7rem 0.5rem;
     border: 1px solid var(--line); border-radius: 8px;
     background: var(--panel); text-align: center;
   }
@@ -321,16 +321,6 @@ PAGE_HTML = """<!DOCTYPE html>
     display: block; margin-top: 0.1rem;
     font-size: 1.35rem; font-weight: 700; color: var(--text);
     font-variant-numeric: tabular-nums;
-  }
-  .consensus-num .odds {
-    display: block; margin-top: 0.2rem;
-    font-size: 0.72rem; color: var(--text);
-    font-variant-numeric: tabular-nums;
-  }
-  .consensus-num .ranks {
-    display: block; margin-top: 0.28rem;
-    font-size: 0.66rem; line-height: 1.35; color: var(--muted);
-    text-align: left;
   }
   .index-split { display: grid; gap: 1rem; }
   @media (min-width: 860px) {
@@ -1512,25 +1502,9 @@ function renderConsensus(boardId, data) {
     box.innerHTML = '<p class="empty">尚無綜合號碼</p>';
     return;
   }
-  const rankLabels = [
-    ['interval', '區間'],
-    ['rank_points', '累計分'],
-    ['shorten', '縮短'],
-    ['gap', '位置'],
-    ['cumulative', '累計金'],
-    ['sudden', '突發'],
-  ];
   box.innerHTML = '<div class="consensus-nums">' + rows.map((row) => {
-    const ranks = row.ranks || {};
-    const rankText = rankLabels.map((pair) => {
-      const got = ranks[pair[0]];
-      return pair[1] + ' ' + (got == null ? '—' : got);
-    }).join('<br>');
     return '<div class="consensus-num"><span class="ord">#' + row.rank
-      + '</span><span class="horse">' + row.horse + '</span>'
-      + '<span class="odds">獨贏 ' + fmtOdds(row.odds_win)
-      + '<br>位置 ' + fmtOdds(row.odds_pla) + '</span>'
-      + '<span class="ranks">所獲名次<br>' + rankText + '</span></div>';
+      + '</span><span class="horse">' + row.horse + '</span></div>';
   }).join('') + '</div>';
 }
 
@@ -2973,23 +2947,6 @@ def consensus_payload(
     )
     payload["scene_num"] = scene
     payload["date_id"] = resolved
-    snaps = app.store.load_scene(scene, date_id=resolved)
-    if resolved is None and snaps and snaps[-1].date_id is not None:
-        latest_date = snaps[-1].date_id
-        snaps = [snap for snap in snaps if snap.date_id == latest_date]
-    for row in payload["horses"]:
-        horse = str(row["horse"])
-        odds_win = None
-        odds_pla = None
-        for snap in reversed(snaps):
-            if odds_win is None and horse in snap.win:
-                odds_win = snap.win.get(horse)
-            if odds_pla is None and horse in snap.pla:
-                odds_pla = snap.pla.get(horse)
-            if odds_win is not None and odds_pla is not None:
-                break
-        row["odds_win"] = odds_win
-        row["odds_pla"] = odds_pla
     return payload
 
 
