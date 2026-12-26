@@ -1,0 +1,134 @@
+"""Weighted consensus of the six live ranking boards.
+
+Each board contributes rank points only: rank 1 = 6, rank 2 = 5, ... rank 6 = 1,
+rank 7 and after = 0. A missing rank, or a zero score on a board that does not
+rank zeros, contributes 0. The six weighted totals pick the top 6 horses.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Iterable, Mapping
+
+from .ranking import horse_sort_key
+
+TOP_N = 6
+
+# Weights sum to 100. Latest interval rank is the primary board.
+WEIGHTS: dict[str, int] = {
+    "interval": 30,
+    "rank_points": 25,
+    "shorten": 15,
+    "gap": 15,
+    "cumulative": 10,
+    "sudden": 5,
+}
+
+METHOD_LABELS: dict[str, str] = {
+    "interval": "最新區間排名",
+    "rank_points": "累計分數參考",
+    "shorten": "賠率縮短",
+    "gap": "位置錢追上來",
+    "cumulative": "累計資金參考",
+    "sudden": "突發流入次數",
+}
+
+
+def rank_points(rank: int | None) -> int:
+    """Map a 1-based rank onto 6..1. Ranks outside the top 6 score 0."""
+    if rank is None:
+        return 0
+    value = int(rank)
+    if value < 1 or value > TOP_N:
+        return 0
+    return TOP_N + 1 - value
+
+
+def _positive_rank(row: Mapping[str, Any], score_key: str | None) -> int | None:
+    rank = row.get("rank")
+    if rank is None:
+        return None
+    if score_key is not None:
+        raw = row.get(score_key)
+        if raw is None or float(raw) <= 0:
+            return None
+    return int(rank)
+
+
+def _ranks_from_rows(
+    rows: Iterable[Mapping[str, Any]] | None,
+    *,
+    score_key: str | None = None,
+) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for row in rows or []:
+        horse = row.get("horse")
+        if horse is None:
+            continue
+        rank = _positive_rank(row, score_key)
+        if rank is None:
+            continue
+        out[str(horse)] = rank
+    return out
+
+
+def combine_rankings(boards: Mapping[str, Mapping[str, int]]) -> list[dict[str, Any]]:
+    """Return up to 6 horses ordered by weighted rank points, then horse number."""
+    horses: set[str] = set()
+    for ranks in boards.values():
+        horses.update(ranks)
+    scored: list[tuple[str, int, dict[str, int]]] = []
+    for horse in horses:
+        parts: dict[str, int] = {}
+        total = 0
+        for method, weight in WEIGHTS.items():
+            pts = rank_points(boards.get(method, {}).get(horse))
+            parts[method] = pts
+            total += pts * weight
+        if total <= 0:
+            continue
+        scored.append((horse, total, parts))
+    scored.sort(key=lambda item: (-item[1], horse_sort_key(item[0])))
+    rows: list[dict[str, Any]] = []
+    for index, (horse, total, parts) in enumerate(scored[:TOP_N], start=1):
+        ranks = {
+            method: boards.get(method, {}).get(horse)
+            for method in WEIGHTS
+        }
+        rows.append(
+            {
+                "rank": index,
+                "horse": horse,
+                "score": total,
+                "parts": parts,
+                "ranks": ranks,
+            }
+        )
+    return rows
+
+
+def consensus_from_boards(
+    *,
+    interval_rows: Iterable[Mapping[str, Any]] | None,
+    rank_point_rows: Iterable[Mapping[str, Any]] | None,
+    shorten_rows: Iterable[Mapping[str, Any]] | None,
+    gap_rows: Iterable[Mapping[str, Any]] | None,
+    cumulative_rows: Iterable[Mapping[str, Any]] | None,
+    sudden_rows: Iterable[Mapping[str, Any]] | None,
+) -> dict[str, Any]:
+    boards = {
+        "interval": _ranks_from_rows(interval_rows),
+        "rank_points": _ranks_from_rows(rank_point_rows, score_key="points"),
+        "shorten": _ranks_from_rows(shorten_rows, score_key="score"),
+        "gap": _ranks_from_rows(gap_rows, score_key="score"),
+        "cumulative": _ranks_from_rows(cumulative_rows),
+        "sudden": _ranks_from_rows(sudden_rows),
+    }
+    horses = combine_rankings(boards)
+    return {
+        "title": "綜合號碼",
+        "top_n": TOP_N,
+        "weights": dict(WEIGHTS),
+        "rank_points": {str(rank): rank_points(rank) for rank in range(1, TOP_N + 1)},
+        "horses": horses,
+        "empty": not horses,
+    }

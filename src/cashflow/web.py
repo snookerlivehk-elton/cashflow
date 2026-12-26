@@ -44,6 +44,7 @@ from .leaderboard import (
 )
 from .hypothetical_returns import POOLS, evaluate_hypothetical_returns
 from .index_boards import build_index_boards
+from .consensus import consensus_from_boards
 from .rank_points import build_interval_rank_points
 from .result_store import ResultStore, default_results_dir
 from .return_store import ReturnStore, default_returns_dir
@@ -260,6 +261,32 @@ PAGE_HTML = """<!DOCTYPE html>
   .mono { font-variant-numeric: tabular-nums; }
   tr.top6 td { background: rgba(61, 154, 106, 0.12); }
   .top6-tag { color: var(--accent); font-size: 0.72rem; font-weight: 700; }
+  .consensus-nums {
+    display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: stretch;
+  }
+  .consensus-num {
+    min-width: 7.4rem; padding: 0.45rem 0.65rem 0.55rem;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--panel); text-align: center;
+  }
+  .consensus-num .ord {
+    display: block; font-size: 0.68rem; color: var(--muted); font-weight: 600;
+  }
+  .consensus-num .horse {
+    display: block; margin-top: 0.1rem;
+    font-size: 1.35rem; font-weight: 700; color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .consensus-num .odds {
+    display: block; margin-top: 0.2rem;
+    font-size: 0.72rem; color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .consensus-num .ranks {
+    display: block; margin-top: 0.28rem;
+    font-size: 0.66rem; line-height: 1.35; color: var(--muted);
+    text-align: left;
+  }
   .index-split { display: grid; gap: 1rem; }
   @media (min-width: 860px) {
     .index-split { grid-template-columns: 1fr 1fr; }
@@ -393,6 +420,11 @@ PAGE_HTML = """<!DOCTYPE html>
       <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、合計，以及是否大額流入、獨贏賠率有沒有縮短。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
+    <section class="panel" id="consensusPanel">
+      <h2>綜合號碼</h2>
+      <p class="hint">六種排序按名次換分後加權：最新區間排名 30、累計分數 25、賠率縮短 15、位置錢追上來 15、累計資金 10、突發次數 5。每種第 1 名 6 分，直到第 6 名 1 分。只列綜合分最高的 6 匹，跟著刷新更新。</p>
+      <div id="consensusBoard"><p class="empty">載入中…</p></div>
+    </section>
   </section>
 
   <section class="view" id="view-history" hidden>
@@ -485,6 +517,11 @@ PAGE_HTML = """<!DOCTYPE html>
       <h2>歷史突發流入次數（參考）</h2>
       <p class="hint">參考用，不是主排名。次數與大額都按該段金額門檻計算。有大額流入時顯示該筆金額。</p>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
+    </section>
+    <section class="panel" id="histConsensusPanel">
+      <h2>綜合號碼</h2>
+      <p class="hint">與臨場相同的加權算法，按目前選中的賽馬日與場次計算。只列綜合分最高的 6 匹。</p>
+      <div id="histConsensusBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
   </section>
 
@@ -1317,6 +1354,70 @@ async function loadIndexBoards(seq, scene) {
   }
 }
 
+function renderConsensus(boardId, data) {
+  const box = $(boardId);
+  if (!box) return;
+  const rows = (data && Array.isArray(data.horses)) ? data.horses : [];
+  if (!rows.length) {
+    box.innerHTML = '<p class="empty">尚無綜合號碼</p>';
+    return;
+  }
+  const rankLabels = [
+    ['interval', '區間'],
+    ['rank_points', '累計分'],
+    ['shorten', '縮短'],
+    ['gap', '位置'],
+    ['cumulative', '累計金'],
+    ['sudden', '突發'],
+  ];
+  box.innerHTML = '<div class="consensus-nums">' + rows.map((row) => {
+    const ranks = row.ranks || {};
+    const rankText = rankLabels.map((pair) => {
+      const got = ranks[pair[0]];
+      return pair[1] + ' ' + (got == null ? '—' : got);
+    }).join('<br>');
+    return '<div class="consensus-num"><span class="ord">#' + row.rank
+      + '</span><span class="horse">' + row.horse + '</span>'
+      + '<span class="odds">獨贏 ' + fmtOdds(row.odds_win)
+      + '<br>位置 ' + fmtOdds(row.odds_pla) + '</span>'
+      + '<span class="ranks">所獲名次<br>' + rankText + '</span></div>';
+  }).join('') + '</div>';
+}
+
+async function loadConsensus(seq, scene) {
+  seq = seq == null ? state.loadSeq : seq;
+  scene = scene == null ? state.scene : scene;
+  try {
+    const res = await fetch('/api/consensus?scene=' + encodeURIComponent(scene));
+    const data = await res.json();
+    if (!liveLoadCurrent(seq, scene)) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    renderConsensus('consensusBoard', data);
+  } catch (e) {
+    if (!liveLoadCurrent(seq, scene)) return;
+    if ($('consensusBoard')) {
+      $('consensusBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+    }
+  }
+}
+
+async function loadHistConsensus(dateId, scene) {
+  if (!$('histConsensusBoard')) return;
+  try {
+    const res = await fetch(
+      '/api/consensus?scene=' + encodeURIComponent(scene)
+      + '&date_id=' + encodeURIComponent(dateId)
+    );
+    const data = await res.json();
+    if (state.histDateId !== dateId || state.histScene !== scene) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    renderConsensus('histConsensusBoard', data);
+  } catch (e) {
+    if (state.histDateId !== dateId || state.histScene !== scene) return;
+    $('histConsensusBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+  }
+}
+
 async function loadAnomalies(seq, scene) {
   seq = seq == null ? state.loadSeq : seq;
   scene = scene == null ? state.scene : scene;
@@ -1755,6 +1856,7 @@ async function load(live, opts) {
       await loadAnomalies(seq, scene);
       await loadCurve(seq, scene);
       await loadCheckpoints(seq, scene);
+      await loadConsensus(seq, scene);
       state.secondaryAt = Date.now();
     } else {
       // Keep checkpoint nodes on the latest live sample while the race is open.
@@ -1766,11 +1868,13 @@ async function load(live, opts) {
         loadAnomalies(seq, scene);
         loadCurve(seq, scene);
       }
+      await loadConsensus(seq, scene);
     }
     if (!liveLoadCurrent(seq, scene)) return;
     if (data.race_state === 'sealed' || data.race_state === 'finished'
         || data.lifecycle === 'SEALED' || data.lifecycle === 'CLOSED') {
       await loadCheckpoints(seq, scene);
+      await loadConsensus(seq, scene);
       if (state.curve && state.curve.points && state.curve.points.length) {
         $('replayScrub').disabled = !$('replayMode').checked;
       }
@@ -2140,6 +2244,7 @@ async function loadHistScene() {
   } catch (e) {
     $('histCountBoard').innerHTML = '<p class="empty">尚無突發次數</p>';
   }
+  await loadHistConsensus(dateId, scene);
 }
 
 async function loadOps() {
@@ -2413,6 +2518,79 @@ def rank_points_payload(
         payload["scene_num"] = scene
     if payload.get("date_id") is None and date_id is not None:
         payload["date_id"] = date_id
+    return payload
+
+
+def _cumulative_rows_for(board: Any) -> list[dict[str, Any]]:
+    if board is None or not getattr(board, "frames", None):
+        return []
+    frames = list(board.frames)
+    chosen = None
+    if board.sealed:
+        chosen = next((frame for frame in frames if frame.label == "SEALED"), None)
+    if chosen is None and board.latest_label:
+        chosen = next((frame for frame in frames if frame.label == board.latest_label), None)
+    if chosen is None:
+        chosen = frames[-1]
+    return [horse.to_dict() for horse in chosen.cumulative_leaderboard]
+
+
+def consensus_payload(
+    app: "AppState",
+    *,
+    scene: int,
+    date_id: int | None = None,
+) -> dict[str, Any]:
+    """Top 6 horses from the six weighted ranking boards."""
+    resolved = request_date_id(app, date_id)
+    interval = leaderboard_payload(
+        app.store,
+        scene=scene,
+        window=0.0,
+        min_delta_i=app.min_delta_i,
+        min_delta_p=app.min_delta_p,
+        date_id=resolved,
+    )
+    points = rank_points_payload(app.store, scene=scene, date_id=resolved)
+    indexes = index_boards_payload(app.store, scene=scene, date_id=resolved)
+    anomalies = anomalies_payload(app.store, scene=scene, date_id=resolved)
+    checkpoints = ensure_checkpoints_for_scene(
+        app.store,
+        app.checkpoints,
+        scene,
+        date_id=resolved,
+        late_window_sec=app.late_window_sec,
+        min_abs_delta_i=min(app.min_delta_i, 1.0),
+    )
+    shorten = (indexes.get("shorten") or {}).get("leaderboard") or []
+    gap = (indexes.get("gap") or indexes.get("gap_widen") or {}).get("leaderboard") or []
+    payload = consensus_from_boards(
+        interval_rows=interval.get("leaderboard") or [],
+        rank_point_rows=points.get("leaderboard") or [],
+        shorten_rows=shorten,
+        gap_rows=gap,
+        cumulative_rows=_cumulative_rows_for(checkpoints),
+        sudden_rows=anomalies.get("count_board") or [],
+    )
+    payload["scene_num"] = scene
+    payload["date_id"] = resolved
+    snaps = app.store.load_scene(scene, date_id=resolved)
+    if resolved is None and snaps and snaps[-1].date_id is not None:
+        latest_date = snaps[-1].date_id
+        snaps = [snap for snap in snaps if snap.date_id == latest_date]
+    for row in payload["horses"]:
+        horse = str(row["horse"])
+        odds_win = None
+        odds_pla = None
+        for snap in reversed(snaps):
+            if odds_win is None and horse in snap.win:
+                odds_win = snap.win.get(horse)
+            if odds_pla is None and horse in snap.pla:
+                odds_pla = snap.pla.get(horse)
+            if odds_win is not None and odds_pla is not None:
+                break
+        row["odds_win"] = odds_win
+        row["odds_pla"] = odds_pla
     return payload
 
 
@@ -3022,6 +3200,15 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         state.store, scene=scene, date_id=request_date_id(state, date_id)
                     ),
                 )
+                return
+            if path == "/api/consensus":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(200, consensus_payload(state, scene=scene, date_id=date_id))
                 return
             if path == "/api/rank-points":
                 try:
