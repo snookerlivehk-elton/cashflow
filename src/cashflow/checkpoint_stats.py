@@ -695,6 +695,42 @@ def build_board_timeline(
     }
 
 
+PICK_BOARD_IDS = (
+    "consensus",
+    "latest_interval",
+    "odds_shorten",
+    "pla_catchup",
+    "rank_points",
+    "burst_count",
+)
+
+
+def overview_pick_horses(
+    board: Mapping[str, Any] | None,
+    *,
+    limit: int = 6,
+) -> list[int | str]:
+    """Horses shown on the stats overview row, left to right by live rank."""
+    ranked: list[tuple[int, str]] = []
+    for row in (board or {}).get("rows") or []:
+        rank = row.get("live_rank")
+        horse = row.get("horse")
+        if rank is None or horse is None:
+            continue
+        try:
+            rank_n = int(rank)
+        except (TypeError, ValueError):
+            continue
+        if rank_n < 1 or rank_n > limit:
+            continue
+        ranked.append((rank_n, str(horse)))
+    ranked.sort(key=lambda item: item[0])
+    horses: list[int | str] = []
+    for _, horse in ranked[:limit]:
+        horses.append(int(horse) if horse.isdigit() else horse)
+    return horses
+
+
 def pick_list_from_stat_boards(
     stat_boards: Mapping[str, Any] | None,
     board_id: str,

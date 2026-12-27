@@ -35,7 +35,9 @@ from .checkpoint_stats import (
     label_zh as checkpoint_label_zh,
     interval_stat_rows,
     live_stat_boards,
+    overview_pick_horses,
     previous_live_snapshots,
+    PICK_BOARD_IDS,
 )
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .checkpoints import SEALED_LABEL
@@ -400,7 +402,7 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .stats-overview-row {
     display: grid;
-    grid-template-columns: 7.6rem minmax(0, 1fr);
+    grid-template-columns: 7.6rem minmax(0, 1fr) auto;
     align-items: center;
     gap: 0.35rem 0.55rem;
     min-height: 2.7rem;
@@ -457,10 +459,34 @@ PAGE_HTML = """<!DOCTYPE html>
   .stats-overview-pick .chg { font-size: 0.66rem; font-weight: 700; color: #415779; }
   .stats-overview-rows .chg-up { color: #1f8a46; }
   .stats-overview-rows .chg-down { color: #d12b2b; }
+  .stats-overview-copy {
+    all: unset;
+    cursor: pointer;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 3.1rem;
+    min-height: 1.7rem;
+    padding: 0.18rem 0.48rem;
+    border-radius: 999px;
+    border: 1px solid #134086;
+    background: #fff9d9;
+    color: #134086;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .stats-overview-copy:hover { background: #fff; }
+  .stats-overview-copy.copied {
+    border-color: #1f8a46;
+    color: #1f8a46;
+  }
   @media (max-width: 420px) {
     .stats-overview-rows { padding: 0.32rem; gap: 0.28rem; }
     .stats-overview-row {
-      grid-template-columns: 5.35rem minmax(0, 1fr);
+      grid-template-columns: 5.35rem minmax(0, 1fr) auto;
       padding: 0.22rem 0.28rem;
       min-height: 2.35rem;
       gap: 0.22rem 0.28rem;
@@ -469,6 +495,7 @@ PAGE_HTML = """<!DOCTYPE html>
     .stats-overview-picks { gap: 0.12rem 0.18rem; }
     .stats-overview-pick .horse { width: 1.42rem; height: 1.42rem; font-size: 0.78rem; }
     .stats-overview-pick .chg { font-size: 0.58rem; }
+    .stats-overview-copy { min-width: 2.6rem; font-size: 0.62rem; padding: 0.14rem 0.32rem; }
   }
 </style>
 </head>
@@ -1115,6 +1142,11 @@ async function boot() {
   }
   if ($('statsOverview')) {
     $('statsOverview').addEventListener('click', (ev) => {
+      const copyBtn = ev.target.closest('button[data-copy-board]');
+      if (copyBtn) {
+        copyStatsPicksApi(copyBtn);
+        return;
+      }
       const btn = ev.target.closest('button[data-open-board]');
       if (!btn) return;
       state.statsBoard = btn.getAttribute('data-open-board');
@@ -2638,6 +2670,49 @@ function top6LiveRows(board) {
     .slice(0, 6);
 }
 
+function statsPicksApiUrl(board) {
+  const scene = state.statsScene == null ? 1 : state.statsScene;
+  return location.origin + '/api/v1/picks?board=' + encodeURIComponent(board)
+    + '&scene=' + encodeURIComponent(scene);
+}
+
+function copyTextFallback(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.left = '-9999px';
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  document.body.removeChild(area);
+  return ok;
+}
+
+async function copyStatsPicksApi(btn) {
+  const board = btn.getAttribute('data-copy-board');
+  if (!board) return;
+  const url = statsPicksApiUrl(board);
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(url);
+      ok = true;
+    }
+  } catch (e) {
+    ok = false;
+  }
+  if (!ok) ok = copyTextFallback(url);
+  const old = btn.getAttribute('data-label') || '複製';
+  btn.textContent = ok ? '已複製' : '複製失敗';
+  btn.classList.toggle('copied', ok);
+  setTimeout(() => {
+    btn.textContent = old;
+    btn.classList.remove('copied');
+  }, 1200);
+}
+
 function renderStatsOverview() {
   const box = $('statsOverview');
   const data = state.statsPayload;
@@ -2669,6 +2744,8 @@ function renderStatsOverview() {
       });
       html += '</div>';
     }
+    html += '<button type="button" class="stats-overview-copy" data-copy-board="'
+      + spec.id + '" data-label="複製">複製</button>';
     html += '</div>';
   });
   html += '</div>';
@@ -3037,6 +3114,27 @@ def request_date_id(state: "AppState", explicit: int | None) -> int | None:
     if explicit is not None:
         return explicit
     return live_meeting_date_id(state)
+
+
+def picks_payload(
+    app: "AppState",
+    *,
+    scene: int,
+    board: str,
+) -> dict[str, Any]:
+    """Top overview horses for one stats board on the latest race day."""
+    if board not in PICK_BOARD_IDS:
+        raise ValueError("unknown board")
+    stats = stats_payload(app, scene=scene, date_id=None)
+    horses = overview_pick_horses((stats.get("boards") or {}).get(board))
+    return {
+        "api_version": API_VERSION,
+        "board": board,
+        "scene": scene,
+        "date_id": stats.get("date_id"),
+        "sealed": bool(stats.get("sealed")),
+        "horses": horses,
+    }
 
 
 def leaderboard_payload(
@@ -3919,6 +4017,18 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                             )
                         ),
                     )
+                    return
+                if path == "/api/v1/picks":
+                    board = (qs.get("board") or [""])[0]
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        return
+                    if board not in PICK_BOARD_IDS:
+                        self._json(400, {"error": "invalid board", "api_version": API_VERSION})
+                        return
+                    self._json(200, picks_payload(state, scene=scene, board=board))
                     return
                 if path == "/api/v1/replay":
                     try:

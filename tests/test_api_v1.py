@@ -201,6 +201,112 @@ def test_v1_endpoints_without_auth(tmp_path):
         state.stop_poller()
 
 
+def _overview_horses(stats: dict, board: str) -> list[int]:
+    rows = [
+        row
+        for row in ((stats.get("boards") or {}).get(board) or {}).get("rows") or []
+        if row.get("live_rank") is not None and 1 <= int(row["live_rank"]) <= 6
+    ]
+    rows.sort(key=lambda row: int(row["live_rank"]))
+    return [int(row["horse"]) for row in rows[:6]]
+
+
+def test_v1_picks_match_overview_and_follow_scene(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    _seed(store)
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-16T20:18:10+08:00",
+            date_id=571,
+            scene_num=6,
+            win={"3": 4.2, "8": 7.1, "9": 11.0},
+            pla={"3": 1.6, "8": 2.2, "9": 3.1},
+            pool={"WIN": 2100000, "PLA": 800000},
+            lifecycle="LATE",
+            scene_status=1,
+        )
+    )
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-16T20:18:30+08:00",
+            date_id=571,
+            scene_num=6,
+            win={"3": 3.8, "8": 7.4, "9": 11.0},
+            pla={"3": 1.5, "8": 2.3, "9": 3.1},
+            pool={"WIN": 2140000, "PLA": 830000},
+            lifecycle="LATE",
+            scene_status=1,
+        )
+    )
+    # Older day must not win when the address omits date_id.
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-13T14:00:00+08:00",
+            date_id=570,
+            scene_num=5,
+            win={"1": 2.1, "2": 8.0},
+            pla={"1": 1.2, "2": 2.4},
+            pool={"WIN": 900000, "PLA": 300000},
+            lifecycle="SEALED",
+            scene_status=5,
+        )
+    )
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5, 6],
+        default_scene=5,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=100,
+        min_delta_p=1000,
+        api_key=None,
+    )
+    httpd, port = _serve(state)
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=8)
+        boards = (
+            "consensus",
+            "latest_interval",
+            "odds_shorten",
+            "pla_catchup",
+            "rank_points",
+            "burst_count",
+        )
+        for scene in (5, 6):
+            conn.request("GET", f"/api/stats?scene={scene}")
+            stats = json.loads(conn.getresponse().read())
+            assert stats["date_id"] == 571
+            for board in boards:
+                conn.request("GET", f"/api/v1/picks?board={board}&scene={scene}")
+                res = conn.getresponse()
+                payload = json.loads(res.read())
+                assert res.status == 200
+                assert payload["api_version"] == "v1"
+                assert payload["board"] == board
+                assert payload["scene"] == scene
+                assert payload["date_id"] == 571
+                assert payload["horses"] == _overview_horses(stats, board)
+
+        conn.request("GET", "/api/v1/picks?board=latest_interval&scene=5")
+        scene5 = json.loads(conn.getresponse().read())
+        conn.request("GET", "/api/v1/picks?board=latest_interval&scene=6")
+        scene6 = json.loads(conn.getresponse().read())
+        assert scene5["horses"]
+        assert scene6["horses"]
+        assert scene5["horses"] != scene6["horses"]
+
+        conn.request("GET", "/api/v1/picks?board=nope&scene=5")
+        bad = conn.getresponse()
+        assert bad.status == 400
+        bad.read()
+    finally:
+        httpd.shutdown()
+        state.stop_poller()
+
+
 def test_v1_requires_api_key_when_configured(tmp_path):
     store_path = tmp_path / "s.jsonl"
     store = JsonlSnapshotStore(store_path)
