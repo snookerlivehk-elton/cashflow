@@ -854,6 +854,9 @@ const state = {
   windowSec: 0,
   refreshMode: 'auto',
   lastJumpedFrom: null,
+  loadedScene: null,
+  sceneSwitching: false,
+  sceneSwitchSeq: 0,
   sealedHoldScene: null,
   sealedHoldReturnedAt: 0,
   sealedHoldTimer: null,
@@ -1204,9 +1207,14 @@ async function refreshSceneStatus() {
     setQs({ scene: state.scene });
   }
   renderSceneNav('sceneNav', scenes, state.scene, async (n) => {
+    const token = beginSceneSwitch();
     state.scene = n;
     state.lastJumpedFrom = null;
     await refreshSceneStatus();
+    if (Number(state.scene) !== Number(n) || token !== state.sceneSwitchSeq) {
+      endSceneSwitch(token);
+      return;
+    }
     if (sceneIsSettled(sceneStatusRow(n))) markSealedHold(n);
     else clearSealedHold();
     state.rankCurveHorses = null;
@@ -1214,8 +1222,23 @@ async function refreshSceneStatus() {
     setQs({ scene: n });
     clearLiveSceneView();
     showBanner(null);
-    load(false).then(armTimer);
+    load(false).then(() => {
+      endSceneSwitch(token);
+      armTimer();
+    });
   }, state.scenesStatus);
+}
+
+function beginSceneSwitch() {
+  state.sceneSwitchSeq += 1;
+  state.sceneSwitching = true;
+  state.lifecycle = null;
+  state.loadedScene = null;
+  return state.sceneSwitchSeq;
+}
+
+function endSceneSwitch(token) {
+  if (token === state.sceneSwitchSeq) state.sceneSwitching = false;
 }
 
 const SEALED_HOLD_MS = 5 * 60 * 1000;
@@ -1316,6 +1339,13 @@ function armTimer() {
 
 async function tick() {
   if (state.page !== 'live') return;
+  if (state.sceneSwitching) return;
+  // Sealed lifecycle belongs to the scene whose board is already on screen.
+  // A just-selected next race must not inherit the previous race's seal.
+  if (Number(state.loadedScene) !== Number(state.scene)) {
+    if (!state.busy) await load(false, { light: true });
+    return;
+  }
   if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
     if (!state.checkpoints || !state.checkpoints.sealed) {
       await loadCheckpoints(state.loadSeq, state.scene);
@@ -1363,11 +1393,30 @@ async function pickNextActiveScene(current) {
   return other ? other.scene_num : null;
 }
 
-async function maybeJumpScene() {
+async function currentSceneConfirmedSealed(scene) {
+  if (Number(state.loadedScene) === Number(scene)
+      && (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED')) {
+    return true;
+  }
+  let st = sceneStatusRow(scene);
+  if (!st) {
+    await refreshSceneStatus();
+    st = sceneStatusRow(scene);
+  }
+  return sceneIsSettled(st);
+}
+
+async function maybeJumpScene(opts) {
+  opts = opts || {};
+  // A switch in progress may still jump after the new scene's own board is loaded.
+  if (state.sceneSwitching && !opts.afterLoad) return;
   if ($('replayMode') && $('replayMode').checked) return;
   if ($('nodeReplayMode') && $('nodeReplayMode').checked) return;
   const cur = state.scene;
   if (state.lastJumpedFrom === cur) return;
+  if (!(await currentSceneConfirmedSealed(cur))) return;
+  if (Number(state.scene) !== Number(cur)) return;
+  if (state.sceneSwitching && !opts.afterLoad) return;
   if (Number(state.sealedHoldScene) === Number(cur)) {
     const held = sceneStatusRow(cur);
     if (!held || !held.sealed_at) await refreshSceneStatus();
@@ -1378,6 +1427,9 @@ async function maybeJumpScene() {
   }
   const next = await pickNextActiveScene(cur);
   if (next == null || Number(next) === Number(cur)) return;
+  if (Number(state.scene) !== Number(cur)) return;
+  if (state.sceneSwitching && !opts.afterLoad) return;
+  const token = beginSceneSwitch();
   clearSealedHold();
   state.lastJumpedFrom = cur;
   state.scene = next;
@@ -1385,9 +1437,13 @@ async function maybeJumpScene() {
   clearLiveSceneView();
   setQs({ scene: next });
   showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
-  await refreshSceneStatus();
-  await load(true);
-  armTimer();
+  try {
+    await refreshSceneStatus();
+    await load(true);
+  } finally {
+    endSceneSwitch(token);
+    armTimer();
+  }
 }
 
 function drawCurve(canvasId, legendId, series, scrubIndex) {
@@ -2274,7 +2330,7 @@ async function load(live, opts) {
       if (state.curve && state.curve.points && state.curve.points.length) {
         $('replayScrub').disabled = !$('replayMode').checked;
       }
-      await maybeJumpScene();
+      await maybeJumpScene({ afterLoad: true });
     } else {
       state.lastJumpedFrom = null;
     }
@@ -2302,6 +2358,8 @@ async function load(live, opts) {
 
 function render(data) {
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
+  if (data.scene_num != null) state.loadedScene = Number(data.scene_num);
+  else state.loadedScene = Number(state.scene);
   state.lifecycle = data.lifecycle || null;
   state.suggestedSec = data.suggested_refresh_sec != null
     ? data.suggested_refresh_sec : state.suggestedSec;
