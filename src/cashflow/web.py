@@ -586,7 +586,6 @@ PAGE_HTML = """<!DOCTYPE html>
     <section class="panel" id="cumRefPanel">
       <h2>累計資金參考</h2>
       <p class="hint">檢查點累計金額只作參考，不是臨場主排名。</p>
-      <div id="cumBoard"><p class="empty">載入中…</p></div>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
       <div id="cumCpBoard"></div>
