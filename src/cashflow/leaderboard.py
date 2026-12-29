@@ -26,7 +26,7 @@ from .ranking import (
     score_horse,
 )
 from .ranking import window_seconds as span_seconds
-from .seal import effective_lifecycle, resolve_seal
+from .seal import effective_lifecycle, resolve_seal, sealed_view
 
 DISCLAIMER = (
     "estimated from WIN+PLA pool + odds; not official per-horse investment"
@@ -189,8 +189,8 @@ def deltas_from_snapshots(
     attr = attribute_win_delta if pool.upper() == "WIN" else attribute_pla_delta
     snaps = list(snapshots)
     if skip_sealed:
-        snaps.sort(key=lambda s: s.fetched_at)
-        anchor = resolve_seal(snaps).anchor_index
+        snaps, state = sealed_view(snaps)
+        anchor = state.anchor_index
         if anchor is not None:
             snaps = snaps[: anchor + 1]
     for t1, t2 in pair_snapshots(snaps):
@@ -217,10 +217,10 @@ def live_interval_pair(
     After 封盤, the search stops at the 封盤 anchor, so later confirmation
     frames are not used. Returns None when no interval has changed yet.
     """
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    snaps, state = sealed_view(snapshots)
     if len(snaps) < 2:
         return None
-    anchor = resolve_seal(snaps).anchor_index
+    anchor = state.anchor_index
     end_i = len(snaps) - 1 if anchor is None else anchor
     for i in range(end_i, 0, -1):
         if _snapshot_pair_changed(snaps[i - 1], snaps[i]):
@@ -281,8 +281,7 @@ def build_rolling_leaderboard(
     if len(snapshots) < 2:
         return None
 
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
-    seal = resolve_seal(snaps)
+    snaps, seal = sealed_view(snapshots)
     life = effective_lifecycle(snaps, seal)
     scored_snaps = snaps if seal.anchor_index is None else snaps[: seal.anchor_index + 1]
     if len(scored_snaps) < 2:

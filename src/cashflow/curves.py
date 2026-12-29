@@ -12,7 +12,7 @@ from datetime import timedelta
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
-from .seal import resolve_seal
+from .seal import sealed_view
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount
 
@@ -181,8 +181,7 @@ def build_late_curve(
     if len(snapshots) < 2:
         return None
 
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
-    seal = resolve_seal(snaps)
+    snaps, seal = sealed_view(snapshots)
     end_snap = snaps[-1]
     end_dt = parse_fetched_at(end_snap.fetched_at)
     start_dt = end_dt - timedelta(seconds=late_window_sec)

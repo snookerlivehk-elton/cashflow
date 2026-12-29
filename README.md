@@ -164,7 +164,7 @@ Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list
 | **15 ≥ m > 5** | **10 s** |
 | **5 ≥ m > 3** | **5 s** |
 | **3 ≥ m** until 封盤 | **2 s** |
-| SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (封盤 = WIN and PLA pools unchanged for 90 s after at_post; the anchor is the last pool change) |
+| SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (封盤 = WIN and PLA pools unchanged for 90 s after at_post; the anchor is the last pool change, ignoring trailing adjustments under 0.5% of the final WIN+PLA pool) |
 
 Post time source: helper title e.g. `2026年12月16日 18:40 跑馬地…` per scene.
 

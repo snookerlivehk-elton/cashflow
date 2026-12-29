@@ -25,7 +25,7 @@ from .attribution import attribute_pla_delta, attribute_win_delta
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount, score_horse
 from .scoring_version import SCORING_VERSION, record_scoring_version
-from .seal import SealState, attribution_lifecycle, resolve_seal
+from .seal import SealState, attribution_lifecycle, sealed_view
 
 # Minute offsets before post (negative of minutes-to-post)
 CHECKPOINT_OFFSETS_MIN: tuple[int, ...] = (30, 15, 10, 5, 4, 3, 2, 1)
@@ -259,8 +259,8 @@ def first_sealed_snapshot(
     snapshots: list[OddsSnapshot],
 ) -> OddsSnapshot | None:
     """The 封盤 anchor frame (last pool change), or None while open."""
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
-    anchor = resolve_seal(snaps).anchor_index
+    snaps, state = sealed_view(snapshots)
+    anchor = state.anchor_index
     return None if anchor is None else snaps[anchor]
 
 
@@ -302,6 +302,8 @@ def build_cumulative_series(
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
     if not snaps:
         return []
+    if seal is None:
+        snaps, seal = sealed_view(snaps)
 
     cum_win: dict[str, float] = {}
     cum_pla: dict[str, float] = {}
@@ -322,7 +324,6 @@ def build_cumulative_series(
         )
     ]
 
-    seal = resolve_seal(snaps) if seal is None else seal
     anchor_at = seal.anchor_at if seal.sealed else None
     for i, (t1, t2) in enumerate(zip(snaps, snaps[1:]), start=1):
         if anchor_at is not None and t2.fetched_at > anchor_at:
@@ -730,8 +731,7 @@ def build_checkpoint_board(
     if len(snapshots) < 2:
         return None
 
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
-    seal = resolve_seal(snaps)
+    snaps, seal = sealed_view(snapshots)
     if post_time is None:
         post_dt, post_iso, anchor = resolve_post_time(snaps)
     else:

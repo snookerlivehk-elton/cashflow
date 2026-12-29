@@ -21,12 +21,11 @@ the cumulative rank-point board.
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from typing import Any, Mapping
 
 from .leaderboard import DISCLAIMER, race_state_for
 from .models import OddsSnapshot
 from .ranking import field_horses_from_snapshots, horse_sort_key
-from .rank_points import first_seal_index
 from .sampling import (
     BASELINE_MIN_POOL,
     BASELINE_PENDING_ZH,
@@ -36,7 +35,7 @@ from .sampling import (
     sample_grid,
     scene_post_time,
 )
-from .seal import effective_lifecycle, resolve_seal
+from .seal import effective_lifecycle, sealed_view
 
 SAMPLE_MIN_GAP_SEC = 25.0
 TOP_N = 6
@@ -196,16 +195,12 @@ def positive_top6(ranked: list[tuple[str, float]]) -> list[str]:
     return [horse for horse, score in ranked if score > 0][:TOP_N]
 
 
-def _sorted_snaps(snapshots: Iterable[OddsSnapshot]) -> list[OddsSnapshot]:
-    return sorted(snapshots, key=lambda s: s.fetched_at)
-
-
 def scoring_snaps(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
     """Snapshots from the first frame through the 封盤 anchor."""
-    snaps = _sorted_snaps(snapshots)
+    snaps, state = sealed_view(snapshots)
     if not snaps:
         return []
-    sealed_at = first_seal_index(snaps)
+    sealed_at = state.anchor_index
     if sealed_at is None:
         return snaps
     return snaps[: sealed_at + 1]
@@ -213,8 +208,7 @@ def scoring_snaps(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
 
 def baseline_snapshot(snaps: list[OddsSnapshot]) -> OddsSnapshot | None:
     """Baseline frame for both boards, or None while pools are below threshold."""
-    snaps = _sorted_snaps(snaps)
-    seal = resolve_seal(snaps)
+    snaps, seal = sealed_view(snaps)
     scope = snaps if seal.anchor_index is None else snaps[: seal.anchor_index + 1]
     found = resolve_baseline(scope, post_dt=scene_post_time(snaps), seal=seal)
     return None if found is None else scope[found.index]
@@ -355,8 +349,7 @@ def late_candidates(snaps: list[OddsSnapshot], post_dt) -> dict[str, Any]:
 
 def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
     """Build both first-frame cumulative boards and 封盤-frozen stats."""
-    all_snaps = _sorted_snaps(snapshots)
-    seal = resolve_seal(all_snaps)
+    all_snaps, seal = sealed_view(snapshots)
     sealed_at = seal.anchor_index
     snaps = all_snaps if sealed_at is None else all_snaps[: sealed_at + 1]
     scene_num = all_snaps[-1].scene_num if all_snaps else None

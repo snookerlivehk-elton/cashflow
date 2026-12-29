@@ -1,8 +1,8 @@
 """Single 封盤 rule shared by every scoring and display path.
 
 A race is sealed once both the WIN and PLA pools have stayed unchanged for
-``SEAL_QUIET_SEC`` after the race started. The anchor is the frame of the
-last pool change. Stored ``SEALED`` labels are not trusted as confirmation.
+``SEAL_QUIET_SEC`` after the race started. The anchor is the last meaningful
+pool change; ``sealed_view`` folds later negligible adjustments into it. Stored ``SEALED`` labels are not trusted as confirmation.
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ from .models import OddsSnapshot, parse_fetched_at
 SEAL_QUIET_SEC = 90.0
 SEAL_MIN_QUIET_FRAMES = 2
 POOL_CHANGE_EPS = 1.0
+# Trailing adjustments below this share of the final WIN+PLA pool keep the anchor.
+LATE_ADJUST_SHARE = 0.005
 
 _POST_LABELS = frozenset({"AT_POST", "SEALED", "CLOSED"})
 RECORDING_ENDED = "recording_ended"
@@ -84,6 +86,24 @@ def last_pool_change_index(snaps: list[OddsSnapshot]) -> int | None:
     return 0
 
 
+def _change_size(prev: OddsSnapshot, cur: OddsSnapshot) -> float:
+    return abs(cur.pool_win - prev.pool_win) + abs(cur.pool_pla - prev.pool_pla)
+
+
+def _anchor_index(snaps: list[OddsSnapshot], post_i: int, change_i: int) -> int:
+    """Last pool change, skipping trailing adjustments under 0.5% of the pools."""
+    final = snaps[change_i]
+    limit = LATE_ADJUST_SHARE * (final.pool_win + final.pool_pla)
+    trailing = 0.0
+    for i in range(change_i, post_i, -1):
+        if not pool_changed(snaps[i - 1], snaps[i]):
+            continue
+        trailing += _change_size(snaps[i - 1], snaps[i])
+        if trailing >= limit:
+            return i
+    return change_i
+
+
 def resolve_seal(snapshots: list[OddsSnapshot]) -> SealState:
     """Resolve whether a scene is sealed and where its 封盤 anchor sits.
 
@@ -112,30 +132,38 @@ def resolve_seal(snapshots: list[OddsSnapshot]) -> SealState:
     start = _ts(snaps[change_i])
     quiet = _gap(start, _ts(snaps[-1]))
     after = len(snaps) - 1 - change_i
-    anchor = order[change_i]
 
     closed_i = next((i for i in range(post_i, len(snaps)) if is_closed(snaps[i])), None)
     if closed_i is None and (snaps[-1].raw_meta or {}).get(RECORDING_ENDED):
         closed_i = len(snaps) - 1
+    confirmed: str | None = None
     if closed_i is not None:
-        return SealState(
-            True,
-            anchor,
-            snaps[max(closed_i, change_i)].fetched_at,
-            snaps[change_i].fetched_at,
-            quiet,
-            anchor,
-        )
-
-    if quiet >= SEAL_QUIET_SEC and after >= SEAL_MIN_QUIET_FRAMES:
+        confirmed = snaps[max(closed_i, change_i)].fetched_at
+    elif quiet >= SEAL_QUIET_SEC and after >= SEAL_MIN_QUIET_FRAMES:
         confirmed = snaps[-1].fetched_at
         for i in range(change_i + SEAL_MIN_QUIET_FRAMES, len(snaps)):
             if _gap(start, _ts(snaps[i])) >= SEAL_QUIET_SEC:
                 confirmed = snaps[i].fetched_at
                 break
-        return SealState(True, anchor, confirmed, snaps[change_i].fetched_at, quiet, anchor)
+    if confirmed is None:
+        return SealState(False, None, None, None, quiet, order[change_i])
 
-    return SealState(False, None, None, None, quiet, anchor)
+    anchor_i = _anchor_index(snaps, post_i, change_i)
+    return SealState(
+        True, order[anchor_i], confirmed, snaps[anchor_i].fetched_at, quiet, order[change_i]
+    )
+
+
+def sealed_view(snapshots: list[OddsSnapshot]) -> tuple[list[OddsSnapshot], SealState]:
+    """Sorted frames whose 封盤 anchor carries the final pools and odds."""
+    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    state = resolve_seal(snaps)
+    anchor, last = state.anchor_index, state.last_change_index
+    if state.sealed and anchor is not None and last is not None and last != anchor:
+        final = snaps[last]
+        for i in range(anchor, last):
+            snaps[i] = replace(snaps[i], win=final.win, pla=final.pla, pool=final.pool)
+    return snaps, state
 
 
 def seal_index(snapshots: list[OddsSnapshot]) -> int | None:
@@ -144,10 +172,10 @@ def seal_index(snapshots: list[OddsSnapshot]) -> int | None:
 
 def through_seal(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
     """Frames up to and including the 封盤 anchor."""
-    state = resolve_seal(snapshots)
+    snaps, state = sealed_view(snapshots)
     if state.anchor_index is None:
         return list(snapshots)
-    return list(snapshots[: state.anchor_index + 1])
+    return snaps[: state.anchor_index + 1]
 
 
 def effective_lifecycle(snapshots: list[OddsSnapshot], state: SealState | None = None) -> str:

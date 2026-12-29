@@ -24,7 +24,7 @@ from .lifecycle import (
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import SHORTEN_EPS, combined_amount
 from .sampling import SamplePoint, sample_grid
-from .seal import attribution_lifecycle, effective_lifecycle, resolve_seal, through_seal
+from .seal import attribution_lifecycle, effective_lifecycle, sealed_view, through_seal
 
 DISCLAIMER = (
     "estimated from WIN+PLA pool + odds; not official per-horse investment"
@@ -241,8 +241,7 @@ def build_anomaly_boards(
     date_id: int | None = None,
 ) -> dict[str, Any]:
     """Count board + live jump board from raw snapshots of one scene."""
-    all_snaps = _latest_date_snaps(snapshots, date_id=date_id)
-    seal = resolve_seal(all_snaps)
+    all_snaps, seal = sealed_view(_latest_date_snaps(snapshots, date_id=date_id))
     grid = sample_grid(all_snaps, seal=seal)
     snaps = all_snaps[: grid.end + 1]
     resolved_date = date_id

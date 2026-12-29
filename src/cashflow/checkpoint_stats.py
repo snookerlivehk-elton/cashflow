@@ -40,7 +40,7 @@ from .rank_points import (
     build_interval_rank_points,
 )
 from .sampling import SampleGrid, resolve_baseline, sample_grid, scene_post_time, snapshot_time
-from .seal import resolve_seal, seal_index, through_seal
+from .seal import seal_index, sealed_view, through_seal
 
 STALE_SAMPLE_SEC = 60.0
 STALE_SAMPLE_FLAG = "stale_sample"
@@ -391,12 +391,11 @@ def attach_stat_boards(
     Walk the scene once. Re-scoring every node from the first frame made a
     sealed day take longer than the HTTP request could wait.
     """
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    snaps, seal = sealed_view(snapshots)
     if not snaps:
         board.stat_boards_locked = bool(board.sealed)
         return board
 
-    seal = resolve_seal(snaps)
     post_dt = scene_post_time(snaps)
     grid = sample_grid(snaps, post_dt=post_dt, seal=seal)
     rank_buckets = bucket_rank_points(snaps, grid)

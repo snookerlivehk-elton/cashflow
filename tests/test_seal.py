@@ -145,7 +145,7 @@ def test_poller_tracks_quiet_time_restores_and_writes_final_frame(tmp_path, monk
     assert snap.raw_meta["quiet_sec"] == 90
 
     client.status = 6
-    client.win += 1_000
+    client.win += 100_000
     final = poll(restarted, 150)
     assert [s.lifecycle for s in final] == ["CLOSED"]
     assert poll(restarted, 200) == []
@@ -180,3 +180,97 @@ def test_legacy_recording_ends_when_next_race_starts(tmp_path):
     store.extend([_snap(0, win=900_000), *_quiet(10, 30, 10, life="SEALED")])
     store.append(replace(_snap(1800), scene_num=2))
     assert resolve_seal(store.load_scene(1, date_id=575)).sealed is True
+
+
+def test_negligible_late_adjustment_keeps_anchor_and_final_values():
+    from dataclasses import replace
+
+    from cashflow.checkpoints import SEALED_LABEL, build_checkpoint_board, frame_by_label
+    from cashflow.leaderboard import live_interval_pair
+    from cashflow.seal import sealed_view
+
+    snaps = [_snap(-60, win=600_000), _snap(0, win=1_000_000), _snap(30, win=1_000_000)]
+    late = replace(_snap(70, win=1_002_000), win={"1": 2.9, "2": 5.1})
+    snaps += [late] + [replace(late, fetched_at=_snap(s).fetched_at) for s in (120, 160)]
+    state = resolve_seal(snaps)
+    assert state.sealed and state.anchor_index == 1
+    view, _ = sealed_view(snaps)
+    assert view[1].pool_win == 1_002_000 and view[1].win == late.win
+    assert resolve_seal(view).anchor_index == 1
+
+    board = build_checkpoint_board(snaps)
+    assert board.post_time == snaps[1].fetched_at
+    frame = frame_by_label(board, SEALED_LABEL)
+    assert frame.t == snaps[1].fetched_at
+    assert round(frame.delta_pool_win) == 402_000
+    assert {h.horse: h.odds for h in frame.leaderboard}["1"] == 2.9
+    pair = live_interval_pair(snaps)
+    assert pair[1].fetched_at == snaps[1].fetched_at and pair[1].pool_win == 1_002_000
+
+
+def test_meaningful_late_change_moves_anchor():
+    snaps = [_snap(-60, win=600_000), _snap(0), *_quiet(70, 160, 30, win=1_020_000)]
+    assert resolve_seal(snaps).anchor_index == 2
+
+
+class _LastRaceClient(_Client):
+    def __init__(self):
+        super().__init__()
+        self.running = 1
+        self.odds_ok = True
+
+    def fetch_timely(self):
+        raw = super().fetch_timely()
+        raw["data"]["data"].update(running_status=self.running, last_running_time=int(T0.timestamp()))
+        return raw
+
+    def fetch_odds(self, scene_num):
+        if not self.odds_ok:
+            return {"code": 0, "data": {"date_id": 575, "win": {}, "pla": {}, "pool": {}}}
+        return super().fetch_odds(scene_num)
+
+
+def _last_race(tmp_path, monkeypatch):
+    now = {"sec": 0}
+    monkeypatch.setattr(poller_mod, "_now_iso", lambda: (T0 + timedelta(seconds=now["sec"])).isoformat())
+    client = _LastRaceClient()
+    path = tmp_path / "s.jsonl"
+    poller = Poller(client, JsonlSnapshotStore(path),
+                    PollerConfig(scenes=[1], store_path=str(path), global_min_interval=2.0),
+                    sleep_fn=lambda _s: None, clock=lambda: 1000.0 + now["sec"],
+                    wall_clock=lambda: T0 + timedelta(seconds=now["sec"]))
+
+    def run_until(sec):
+        while now["sec"] < sec:
+            poller.poll_once()
+            now["sec"] += max(1, int(poller.next_sleep_seconds()))
+
+    return client, poller, run_until
+
+
+def test_last_race_is_recorded_until_quiet_period(tmp_path, monkeypatch):
+    client, poller, run_until = _last_race(tmp_path, monkeypatch)
+    client.running = 0
+    run_until(20)
+    client.win += 50_000
+    run_until(130)
+    state = resolve_seal(poller.store.load_scene(1))
+    assert state.sealed and state.quiet_sec >= 90
+
+
+def test_last_race_closes_when_meeting_ends_or_final_odds_vanish(tmp_path, monkeypatch):
+    client, poller, run_until = _last_race(tmp_path / "a", monkeypatch)
+    run_until(10)
+    client.status = 6
+    client.odds_ok = False
+    run_until(20)
+    assert resolve_seal(poller.store.load_scene(1)).sealed
+
+    client, poller, run_until = _last_race(tmp_path / "b", monkeypatch)
+    run_until(10)
+    client.running = 0
+    client.odds_ok = False
+    run_until(1300)
+    snaps = poller.store.load_scene(1)
+    assert snaps[-1].lifecycle == "CLOSED"
+    assert resolve_seal(snaps).sealed

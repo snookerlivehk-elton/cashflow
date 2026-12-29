@@ -29,7 +29,7 @@ from .ranking import (
 )
 
 from .sampling import SampleGrid, sample_grid
-from .seal import effective_lifecycle, resolve_seal, seal_index
+from .seal import effective_lifecycle, seal_index, sealed_view
 
 RANK_POINTS_TOP = 8
 HINT_ZH = (
@@ -61,10 +61,6 @@ def points_for_rank(rank: int) -> int:
     if rank < 1:
         return 0
     return max(0, RANK_POINTS_TOP + 1 - int(rank))
-
-
-def _sorted_snaps(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
-    return sorted(snapshots, key=lambda s: s.fetched_at)
 
 
 def scoring_end_index(snapshots: list[OddsSnapshot]) -> int:
@@ -117,10 +113,9 @@ def build_interval_rank_points(
     snapshots: list[OddsSnapshot],
 ) -> dict[str, Any]:
     """Score every changed time bucket and return the reference board."""
-    snaps = _sorted_snaps(snapshots)
+    snaps, seal = sealed_view(snapshots)
     scene_num = snaps[-1].scene_num if snaps else None
     date_id = snaps[-1].date_id if snaps else None
-    seal = resolve_seal(snaps)
     life = effective_lifecycle(snaps, seal)
     state, message = race_state_for(life, snaps) if snaps else ("open", None)
     sealed_at = seal.anchor_index
