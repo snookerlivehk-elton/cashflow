@@ -129,7 +129,7 @@ def test_http_endpoints(tmp_path):
         assert "consensusBoard" in html
         assert "histConsensusBoard" in html
         assert "所獲名次" in html
-        assert "上一幀到這一幀" in html
+        assert "排序保持上一輪" in html
         assert "保留約 15 個賽馬日" in html
         assert "密封" not in html
         assert "pageNav" in html
@@ -138,6 +138,10 @@ def test_http_endpoints(tmp_path):
         assert 'data-page="ops"' in html
         assert 'data-page="stats"' in html
         assert 'id="view-stats"' in html
+        assert "stats-overview-copy" in html
+        assert "data-copy-board" in html
+        assert "/api/v1/picks?board=" in html
+        assert "statsPicksApiUrl" in html
         assert "scene-live-glow" in html
         assert 'id="scene"' not in html  # no scene dropdown
         # Live is display-only; window/refresh/reload live under 運維 overrides
@@ -176,7 +180,8 @@ def test_http_endpoints(tmp_path):
         assert "檢查點區間資金／排名" in html
         assert "累計資金參考" in html
         assert "參考用" in html
-        assert "上一幀到這一幀" in html
+        assert "最近一次有變動的相鄰幀" in html
+        assert "封盤前最後一個有變動的間隔" in html
         assert "該區間" in html
         assert "晚窗起點到所選節點" in html
         assert "ΔWIN＋ΔPLA" in html
