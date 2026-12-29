@@ -191,7 +191,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 }
 ```
 
-`board.scoring_version` 为计分版本（当前 2，旧记录视为 1）。每帧 `lag_sec` 是计分快照早于节点的秒数，超过 60 秒会标记 `stale_sample`。
+`board.scoring_version` 为计分版本（当前 2，旧记录视为 1）。每帧 `lag_sec` 是计分快照早于节点的秒数，超过 60 秒会标记 `stale_sample`。`stat_boards.candidates` 存候选指数（`interval_5m`、`consensus_5m`、`pla_catchup_v2`、`rank_points_late`、`odds_shorten_late`、`pla_catchup_late`），不进入正式指数或 `picks`。
 
 ### `GET /api/v1/anomalies?scene=5`（节选）
 
@@ -250,7 +250,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 ### `GET /api/v1/rank-points?scene=5`（节选）
 
-参考榜，不读检查点插值。`leaderboard` 按累计 `points` 从高到低；分数相同则马号小的在前。`points_by_rank` 给出第 1 名到第 8 名的分值。按固定时间格计分，只计独赢池、位置池、独赢赔率或位置赔率有变的格子。`usable_intervals` 是计分的格子数，`window.t1` 是基准帧时间。最新计分帧已没有独赢赔率的马不列出。`hint_zh` 为繁体产品文案。
+参考榜，不读检查点插值。`leaderboard` 按累计 `points` 从高到低；分数相同则马号小的在前。`points_by_rank` 给出第 1 名到第 8 名的分值。按固定时间格计分，只计独赢池、位置池、独赢赔率或位置赔率有变的格子。`usable_intervals` 是计分的格子数，`window.t1` 是基准帧时间。`late_points` 只计预定开跑前 30 分钟之后的分数，仅供参考，名次仍按 `points`。最新计分帧已没有独赢赔率的马不列出。`hint_zh` 为繁体产品文案。
 
 ```json
 {
@@ -269,7 +269,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
   "points_by_rank": {"1": 8, "2": 7, "3": 6, "4": 5, "5": 4, "6": 3, "7": 2, "8": 1},
   "window": {"kind": "adjacent_rank_points", "t1": "…", "t2": "…"},
   "leaderboard": [
-    {"rank": 1, "horse": "3", "points": 42, "odds_win": 4.2}
+    {"rank": 1, "horse": "3", "points": 42, "late_points": 18, "odds_win": 4.2}
   ],
   "hint_zh": "參考用，不取代區間資金指數。由基準幀起…"
 }
@@ -316,7 +316,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 ### `GET /api/v1/consensus?scene=5`（节选）
 
-综合指数。`weights` 为区间资金指数 30、累计名次指数 15、赔率缩短指数 20、位置追赶指数 20、累计资金参考 10、突发流入指数 5。`horses` 只含综合分最高的 6 匹。`ranks` 是各指数上的名次，没有名次则为 null。`market_rank` 是市场热门名次，按当时独赢赔率由热到冷排列。
+综合指数。`weights` 为区间资金指数 30、累计名次指数 15、赔率缩短指数 20、位置追赶指数 20、累计资金参考 10、突发流入指数 5。`horses` 只含综合分最高的 6 匹。`ranks` 是各指数上的名次，没有名次则为 null。`market_rank` 是市场热门名次，按当时独赢赔率由热到冷排列。`overlap` 列出各指数前 3 名与其他指数及市场热门前 3 名的重叠匹数。
 
 ```json
 {

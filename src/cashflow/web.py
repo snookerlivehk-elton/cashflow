@@ -66,7 +66,7 @@ from .hypothetical_returns import (
     normalize_checkpoint_label,
 )
 from .index_boards import build_index_boards
-from .consensus import consensus_from_boards
+from .consensus import board_overlap, board_ranks, consensus_from_boards
 from .rank_points import build_interval_rank_points
 from .result_store import ResultStore, default_results_dir
 from .return_store import (
@@ -365,6 +365,12 @@ PAGE_HTML = """<!DOCTYPE html>
     font-size: 0.66rem; line-height: 1.35; color: var(--muted);
     text-align: left;
   }
+  .overlap { margin-top: 0.8rem; }
+  .overlap summary { cursor: pointer; color: var(--muted); font-size: 0.82rem; margin-bottom: 0.5rem; }
+  .overlap-table { width: max-content; min-width: 100%; font-size: 0.82rem; }
+  .overlap-table th, .overlap-table td { white-space: nowrap; padding: 0.4rem 0.5rem; }
+  .overlap-table th:first-child, .overlap-table td:first-child { text-align: left; }
+  .sort-toggle { font-size: 0.78rem; margin: 0 0 0.5rem; }
   .index-split { display: grid; gap: 1rem; }
   @media (min-width: 860px) {
     .index-split { grid-template-columns: 1fr 1fr; }
@@ -566,7 +572,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="rankPointsPanel">
       <h2>累計名次指數</h2>
-      <p class="hint help">顯示各馬<strong>累計名次指數</strong>，參考用，不取代區間資金指數。時間窗由<strong>基準幀</strong>起，到<strong>封盤</strong>為止，按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。只計已結束的格子，封盤時補上最後一格；獨贏池、位置池、獨贏賠率、位置賠率都沒變的格子不計分。排名規則：每一格按 <strong>ΔWIN＋ΔPLA</strong> 排全場名次，第 1 名 8 分直到第 8 名 1 分，第 9 名及之後 0 分，再把各格分數加總；分數高的在前。金額相同時馬號小的排前，名次不並列。已沒有獨贏賠率的馬不列出。封盤後榜凍結在封盤時的累計。</p>
+      <p class="hint help">顯示各馬<strong>累計名次指數</strong>，參考用，不取代區間資金指數。時間窗由<strong>基準幀</strong>起，到<strong>封盤</strong>為止，按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。只計已結束的格子，封盤時補上最後一格；獨贏池、位置池、獨贏賠率、位置賠率都沒變的格子不計分。排名規則：每一格按 <strong>ΔWIN＋ΔPLA</strong> 排全場名次，第 1 名 8 分直到第 8 名 1 分，第 9 名及之後 0 分，再把各格分數加總；分數高的在前。金額相同時馬號小的排前，名次不並列。已沒有獨贏賠率的馬不列出。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
       <div class="cp-meta" id="rankPointsMeta"></div>
       <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
     </section>
@@ -709,7 +715,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histRankPointsPanel">
       <h2>歷史累計名次指數</h2>
-      <p class="hint">參考用，不是歷史主排名。計分與臨場累計名次指數相同：固定時間格按名次給分後加總，封盤後凍結在封盤時的累計。</p>
+      <p class="hint">參考用，不是歷史主排名。計分與臨場累計名次指數相同：固定時間格按名次給分後加總，封盤後凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
       <div class="cp-meta" id="histRankPointsMeta"></div>
       <div id="histRankPointsBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
@@ -1841,14 +1847,30 @@ function renderRankPoints(boardId, metaId, data) {
     return;
   }
   const fin = histFinish(boardId);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計分數</th><th>獨贏</th></tr></thead><tbody>';
-  rows.forEach((e) => {
+  state.rankSortLate = state.rankSortLate || {};
+  const byLate = !!state.rankSortLate[boardId];
+  const shown = byLate
+    ? rows.slice().sort((a, b) => (b.late_points || 0) - (a.late_points || 0) || a.rank - b.rank)
+    : rows;
+  let html = '<button type="button" class="sort-toggle" data-rank-sort>'
+    + (byLate ? '改回按全日累計排序' : '按 T-30 後排序') + '</button>'
+    + '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin)
+    + '<th>累計分數</th><th>T-30 後</th><th>獨贏</th></tr></thead><tbody>';
+  shown.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td class="mono">'
-      + (e.points != null ? e.points : '—') + '</td><td>'
+      + (e.points != null ? e.points : '—') + '</td><td class="mono">'
+      + (e.late_points || 0) + '</td><td>'
       + fmtOdds(e.odds_win) + '</td></tr>';
   });
   html += '</tbody></table>';
   box.innerHTML = html;
+  const toggle = box.querySelector ? box.querySelector('[data-rank-sort]') : null;
+  if (toggle) {
+    toggle.onclick = () => {
+      state.rankSortLate[boardId] = !byLate;
+      renderRankPoints(boardId, metaId, data);
+    };
+  }
 }
 
 async function loadRankPoints(seq, scene) {
@@ -1997,6 +2019,8 @@ function renderConsensus(boardId, data) {
     ['sudden', '突發'],
   ];
   const fin = histFinish(boardId);
+  const prevOverlap = box.querySelector ? box.querySelector('details.overlap') : null;
+  const overlapOpen = !!(prevOverlap && prevOverlap.open);
   box.innerHTML = '<div class="consensus-nums">' + rows.map((row) => {
     const ranks = row.ranks || {};
     const rankText = rankLabels.map((pair) => {
@@ -2012,7 +2036,27 @@ function renderConsensus(boardId, data) {
         + finishText(fin, row.horse) + '</span>' : '')
       + '</span>'
       + '<span class="ranks">所獲名次<br>' + rankText + '</span></div>';
-  }).join('') + '</div>';
+  }).join('') + '</div>' + overlapHtml(data.overlap, rankLabels, overlapOpen);
+}
+
+function overlapHtml(overlap, rankLabels, open) {
+  const rows = (overlap && overlap.rows) || [];
+  if (!rows.length) return '';
+  const short = Object.fromEntries(rankLabels);
+  let html = '<details class="overlap"' + (open ? ' open' : '') + '><summary>各指數頭 3 名重疊</summary>'
+    + '<p class="hint">每格是兩個指數頭 3 名中相同的匹數。市場熱門對照頭 3 名：'
+    + ((overlap.market || []).join('、') || '—') + '。</p>'
+    + '<div class="returns-scroll"><table class="overlap-table"><thead><tr><th>指數</th><th>頭 3 名</th><th>市場熱門對照</th>'
+    + rows.map((row) => '<th>' + (short[row.id] || row.label_zh) + '</th>').join('')
+    + '</tr></thead><tbody>';
+  rows.forEach((row) => {
+    html += '<tr><td>' + row.label_zh + '</td><td>' + ((row.horses || []).join('、') || '—') + '</td>'
+      + '<td class="mono">' + row.market + '</td>'
+      + rows.map((other) => '<td class="mono">'
+        + (other.id === row.id ? '—' : ((row.with || {})[other.id] ?? '—')) + '</td>').join('')
+      + '</tr>';
+  });
+  return html + '</tbody></table></div></details>';
 }
 
 async function loadConsensus(seq, scene) {
@@ -3743,24 +3787,24 @@ def consensus_payload(
     )
     shorten = (indexes.get("shorten") or {}).get("leaderboard") or []
     gap = (indexes.get("gap") or indexes.get("gap_widen") or {}).get("leaderboard") or []
-    payload = consensus_from_boards(
-        interval_rows=interval.get("leaderboard") or [],
-        rank_point_rows=points.get("leaderboard") or [],
-        shorten_rows=shorten,
-        gap_rows=gap,
-        cumulative_rows=_cumulative_rows_for(checkpoints),
-        sudden_rows=anomalies.get("count_board") or [],
-    )
+    inputs = {
+        "interval_rows": interval.get("leaderboard") or [],
+        "rank_point_rows": points.get("leaderboard") or [],
+        "shorten_rows": shorten,
+        "gap_rows": gap,
+        "cumulative_rows": _cumulative_rows_for(checkpoints),
+        "sudden_rows": anomalies.get("count_board") or [],
+    }
+    payload = consensus_from_boards(**inputs)
     payload["scene_num"] = scene
     payload["date_id"] = resolved
     snaps = app.store.load_scene(scene, date_id=resolved)
     if resolved is None and snaps and snaps[-1].date_id is not None:
         latest_date = snaps[-1].date_id
         snaps = [snap for snap in snaps if snap.date_id == latest_date]
-    market = {
-        horse: i
-        for i, horse in enumerate(odds_baseline_ranks(seal_win_odds(snaps) if snaps else {}), start=1)
-    }
+    market_order = odds_baseline_ranks(seal_win_odds(snaps) if snaps else {})
+    market = {horse: i for i, horse in enumerate(market_order, start=1)}
+    payload["overlap"] = board_overlap(board_ranks(**inputs), market_order)
     for row in payload["horses"]:
         horse = str(row["horse"])
         odds_win = None

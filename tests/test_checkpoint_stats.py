@@ -484,7 +484,8 @@ def test_sealed_node_index_scores_match_index_boards():
     for key, live_key in (("odds_shorten", "shorten"), ("pla_catchup", "gap_widen")):
         expected = [(r["horse"], r["rank"], r["score"]) for r in live[live_key]["leaderboard"]]
         assert [(r["horse"], r["rank"], r["score"]) for r in stored[key]] == expected
-    assert stored["candidates"] == live["candidates"]
+    for key, rows in live["candidates"].items():
+        assert stored["candidates"][key] == rows
     assert stored["candidates"]["odds_shorten_late"]
 
 

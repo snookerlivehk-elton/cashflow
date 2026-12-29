@@ -234,6 +234,9 @@ def apply_retention(
     if not drop:
         return report
     report.snapshots_removed = prune_snapshots_by_date_ids(store, drop_date_ids=drop)
+    from .combo_store import ComboStore, default_combo_dir
+
+    ComboStore(default_combo_dir(store.path)).compress_days(drop)
     if curve_dir:
         report.curve_files_removed = prune_dated_json_dir(
             curve_dir, drop_date_ids=drop

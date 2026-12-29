@@ -189,6 +189,7 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert points["replaces_latest_interval_rank"] is False
         assert isinstance(points["leaderboard"], list)
         assert points["points_by_rank"]["1"] == 8
+        assert all("late_points" in row for row in points["leaderboard"])
         assert "封盤" in (points.get("hint_zh") or "")
         assert "密封" not in (points.get("hint_zh") or "")
 
@@ -213,6 +214,7 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert isinstance(consensus["horses"], list)
         assert len(consensus["horses"]) <= 6
         assert all("market_rank" in row for row in consensus["horses"])
+        assert consensus["overlap"]["top"] == 3
 
         conn.request("GET", "/api/v1/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
@@ -442,6 +444,8 @@ def test_j18_docs_cover_anomaly_pull():
     assert "pool_threshold" in text
     assert "scoring_version" in text
     assert "market_rank" in text
+    assert "late_points" in text
+    assert "overlap" in text
     assert "封盤" in text
     assert "密封" not in text
     assert "10000、2 分钟" not in text
