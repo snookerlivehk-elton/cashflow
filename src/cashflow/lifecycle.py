@@ -3,7 +3,7 @@
 Rules from docs/complete-dev-plan.md (2026-12-16 Happy Valley night R5):
 
   CLOSED   ← scene_status==6 or timely.scene_result points at this scene
-  SEALED   ← (status≥5 or ever at_post) and ≥3 consecutive frames ΔWIN≈0
+  SEALED   ← (status≥5 or ever at_post) and WIN and PLA pools quiet ≥90 s
   AT_POST  ← status≥5 or focus_type≥5 (this scene is focus) and not yet SEALED
   NEAR     ← status==2 or time_bar 5/4/3/2/1/0 any == 1
   LATE     ← status==1 or time_bar 15/10 == 1
@@ -36,6 +36,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .models import Lifecycle, OddsSnapshot
+from .seal import SEAL_MIN_QUIET_FRAMES, SEAL_QUIET_SEC
 
 NEAR_BAR_KEYS = ("5", "4", "3", "2", "1", "0")
 LATE_BAR_KEYS = ("15", "10")
@@ -79,6 +80,8 @@ class LifecycleInputs:
     ever_at_post: bool = False
     stagnant_threshold: int = DEFAULT_STAGNANT_FRAMES
     win_eps: float = DEFAULT_WIN_EPS
+    quiet_sec: float = 0.0
+    quiet_frames: int | None = None
 
 
 def _bar_on(time_bar: dict[str, int] | None, keys: tuple[str, ...]) -> bool:
@@ -110,12 +113,8 @@ def classify_lifecycle(inp: LifecycleInputs) -> Lifecycle:
         at_post_signal = True
 
     ever = inp.ever_at_post or at_post_signal
-    stagnant = inp.stagnant_win_frames
-    if inp.delta_win is not None and abs(inp.delta_win) < inp.win_eps:
-        # caller may already have incremented; keep max
-        stagnant = max(stagnant, 1)
-
-    if ever and stagnant >= inp.stagnant_threshold:
+    enough_frames = inp.quiet_frames is None or inp.quiet_frames >= SEAL_MIN_QUIET_FRAMES
+    if ever and inp.quiet_sec >= SEAL_QUIET_SEC and enough_frames:
         return Lifecycle.SEALED
 
     if at_post_signal or (ever and status is not None and status >= 5):
@@ -289,7 +288,14 @@ def annotate_snapshot_lifecycle(
     result_scene: int | None = None,
     ever_at_post: bool = False,
     stagnant_threshold: int = DEFAULT_STAGNANT_FRAMES,
+    quiet_sec: float | None = None,
+    quiet_frames: int | None = None,
 ) -> OddsSnapshot:
+    if quiet_sec is None:
+        try:
+            quiet_sec = float((snap.raw_meta or {}).get("quiet_sec") or 0.0)
+        except (TypeError, ValueError):
+            quiet_sec = 0.0
     life = classify_lifecycle(
         LifecycleInputs(
             scene_num=snap.scene_num,
@@ -302,6 +308,8 @@ def annotate_snapshot_lifecycle(
             ever_at_post=ever_at_post or snap.lifecycle
             in (Lifecycle.AT_POST.value, Lifecycle.SEALED.value),
             stagnant_threshold=stagnant_threshold,
+            quiet_sec=quiet_sec,
+            quiet_frames=quiet_frames,
         )
     )
     return OddsSnapshot(

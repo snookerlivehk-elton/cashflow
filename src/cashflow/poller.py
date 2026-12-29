@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
@@ -25,7 +25,8 @@ from .lifecycle import (
     should_poll_odds,
     LifecycleInputs,
 )
-from .models import Lifecycle, OddsSnapshot
+from .models import Lifecycle, OddsSnapshot, parse_fetched_at
+from .seal import POOL_CHANGE_EPS, is_closed, is_post_signal, last_pool_change_index, resolve_seal
 from .ops import OpsEventLog
 from .parse import (
     HKT,
@@ -41,6 +42,13 @@ from .store import JsonlSnapshotStore
 log = logging.getLogger(__name__)
 
 
+def _scene_int(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass
 class SceneRuntime:
     scene_num: int
@@ -51,6 +59,11 @@ class SceneRuntime:
     lifecycle: str = Lifecycle.SKIP.value
     time_bar: dict[str, int] = field(default_factory=dict)
     polled: bool = False
+    last_pool_pla: float | None = None
+    last_change_at: datetime | None = None
+    quiet_frames: int = 0
+    restored: bool = False
+    closed_written: bool = False
 
 
 @dataclass
@@ -124,6 +137,8 @@ class Poller:
         """Reset ever_at_post / stagnant / schedule when meeting date_id changes."""
         if date_id is None or date_id == self.date_id:
             return
+        if self.date_id is not None:
+            self._close_unsealed_scenes()
         log.info("date_id changed %s → %s; resetting scene runtime", self.date_id, date_id)
         self.date_id = date_id
         self.schedule = {}
@@ -416,11 +431,16 @@ class Poller:
         focus = timely.get("focus_scene")
         self.focus_scene = focus if isinstance(focus, int) else None
         focus_type = timely.get("focus_type")
-        result_scene = timely.get("result_scene")
+        result_scene = _scene_int(timely.get("result_scene"))
         written: list[OddsSnapshot] = []
 
         active, reason = self._resolve_meeting_active(timely, date_id_i)
+        if not active and date_id_i is not None and reason == "no usable odds":
+            if self._has_unsealed_scene():
+                active, reason = True, "race awaiting 封盤"
         if not active:
+            if self.date_id is not None and not self._was_off_meeting:
+                written.extend(self._close_unsealed_scenes(fetch=date_id_i is not None))
             self.meeting_active = False
             log.info("off-meeting sleep (%s)", reason)
             if not self._was_off_meeting:
@@ -476,15 +496,24 @@ class Poller:
                     stagnant_win_frames=rt.stagnant_win_frames,
                     ever_at_post=rt.ever_at_post,
                     stagnant_threshold=self.config.stagnant_threshold,
+                    quiet_sec=self._quiet_sec(rt, self._wall_now()),
+                    quiet_frames=rt.quiet_frames,
                 )
             )
-            if rt.lifecycle not in (Lifecycle.SKIP.value,):
+            if rt.lifecycle not in (Lifecycle.SKIP.value,) and life != Lifecycle.CLOSED:
                 try:
                     life = Lifecycle(rt.lifecycle)
                 except ValueError:
                     pass
 
             if life == Lifecycle.CLOSED:
+                if not rt.closed_written:
+                    self._restore_runtime(rt)
+                    if rt.last_pool_win is not None and not rt.closed_written:
+                        candidates_dense.append((scene_num, 0.0))
+                    else:
+                        rt.lifecycle = Lifecycle.CLOSED.value
+                        rt.closed_written = True
                 continue
             if life == Lifecycle.SKIP and self._cadence_minutes(scene_num) is not None:
                 # Unpolled or briefly unknown race: follow its post-time cadence.
@@ -602,7 +631,7 @@ class Poller:
         focus = timely.get("focus_scene")
         self.focus_scene = focus if isinstance(focus, int) else None
         focus_type = timely.get("focus_type")
-        result_scene = timely.get("result_scene")
+        result_scene = _scene_int(timely.get("result_scene"))
         return self._poll_scene(
             scene_num,
             focus_scene=focus if isinstance(focus, int) else None,
@@ -705,6 +734,111 @@ class Poller:
             return True, f"odds present scene={scene} date_id={date_id}"
         return False, "no usable odds"
 
+    @staticmethod
+    def _snap_time(snap: OddsSnapshot) -> datetime | None:
+        try:
+            ts = parse_fetched_at(snap.fetched_at)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return ts if ts.tzinfo is not None else ts.replace(tzinfo=HKT)
+
+    @staticmethod
+    def _quiet_sec(rt: SceneRuntime, now: datetime | None) -> float:
+        if rt.last_change_at is None or now is None:
+            return 0.0
+        return max(0.0, (now - rt.last_change_at).total_seconds())
+
+    def _restore_runtime(self, rt: SceneRuntime) -> None:
+        """Recover pool-quiet state from stored snapshots after a restart."""
+        if rt.restored:
+            return
+        rt.restored = True
+        if self.date_id is None or rt.last_pool_win is not None:
+            return
+        try:
+            snaps = self.store.load_scene(rt.scene_num, date_id=self.date_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("runtime restore failed scene=%s: %s", rt.scene_num, exc)
+            return
+        if not snaps:
+            return
+        last = snaps[-1]
+        change_i = last_pool_change_index(snaps) or 0
+        post_i = next((i for i, s in enumerate(snaps) if is_post_signal(s)), None)
+        if post_i is not None:
+            rt.ever_at_post = True
+            change_i = max(change_i, post_i)
+        rt.last_pool_win = last.pool_win
+        rt.last_pool_pla = last.pool_pla
+        rt.last_change_at = self._snap_time(snaps[change_i])
+        rt.quiet_frames = len(snaps) - 1 - change_i
+        rt.stagnant_win_frames = last.stagnant_win_frames
+        rt.closed_written = any(is_closed(s) for s in snaps)
+        if rt.lifecycle == Lifecycle.SKIP.value and rt.ever_at_post:
+            rt.lifecycle = (
+                Lifecycle.SEALED.value if resolve_seal(snaps).sealed else Lifecycle.AT_POST.value
+            )
+
+    def _close_scene(self, scene_num: int, *, fetch: bool = False) -> OddsSnapshot | None:
+        """Write a CLOSED frame for a started race that has not sealed."""
+        if self.date_id is None or self.config.dry_run:
+            return None
+        snaps = self.store.load_scene(scene_num, date_id=self.date_id)
+        if not snaps or not any(is_post_signal(s) for s in snaps) or resolve_seal(snaps).sealed:
+            return None
+        last = snaps[-1]
+        final = last
+        if fetch:
+            try:
+                fresh = parse_odds_response(self.client.fetch_odds(scene_num), scene_num=scene_num)
+                if odds_are_usable(fresh, date_id=self.date_id):
+                    final = fresh
+            except Exception as exc:  # noqa: BLE001
+                log.warning("final odds fetch failed scene=%s: %s", scene_num, exc)
+        stamp = _now_iso()
+        now = self._snap_time(replace(last, fetched_at=stamp))
+        prev = self._snap_time(last)
+        if now is not None and prev is not None and now <= prev:
+            stamp = (prev + timedelta(milliseconds=1)).isoformat()
+        snap = replace(
+            last,
+            fetched_at=stamp,
+            win=final.win,
+            pla=final.pla,
+            pool=final.pool,
+            scene_status=6,
+            lifecycle=Lifecycle.CLOSED.value,
+        )
+        self.store.append(snap)
+        rt = self.runtime.get(scene_num)
+        if rt is not None:
+            rt.closed_written = True
+            rt.lifecycle = Lifecycle.CLOSED.value
+        log.info("closed unsealed scene=%s", scene_num)
+        return snap
+
+    def _has_unsealed_scene(self) -> bool:
+        for _n, rt in self._meeting_runtime():
+            self._restore_runtime(rt)
+            if (
+                rt.ever_at_post
+                and rt.last_pool_win is not None
+                and not rt.closed_written
+                and rt.lifecycle != Lifecycle.SEALED.value
+            ):
+                return True
+        return False
+
+    def _close_unsealed_scenes(self, *, fetch: bool = False) -> list[OddsSnapshot]:
+        out: list[OddsSnapshot] = []
+        for scene_num, rt in self._meeting_runtime():
+            if rt.closed_written:
+                continue
+            snap = self._close_scene(scene_num, fetch=fetch)
+            if snap is not None:
+                out.append(snap)
+        return out
+
     def _poll_scene(
         self,
         scene_num: int,
@@ -715,6 +849,8 @@ class Poller:
         force_odds: bool = False,
     ) -> OddsSnapshot | None:
         rt = self.runtime[scene_num]
+        self._restore_runtime(rt)
+        was_at_post = rt.ever_at_post
         try:
             self._throttle()
             rank_raw = self.client.fetch_rank(scene_num)
@@ -749,12 +885,21 @@ class Poller:
                 stagnant_win_frames=rt.stagnant_win_frames,
                 ever_at_post=rt.ever_at_post,
                 stagnant_threshold=self.config.stagnant_threshold,
+                quiet_sec=self._quiet_sec(rt, self._wall_now()),
+                quiet_frames=rt.quiet_frames,
             )
         )
         rt.lifecycle = pre.value
         rt.last_poll_at = self.clock()
 
-        if not force_odds:
+        final_frame = (
+            pre == Lifecycle.CLOSED
+            and not rt.closed_written
+            and rt.last_pool_win is not None
+        )
+        if not force_odds and not final_frame:
+            if pre == Lifecycle.SKIP and rt.ever_at_post and rt.last_pool_win is not None:
+                pre = Lifecycle.AT_POST
             if not should_poll_odds(pre) and pre != Lifecycle.SEALED:
                 return None
             if pre == Lifecycle.CLOSED:
@@ -782,12 +927,39 @@ class Poller:
             time_bar=time_bar,
             focus_type=focus_type if focus_scene == scene_num else None,
         )
+        if final_frame and not force_odds and not odds_are_usable(snap, date_id=self.date_id):
+            closed = self._close_scene(scene_num)
+            rt.closed_written = True
+            return closed
+        if (
+            rt.ever_at_post
+            and rt.last_pool_win
+            and snap.pool_win <= 0
+            and snap.pool_pla <= 0
+        ):
+            return None
         rt.stagnant_win_frames = next_stagnant_frames(
             rt.last_pool_win, snap.pool_win, rt.stagnant_win_frames
         )
-        rt.last_pool_win = snap.pool_win
         if snap.scene_status is not None and snap.scene_status >= 5:
             rt.ever_at_post = True
+        if focus_scene == scene_num and isinstance(focus_type, int) and focus_type >= 5:
+            rt.ever_at_post = True
+        now = self._snap_time(snap)
+        moved = (
+            rt.last_pool_win is None
+            or rt.last_pool_pla is None
+            or abs(snap.pool_win - rt.last_pool_win) >= POOL_CHANGE_EPS
+            or abs(snap.pool_pla - rt.last_pool_pla) >= POOL_CHANGE_EPS
+        )
+        if moved or rt.last_change_at is None or (rt.ever_at_post and not was_at_post):
+            rt.last_change_at = now
+            rt.quiet_frames = 0
+        else:
+            rt.quiet_frames += 1
+        rt.last_pool_win = snap.pool_win
+        rt.last_pool_pla = snap.pool_pla
+        quiet_sec = self._quiet_sec(rt, now)
 
         snap = OddsSnapshot(
             fetched_at=snap.fetched_at,
@@ -801,7 +973,11 @@ class Poller:
             time_bar=snap.time_bar,
             lifecycle=snap.lifecycle,
             stagnant_win_frames=rt.stagnant_win_frames,
-            raw_meta={**snap.raw_meta, **self._snapshot_meeting_meta(snap)},
+            raw_meta={
+                **snap.raw_meta,
+                **self._snapshot_meeting_meta(snap),
+                "quiet_sec": round(quiet_sec, 3),
+            },
         )
         snap = annotate_snapshot_lifecycle(
             snap,
@@ -810,8 +986,14 @@ class Poller:
             result_scene=result_scene,
             ever_at_post=rt.ever_at_post,
             stagnant_threshold=self.config.stagnant_threshold,
+            quiet_sec=quiet_sec,
+            quiet_frames=rt.quiet_frames,
         )
+        if snap.lifecycle == Lifecycle.SKIP.value and rt.ever_at_post:
+            snap = replace(snap, lifecycle=Lifecycle.AT_POST.value)
         rt.lifecycle = snap.lifecycle
+        if snap.lifecycle == Lifecycle.CLOSED.value:
+            rt.closed_written = True
 
         if self.config.dry_run:
             log.info(

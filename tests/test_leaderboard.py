@@ -64,13 +64,13 @@ def test_sealed_frames_skipped_in_rolling(load_fixture):
     snaps = []
     prev = None
     stagnant = 0
-    for frame in syn["frames"]:
+    for i, frame in enumerate(syn["frames"]):
         stagnant = next_stagnant_frames(
             None if prev is None else prev.pool_win, frame["pool"]["WIN"], stagnant
         )
-        frame = {**frame, "stagnant_win_frames": stagnant}
+        frame = {**frame, "stagnant_win_frames": stagnant, "fetched_at": f"2026-12-16T20:4{i}:30+08:00"}
         snap = OddsSnapshot.from_dict(frame)
-        snap = annotate_snapshot_lifecycle(snap, ever_at_post=True)
+        snap = annotate_snapshot_lifecycle(snap, ever_at_post=True, quiet_sec=60.0 * i)
         snaps.append(snap)
         prev = snap
 

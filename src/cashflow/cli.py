@@ -321,7 +321,7 @@ def cmd_prune(args: argparse.Namespace) -> int:
         snaps = store.load_scene(scene, date_id=args.date_id)
         if not snaps:
             continue
-        sealed = looks_sealed(snaps) or snaps[-1].lifecycle in {"SEALED", "CLOSED"}
+        sealed = looks_sealed(snaps)
         if not sealed and not args.force:
             print(f"scene {scene}: skip (not sealed; use --force)", file=sys.stderr)
             continue
@@ -350,6 +350,25 @@ def cmd_prune(args: argparse.Namespace) -> int:
         )
     print(f"total removed={removed_total}")
     return 0
+
+
+def cmd_rebuild(args: argparse.Namespace) -> int:
+    """Recompute one race day's checkpoints and 模擬投注."""
+    from .rebuild import format_rebuild, rebuild_day
+
+    report = rebuild_day(
+        args.store,
+        args.date_id,
+        apply=args.apply,
+        checkpoint_dir=args.checkpoint_dir,
+        results_dir=args.results_dir,
+        returns_dir=args.returns_dir,
+    )
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(format_rebuild(report))
+    return 0 if report["scenes"] else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -507,6 +526,21 @@ def build_parser() -> argparse.ArgumentParser:
     results_p.add_argument("--force", action="store_true")
     results_p.add_argument("--json", action="store_true")
     results_p.set_defaults(func=cmd_results)
+
+    rebuild_p = sub.add_parser(
+        "rebuild",
+        help="Recompute one race day's checkpoints and 模擬投注 (dry-run by default)",
+    )
+    rebuild_p.add_argument("--store", default="data/snapshots.jsonl")
+    rebuild_p.add_argument("--date-id", type=int, required=True)
+    rebuild_p.add_argument("--checkpoint-dir", default=None)
+    rebuild_p.add_argument("--results-dir", default=None)
+    rebuild_p.add_argument("--returns-dir", default=None)
+    rebuild_p.add_argument(
+        "--apply", action="store_true", help="back up checkpoints/ and returns/, then rewrite"
+    )
+    rebuild_p.add_argument("--json", action="store_true")
+    rebuild_p.set_defaults(func=cmd_rebuild)
 
     return p
 

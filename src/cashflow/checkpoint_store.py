@@ -20,8 +20,9 @@ from .checkpoints import (
     build_checkpoint_board,
 )
 from .curves import DEFAULT_LATE_WINDOW_SEC
-from .leaderboard import looks_sealed
 from .models import OddsSnapshot
+from .scoring_version import SCORING_VERSION
+from .seal import resolve_seal
 from .store import JsonlSnapshotStore
 
 log = logging.getLogger(__name__)
@@ -78,20 +79,22 @@ class CheckpointBoardStore:
         late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
         top_n: int | None = DEFAULT_TOP_N,
         min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
+        force: bool = False,
     ) -> CheckpointBoard | None:
         existing = self.load(snapshots[-1].scene_num, date_id=snapshots[-1].date_id) if snapshots else None
-        sealed_now = bool(snapshots) and (
-            looks_sealed(snapshots)
-            or snapshots[-1].lifecycle in {"SEALED", "CLOSED"}
-        )
         if (
-            existing is not None
+            not force
+            and existing is not None
             and existing.sealed
             and existing.stat_boards_locked
             and board_has_stat_boards(existing)
-            and sealed_now
         ):
-            return existing
+            # Older versions wait for `cashflow rebuild` instead of a mass rewrite.
+            if existing.scoring_version != SCORING_VERSION:
+                return existing
+            seal = resolve_seal(snapshots)
+            if seal.sealed and seal.anchor_at == existing.post_time:
+                return existing
         board = build_checkpoint_board(
             snapshots,
             late_window_sec=late_window_sec,

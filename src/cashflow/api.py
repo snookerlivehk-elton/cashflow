@@ -89,7 +89,8 @@ def _scene_row(
     *,
     include_minutes: bool = True,
 ) -> dict[str, Any]:
-    from .leaderboard import looks_sealed, race_state_for
+    from .leaderboard import race_state_for
+    from .seal import effective_lifecycle
 
     from .store import meeting_date_id
 
@@ -111,9 +112,7 @@ def _scene_row(
             ),
         }
 
-    life = snaps[-1].lifecycle
-    if looks_sealed(snaps) and life != "CLOSED":
-        life = "SEALED"
+    life = effective_lifecycle(snaps)
     rs, message = race_state_for(life, snaps)
     if rs == "open" and life in {None, "SKIP"} and len(snaps) < 2:
         rs = "unknown"

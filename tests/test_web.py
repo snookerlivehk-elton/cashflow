@@ -320,7 +320,7 @@ def test_refresh_skips_live_when_sealed(tmp_path):
     for i, win in enumerate([10_000_000, 10_000_000, 10_000_000, 10_000_000]):
         store.append(
             OddsSnapshot(
-                fetched_at=f"2026-12-16T20:41:0{i}+08:00",
+                fetched_at=f"2026-12-16T20:4{i + 1}:00+08:00",
                 date_id=571,
                 scene_num=8,
                 win={"1": 4.0, "2": 8.0},

@@ -229,8 +229,10 @@ def test_rank_curve_nodes_and_amounts():
 
 
 def test_latest_interval_label_uses_sealed_when_sealed():
+    from conftest import seal_tail
+
     board = build_checkpoint_board(
-        _rank_shift_snaps(), post_time=POST, late_window_sec=40 * 60
+        seal_tail(_rank_shift_snaps()), post_time=POST, late_window_sec=40 * 60
     )
     assert board is not None
     assert board.sealed is True
