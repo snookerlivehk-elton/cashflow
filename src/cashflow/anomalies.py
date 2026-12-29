@@ -23,7 +23,7 @@ from .lifecycle import (
 )
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import SHORTEN_EPS, combined_amount
-from .sampling import SamplePoint, sample_grid
+from .sampling import LATE_BUCKET_SEC, SamplePoint, sample_grid
 from .seal import attribution_lifecycle, effective_lifecycle, sealed_view, through_seal
 
 DISCLAIMER = (
@@ -42,6 +42,11 @@ NOMINAL_THRESHOLDS: dict[float, float] = {
     10.0: 25_000.0,  # T-15 to T-5
     5.0: 30_000.0,  # T-5 to T-3
     2.0: 45_000.0,  # T-3 until 封盤
+}
+# Fixed 30-second bucket thresholds that replace the scaled value.
+LATE_BUCKET_THRESHOLDS: dict[float, float] = {
+    10.0: 40_000.0,  # T-15 to T-5
+    5.0: 60_000.0,  # T-5 to T-3
 }
 LARGE_INFLOW_MULTIPLE = 4.0
 # Before T-30, time_bar is often all off. Split 5 min vs 2 min by gap length
@@ -225,7 +230,10 @@ def bucket_interval(
     nominal = nominal_gap_sec(t2, float(point.bucket_sec), post_dt=post_dt)
     row["nominal_gap_sec"] = nominal
     row["bucket_sec"] = point.bucket_sec
-    row["threshold"] = scaled_threshold(nominal, float(point.bucket_sec))
+    if point.bucket_sec == LATE_BUCKET_SEC and nominal in LATE_BUCKET_THRESHOLDS:
+        row["threshold"] = LATE_BUCKET_THRESHOLDS[nominal]
+    else:
+        row["threshold"] = scaled_threshold(nominal, float(point.bucket_sec))
     return row
 
 
@@ -376,6 +384,9 @@ def build_anomaly_boards(
         "cumulative_amount_ranked": False,
         "threshold_basis": "absolute_delta_win_plus_delta_pla",
         "large_inflow_multiple": LARGE_INFLOW_MULTIPLE,
+        "late_bucket_thresholds": {
+            str(int(gap)): amount for gap, amount in LATE_BUCKET_THRESHOLDS.items()
+        },
         "nominal_thresholds": {
             str(int(gap)): amount for gap, amount in NOMINAL_THRESHOLDS.items()
         },

@@ -320,3 +320,49 @@ def test_counts_continue_through_seal_and_use_raw_snaps(tmp_path):
     assert "密封" not in (payload.get("count_hint_zh") or "")
     assert "封盤" in payload["count_hint_zh"]
     assert "大額" in payload["count_hint_zh"]
+
+
+def test_late_bucket_thresholds_by_phase():
+    from cashflow.anomalies import bucket_interval
+    from cashflow.sampling import SamplePoint
+
+    post = parse_fetched_at("2026-12-20T12:30:00+08:00")
+    expected = {
+        150: 100_000.0, 60: 100_000.0, 20: 40_000.0, 10: 40_000.0,
+        4: 60_000.0, 2: 675_000.0, -1: 675_000.0,
+    }
+    for minutes, threshold in expected.items():
+        end = post - timedelta(minutes=minutes)
+        size = 300 if minutes > 120 else 120 if minutes > 30 else 30
+        snaps = _pair(
+            t1=(end - timedelta(seconds=size)).isoformat(),
+            t2=end.isoformat(),
+            win1={"1": 2.2, "9": 40.0},
+            win2={"1": 2.0, "9": 40.0},
+            pool1=(1_000_000, 400_000),
+            pool2=(1_080_000, 436_000),
+        )
+        row = bucket_interval(snaps, 0, SamplePoint(1, size, end.timestamp()), post)
+        assert row["threshold"] == threshold, minutes
+
+
+def test_large_inflow_uses_four_times_lowered_threshold():
+    snaps = _pair(
+        t1="2026-12-20T12:19:30+08:00",
+        t2="2026-12-20T12:20:00+08:00",
+        win1={"1": 2.2, "9": 40.0},
+        win2={"1": 1.8, "9": 40.0},
+        pla1={"1": 1.4, "9": 12.0},
+        pla2={"1": 1.2, "9": 12.0},
+        pool1=(1_000_000, 400_000),
+        pool2=(1_200_000, 480_000),
+        lifecycle="LATE",
+    )
+    amount = _amount(snaps[0], snaps[1], "1")
+    assert amount > 160_000
+    boards = build_anomaly_boards(
+        _closed_bucket(snaps, post="2026-12-20T12:30:00+08:00", wait=30)
+    )
+    row = next(r for r in boards["count_board"] if r["horse"] == "1")
+    assert boards["latest_interval"]["threshold"] == 40_000.0
+    assert row["large_count"] == 1

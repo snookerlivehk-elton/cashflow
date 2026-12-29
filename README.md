@@ -263,7 +263,7 @@ Stats count positive-score top 6 entries on the same fixed time buckets. Checkpo
 
 Reference boards only. Computed on the same fixed time buckets from the baseline frame through 封盤. Ranking is **event count**.
 
-- **突發流入指數:** an event is one bucket whose ΔWIN+ΔPLA reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. Over 4× that threshold is 大額流入.
+- **突發流入指數:** an event is one bucket whose ΔWIN+ΔPLA reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. The 30-second buckets use 40,000 from T-15 to T-5 and 60,000 from T-5 to T-3. Over 4× that threshold is 大額流入.
 - **即時流入異常:** horses whose latest bucket reaches that money threshold.
 
 Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).
