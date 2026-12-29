@@ -409,6 +409,12 @@ PAGE_HTML = """<!DOCTYPE html>
   #statsReturnsBoard td {
     white-space: nowrap;
   }
+  @media (min-width: 860px) {
+    #histReturnsBoard table, #statsReturnsBoard table { width: 100%; font-size: 0.8rem; }
+    #histReturnsBoard th, #histReturnsBoard td,
+    #statsReturnsBoard th, #statsReturnsBoard td { padding: 0.45rem 0.3rem; }
+    #histReturnsBoard th, #statsReturnsBoard th { white-space: normal; font-size: 0.7rem; vertical-align: bottom; }
+  }
   .stats-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
   .stats-scroll table { width: max-content; min-width: 100%; }
   .stats-scroll th, .stats-scroll td { white-space: nowrap; }
@@ -637,7 +643,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="consensusPanel">
       <h2>綜合指數</h2>
-      <p class="hint help">顯示六種排序加權後的<strong>綜合指數</strong>。時間窗跟著目前刷新：區間資金指數用最近一次有變動的相鄰間隔，其餘指數用各自的累計窗，直至<strong>封盤</strong>。排名規則：各指數第 1 名 6 分直到第 6 名 1 分，再按權重加總（區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金參考 10、突發流入指數 5）；綜合分高的在前，只列最高的 6 匹。賠率排名是該馬按當時獨贏賠率由短到長的名次。</p>
+      <p class="hint help">顯示六種排序加權後的<strong>綜合指數</strong>。時間窗跟著目前刷新：區間資金指數用最近一次有變動的相鄰間隔，其餘指數用各自的累計窗，直至<strong>封盤</strong>。排名規則：各指數第 1 名 6 分直到第 6 名 1 分，再按權重加總（區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金參考 10、突發流入指數 5）；綜合分高的在前，只列最高的 6 匹。綜合指數名次按分數排列，市場熱門名次按當時獨贏賠率由熱到冷排列。</p>
       <div id="consensusBoard"><p class="empty">載入中…</p></div>
     </section>
   </section>
@@ -751,7 +757,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histConsensusPanel">
       <h2>綜合指數</h2>
-      <p class="hint">與臨場相同的加權算法：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。按目前選中的賽馬日與場次計算。只列綜合分最高的 6 匹。賠率排名是該馬按當時獨贏賠率由短到長的名次。</p>
+      <p class="hint">與臨場相同的加權算法：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。按目前選中的賽馬日與場次計算。只列綜合分最高的 6 匹。綜合指數名次按分數排列，市場熱門名次按當時獨贏賠率由熱到冷排列。</p>
       <div id="histConsensusBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
   </section>
@@ -2001,7 +2007,7 @@ function renderConsensus(boardId, data) {
       + '</span><span class="horse">' + row.horse + '</span>'
       + '<span class="odds">獨贏 ' + fmtOdds(row.odds_win)
       + '<br>位置 ' + fmtOdds(row.odds_pla)
-      + '<br>賠率排名 ' + (row.market_rank == null ? '—' : '第 ' + row.market_rank)
+      + '<br>市場熱門名次 ' + (row.market_rank == null ? '—' : '第 ' + row.market_rank)
       + (fin ? '<br><span' + (finishHit(fin, row.horse) ? ' class="finish-hit"' : '') + '>賽果 '
         + finishText(fin, row.horse) + '</span>' : '')
       + '</span>'
@@ -2405,7 +2411,7 @@ function returnsTableHtml(data) {
     + '<td class="mono">' + (row.refunds || 0) + '</td>'
     + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
   let html = '<table><thead><tr><th>榜</th><th>' + (metric.label_zh || '命中率') + '</th>'
-    + '<th>樣本</th><th>同場基準</th><th>較基準</th>'
+    + '<th>樣本</th><th>同場對照</th><th>較對照</th>'
     + '<th>累計回報</th><th>累計回報率</th><th>場次</th><th>成本</th><th>派彩</th>'
     + '<th>中獎注數</th><th>退回注數</th><th>有效場次</th></tr></thead><tbody>';
   (data.rows || []).forEach((row) => { html += line(row, false); });

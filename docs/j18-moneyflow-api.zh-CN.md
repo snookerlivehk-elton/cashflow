@@ -316,7 +316,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 ### `GET /api/v1/consensus?scene=5`（节选）
 
-综合指数。`weights` 为区间资金指数 30、累计名次指数 15、赔率缩短指数 20、位置追赶指数 20、累计资金参考 10、突发流入指数 5。`horses` 只含综合分最高的 6 匹。`ranks` 是各指数上的名次，没有名次则为 null。`market_rank` 是该马按当时独赢赔率从短到长的名次。
+综合指数。`weights` 为区间资金指数 30、累计名次指数 15、赔率缩短指数 20、位置追赶指数 20、累计资金参考 10、突发流入指数 5。`horses` 只含综合分最高的 6 匹。`ranks` 是各指数上的名次，没有名次则为 null。`market_rank` 是市场热门名次，按当时独赢赔率由热到冷排列。
 
 ```json
 {
