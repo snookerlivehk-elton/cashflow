@@ -18,7 +18,9 @@ settled.
 
 from __future__ import annotations
 
+import threading
 from datetime import date, datetime
+from functools import wraps
 from itertools import combinations
 from typing import Any, Iterable, Mapping
 
@@ -40,7 +42,7 @@ from .models import OddsSnapshot, parse_fetched_at
 from .parse import HKT
 from .rank_points import build_interval_rank_points
 from .result_store import ResultStore
-from .retention import list_date_ids
+from .retention import load_archived_day
 from .return_store import ReturnStore
 from .scoring_version import (
     LEGACY_SCORING_ZH,
@@ -48,10 +50,23 @@ from .scoring_version import (
     is_current_version,
     record_scoring_version,
 )
-from .seal import resolve_seal
+from .seal import is_legacy_tail, mark_recording_ended, resolve_seal
 from .store import JsonlSnapshotStore
 
 UNIT_STAKE = 10.0
+
+# Background finalizing and page requests write the same returns files.
+_SETTLE_LOCK = threading.RLock()
+
+
+def _serialized(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _SETTLE_LOCK:
+            return fn(*args, **kwargs)
+
+    return wrapper
+
 
 POOLS = ("WIN", "PLACE", "QUINELLA", "QUINELLA PLACE")
 POOL_ZH = {
@@ -396,6 +411,7 @@ def meeting_results_incomplete(
     return False
 
 
+@_serialized
 def ensure_meeting_results(
     store: JsonlSnapshotStore,
     results: ResultStore,
@@ -410,12 +426,14 @@ def ensure_meeting_results(
     incomplete = bool(existing) and meeting_results_incomplete(existing, scenes)
     if existing and not force and not incomplete:
         return existing
-    snaps = [
-        snap
-        for snap in store.iter_all()
-        if snap.date_id is not None and int(snap.date_id) == int(date_id)
-    ]
+    snaps = [snap for scene in scenes for snap in store.load_scene(scene, date_id=int(date_id))]
     race_date = meeting_race_date(snaps)
+    if race_date is None and existing:
+        race_date = parse_race_date(existing.get("race_date"))
+    if race_date is None and fetch and not existing:
+        race_date = meeting_race_date(
+            snap for rows in _archived_scenes(store, date_id).values() for snap in rows
+        )
     payload: dict[str, Any] = {
         "date_id": int(date_id),
         "race_date": None if race_date is None else race_date.isoformat(),
@@ -451,11 +469,23 @@ def ensure_meeting_results(
 
 
 def _scenes_for_date(store: JsonlSnapshotStore, date_id: int) -> list[int]:
-    scenes: set[int] = set()
-    for snap in store.iter_all():
-        if snap.date_id is not None and int(snap.date_id) == int(date_id):
-            scenes.add(int(snap.scene_num))
-    return sorted(scenes)
+    return store.scenes_for(date_id)
+
+
+def _archived_scenes(store: JsonlSnapshotStore, date_id: int) -> dict[int, list[OddsSnapshot]]:
+    """Compressed snapshots of a day whose raw rows were removed."""
+    if store.has_date(date_id):
+        return {}
+    try:
+        scenes = load_archived_day(store.path, date_id)
+    except Exception:  # noqa: BLE001 - an unreadable archive leaves stored records as they are
+        return {}
+    return {
+        scene: mark_recording_ended(snaps)
+        if snaps and is_legacy_tail(snaps[-1]) and not resolve_seal(snaps).sealed
+        else snaps
+        for scene, snaps in scenes.items()
+    }
 
 
 def _now_iso() -> str:
@@ -577,6 +607,7 @@ def _fill_missing_return_boards(
     return record
 
 
+@_serialized
 def settle_and_store_meeting(
     store: JsonlSnapshotStore,
     results: ResultStore,
@@ -602,11 +633,21 @@ def settle_and_store_meeting(
             scenes.add(int(key))
         except (TypeError, ValueError):
             continue
+    archived: dict[int, list[OddsSnapshot]] | None = None
+    if not scenes and not store.has_date(date_id):
+        archived = _archived_scenes(store, date_id)
+        scenes.update(archived)
     changed = False
     for scene in sorted(scenes):
         key = str(scene)
         existing = stored_races.get(key)
         snaps = store.load_scene(scene, date_id=date_id)
+        if not snaps and race_result_ready(official.get(key)) and (
+            not race_is_stored_settled(existing) or _missing_return_boards(existing)
+        ):
+            if archived is None:
+                archived = _archived_scenes(store, date_id)
+            snaps = archived.get(scene, [])
         if race_is_stored_settled(existing):
             race = official.get(key)
             if snaps and is_current_version(existing) and race_result_ready(race):
@@ -677,7 +718,7 @@ def _history_date_ids(
 ) -> list[int]:
     if date_id is not None:
         return [int(date_id)]
-    ids = set(list_date_ids(store))
+    ids = set(store.date_ids())
     ids.update(returns.list_date_ids())
     return sorted(ids)
 
@@ -833,6 +874,7 @@ def build_checkpoint_settled_race_record(
     }
 
 
+@_serialized
 def settle_and_store_checkpoint_meeting(
     store: JsonlSnapshotStore,
     results: ResultStore,
@@ -857,6 +899,8 @@ def settle_and_store_checkpoint_meeting(
     )
     official = meeting.get("races") or {}
     scenes = set(_scenes_for_date(store, date_id))
+    if not scenes:
+        scenes.update(checkpoints.index().get(int(date_id), []))
     for key in stored_races:
         try:
             scenes.add(int(key))
@@ -874,10 +918,15 @@ def settle_and_store_checkpoint_meeting(
             board = ensure_checkpoints_for_scene(
                 store, checkpoints, scene, date_id=date_id
             )
+        elif not snaps and not (
+            race_is_stored_settled(existing) and not _missing_checkpoint_return_boards(existing)
+        ):
+            board = checkpoints.load(scene, date_id=date_id)
+            sealed = bool(board and board.sealed)
         locked = bool(board and board.sealed and board.stat_boards_locked)
         frame = frame_by_label(board, label) if board is not None else None
         ranks = None
-        if sealed and locked and frame is not None and race_result_ready(race) and snaps:
+        if sealed and locked and frame is not None and race_result_ready(race):
             ranks = checkpoint_board_ranks(
                 frame.stat_boards,
                 interval_leaderboard=frame.leaderboard,
@@ -992,6 +1041,8 @@ def evaluate_checkpoint_returns(
     start = date_from if isinstance(date_from, date) else parse_race_date(date_from)
     end = date_to if isinstance(date_to, date) else parse_race_date(date_to)
     date_ids = _history_date_ids(store, checkpoint_returns, date_id)
+    if date_id is None:
+        date_ids = sorted(set(date_ids) | set(checkpoints.index()))
     buckets = {board["id"]: empty_bucket() for board in CHECKPOINT_BOARD_DEFS}
     meetings: list[dict[str, Any]] = []
     unsettled: list[dict[str, Any]] = []

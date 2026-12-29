@@ -142,6 +142,20 @@ class JsonlSnapshotStore:
             near = self._near_post_dates.get(did)
             return near[1] if near is not None else None
 
+    def date_ids(self) -> list[int]:
+        with self._lock:
+            self._refresh_index()
+            return sorted(self._date_ids)
+
+    def scenes_for(self, date_id: int) -> list[int]:
+        did = int(date_id)
+        with self._lock:
+            self._refresh_index()
+            return sorted(
+                scene for scene, rows in self._by_scene.items()
+                if any(s.date_id is not None and int(s.date_id) == did for s in rows)
+            )
+
     def has_date(self, date_id: int) -> bool:
         with self._lock:
             self._refresh_index()

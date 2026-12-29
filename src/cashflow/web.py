@@ -73,6 +73,7 @@ from .return_store import (
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .poller import Poller, PollerConfig
+from .finalize import FINALIZE_INTERVAL_SEC, finalize_pending_days
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
 
@@ -2680,7 +2681,8 @@ async function loadHistory() {
     const days = data.days || [];
     rememberRaceDays(days);
     $('histHint').textContent = '保留約 ' + (data.keep_race_days || 15)
-      + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length + ' 日';
+      + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length
+      + ' 日 · 更早的賽日可在模擬投注回報查看';
     if (!days.length) {
       $('dayNav').innerHTML = '';
       $('histSceneNav').innerHTML = '';
@@ -3987,7 +3989,6 @@ class AppState:
                 store_path=store_path,
                 global_min_interval=min_interval,
                 curve_dir=str(self.curves.directory),
-                checkpoint_dir=str(self.checkpoints.directory),
                 retention_race_days=retention_race_days,
             ),
             ops=self.ops,
@@ -3995,6 +3996,9 @@ class AppState:
         self.poller_thread: threading.Thread | None = None
         self.poller_running = False
         self._stop = threading.Event()
+        self.finalize_thread: threading.Thread | None = None
+        self._finalized_days: set[int] = set()
+        self._finalize_started = False
         self.last_retention: dict[str, Any] = self.run_retention()
         if enable_poller:
             self.start_poller()
@@ -4003,14 +4007,10 @@ class AppState:
         report = apply_retention(
             self.store,
             curve_dir=self.curves.directory,
-            checkpoint_dir=self.checkpoints.directory,
-            results_dir=self.results.directory,
-            returns_dir=self.returns.directory,
             keep_race_days=self.retention_race_days,
         )
-        drop = report.dropped_date_ids
-        if drop:
-            self.checkpoint_returns.prune(drop)
+        for did, error in report.archive_errors.items():
+            self.ops.record("archive_fail", error, date_id=did)
         self.last_retention = report.to_dict()
         return self.last_retention
 
@@ -4283,6 +4283,38 @@ class AppState:
 
         self.poller_thread = threading.Thread(target=_run, name="cashflow-poller", daemon=True)
         self.poller_thread.start()
+        if self.finalize_thread is None or not self.finalize_thread.is_alive():
+            self.finalize_thread = threading.Thread(
+                target=self._run_finalizer, name="cashflow-finalize", daemon=True
+            )
+            self.finalize_thread.start()
+
+    def finalize_days(self) -> list[int]:
+        """Finalize finished race days; the live meeting waits until it ends."""
+        live = self.poller.date_id if self.poller.meeting_active else None
+        if self.poller.meeting_active and live is None:
+            live = self.store.latest_date_id()
+        return finalize_pending_days(
+            self.store,
+            self.checkpoints,
+            self.results,
+            self.returns,
+            self.checkpoint_returns,
+            skip_date_id=live,
+            done=self._finalized_days,
+            fetch=self.fetch_hkjc_results,
+            late_window_sec=self.late_window_sec,
+            on_error=lambda did, exc: self.ops.record("finalize_fail", str(exc), date_id=did),
+        )
+
+    def _run_finalizer(self) -> None:
+        while not self._stop.wait(60.0 if not self._finalize_started else FINALIZE_INTERVAL_SEC):
+            self._finalize_started = True
+            try:
+                self.finalize_days()
+            except Exception as exc:  # noqa: BLE001
+                log.exception("background finalize failed")
+                self.ops.record("finalize_fail", str(exc))
 
     def stop_poller(self) -> None:
         self._stop.set()

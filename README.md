@@ -209,9 +209,9 @@ UI: enable **重播模式** after seal to scrub the time axis without auto-jumpi
 | `CURVE_MAX_POINTS` | `160` | Cap after density downsample |
 | `CURVE_TOP_N` | `6` | Horses drawn on chart |
 | `PRUNE_RAW_WHEN_SEALED` | `0` | `1` = drop raw JSONL for scene when curve seals (prefer off; retention keeps ~15 race days of raw) |
-| `RETENTION_RACE_DAYS` | `15` | Keep newest N `date_id` race days of snapshots + curves + checkpoints; prune older |
+| `RETENTION_RACE_DAYS` | `15` | Keep newest N `date_id` race days of snapshots + curves; archive and prune older |
 
-Within the retention window, **raw odds/pool snapshots** are kept for all scenes so T-30→封盤 curves can be rebuilt (not checkpoints-only). On `date_id` change the poller runs retention; web also runs it at startup. Manual:
+Within the retention window, **raw odds/pool snapshots** are kept for all scenes so T-30→封盤 curves can be rebuilt (not checkpoints-only). On `date_id` change the poller runs retention; web also runs it at startup. Older raw snapshots are compressed to `data/archive/snapshots/{date_id}.jsonl.gz` before removal; if archiving fails, the raw rows stay. Checkpoints, official results, 模擬投注 records and the compressed snapshots are kept long term. While the poller runs, a background pass every 15 minutes writes checkpoints, results and 模擬投注 for finished race days. Manual:
 
 ```bash
 cashflow retain --store data/snapshots.jsonl --keep-days 15
@@ -292,7 +292,8 @@ src/cashflow/
   client.py            # j18 HTTP (urllib)
   poller.py            # lifecycle-aware cadence + retention on date_id change
   store.py             # JSONL snapshot store
-  retention.py         # ~15 race-day prune (snapshots + curves + checkpoints)
+  retention.py         # ~15 race-day prune (snapshots + curves), gzip archive
+  finalize.py          # background checkpoints, results and 模擬投注
   curves.py            # late-window cumulative ΔWIN/ΔPLA + downsample
   curve_store.py       # bounded curve JSON + optional raw prune
   checkpoints.py       # T-N + 封盤 ranking frames (nearest/interpolate)

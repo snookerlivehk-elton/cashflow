@@ -6,7 +6,6 @@ import logging
 import time
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from typing import Any, Callable
 
 from .client import J18Client
@@ -76,7 +75,6 @@ class PollerConfig:
     dry_run: bool = False
     off_meeting_sleep_sec: float = OFF_MEETING_SLEEP_SEC
     curve_dir: str | None = None
-    checkpoint_dir: str | None = None
     retention_race_days: int = 15
 
 
@@ -155,20 +153,13 @@ class Poller:
         try:
             from .retention import apply_retention
 
-            results_dir = None
-            returns_dir = None
-            if self.config.store_path:
-                parent = Path(self.config.store_path).resolve().parent
-                results_dir = str(parent / "results")
-                returns_dir = str(parent / "returns")
             report = apply_retention(
                 self.store,
                 curve_dir=self.config.curve_dir,
-                checkpoint_dir=self.config.checkpoint_dir,
-                results_dir=results_dir,
-                returns_dir=returns_dir,
                 keep_race_days=self.config.retention_race_days,
             )
+            for did, error in report.archive_errors.items():
+                self.ops.record("archive_fail", error, date_id=did)
             if report.dropped_date_ids:
                 log.info("retention applied: %s", report.to_dict())
                 self.ops.record(
