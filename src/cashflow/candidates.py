@@ -26,7 +26,7 @@ CANDIDATE_DEFS = (
     {"id": "consensus_5m", "label_zh": "綜合指數（5 分鐘區間）"},
     {"id": "pla_catchup_v2", "label_zh": "位置追趕（位置資金增加）"},
     {"id": "rank_points_late", "label_zh": "T-30 後累計名次"},
-    {"id": "odds_shorten_late", "label_zh": "T-30 起賠率縮短"},
+    {"id": "odds_shorten_late", "label_zh": "T-30 起落飛"},
     {"id": "pla_catchup_late", "label_zh": "T-30 起位置追趕"},
 )
 

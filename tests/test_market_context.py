@@ -52,6 +52,8 @@ def test_results_payload_reads_stored_finish(tmp_path):
 def test_page_copy_and_thresholds():
     assert "賽果來源" not in PAGE_HTML and "<th>信心</th>" not in PAGE_HTML
     assert "<th>賠率動向</th>" in PAGE_HTML
+    assert "if (b < a) return { zh: '落飛'" in PAGE_HTML
+    assert "if (b > a) return { zh: '回飛'" in PAGE_HTML
     assert "封盤（最後一幀）" in PAGE_HTML and "封盤（前1分鐘）" in PAGE_HTML
     assert PAGE_HTML.count(BURST_THRESHOLDS_ZH) == 2
     for amount in (scaled_threshold(300, 300), scaled_threshold(120, 120), scaled_threshold(15, 30),
