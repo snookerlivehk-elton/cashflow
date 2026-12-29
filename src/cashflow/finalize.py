@@ -10,9 +10,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from .checkpoint_stats import CHECKPOINT_LABELS
+from .candidates import has_candidates
+from .checkpoint_stats import CHECKPOINT_LABELS, fill_candidates
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .curves import DEFAULT_LATE_WINDOW_SEC
+from .form_store import default_form_dir, merge_result_form
 from .hypothetical_returns import (
     ensure_meeting_results,
     missing_runners,
@@ -24,7 +26,7 @@ from .hypothetical_returns import (
 from .result_store import ResultStore
 from .return_store import ReturnStore
 from .seal import resolve_seal
-from .scoring_version import is_current_version
+from .scoring_version import SCORING_VERSION, is_current_version
 from .store import JsonlSnapshotStore
 
 log = logging.getLogger(__name__)
@@ -88,9 +90,22 @@ def finalize_day(
     if not scenes:
         return False
     every = len(store.scenes_for(date_id))
+    for scene in scenes:
+        board = checkpoints.load(scene, date_id=date_id)
+        if (
+            board is not None
+            and board.stat_boards_locked
+            and board.scoring_version == SCORING_VERSION
+            and not has_candidates(board)
+            and fill_candidates(board, store.load_scene(scene, date_id=date_id))
+        ):
+            checkpoints.save(board)
+    form_dir = default_form_dir(store.path)
     if day_is_finalized(results, returns, checkpoint_returns, date_id, scenes):
+        merge_result_form(form_dir, date_id, results.load(date_id) or {})
         return len(scenes) == every
     meeting = ensure_meeting_results(store, results, date_id, fetch=fetch, runners=True)
+    merge_result_form(form_dir, date_id, meeting)
     # Stored results can confirm an older recording that stopped early.
     scenes = sealed_scenes()
     for scene in scenes:

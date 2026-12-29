@@ -341,6 +341,48 @@ def cmd_prune(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_evaluate(args: argparse.Namespace) -> int:
+    """Compare official and candidate indices without writing any data."""
+    from .checkpoint_stats import normalize_checkpoint_label
+    from .evaluate import evaluate, format_evaluation
+
+    labels = None
+    if args.checkpoint:
+        labels = [normalize_checkpoint_label(x) for x in args.checkpoint.split(",")]
+        if None in labels:
+            print("invalid checkpoint", file=sys.stderr)
+            return 2
+    date_ids = [int(x) for x in args.date_id.split(",")] if args.date_id else None
+    report = evaluate(
+        args.store,
+        checkpoint_dir=args.checkpoint_dir,
+        results_dir=args.results_dir,
+        date_ids=date_ids,
+        labels=labels,
+        exclude_incomplete=not args.include_incomplete,
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else format_evaluation(report))
+    return 0
+
+
+def cmd_combos(args: argparse.Namespace) -> int:
+    """Print stored 連贏 and 位置Q combination odds of one race."""
+    from .combo_store import ComboStore, default_combo_dir
+
+    rows = ComboStore(default_combo_dir(args.store)).load_scene(args.date_id, args.scene)
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    for row in rows:
+        pool = row.get("pool") or {}
+        print(
+            f"{row['fetched_at']} QIN={pool.get('QIN')} ({len(row.get('qin') or {})}) "
+            f"QPL={pool.get('QPL')} ({len(row.get('qpl') or {})})"
+        )
+    print(f"rows={len(rows)}")
+    return 0
+
+
 def cmd_rebuild(args: argparse.Namespace) -> int:
     """Recompute one race day's checkpoints and 模擬投注."""
     from .rebuild import format_rebuild, rebuild_day
@@ -512,6 +554,23 @@ def build_parser() -> argparse.ArgumentParser:
     results_p.add_argument("--force", action="store_true")
     results_p.add_argument("--json", action="store_true")
     results_p.set_defaults(func=cmd_results)
+
+    eval_p = sub.add_parser("evaluate", help="Read-only comparison of official and candidate indices")
+    eval_p.add_argument("--store", default="data/snapshots.jsonl")
+    eval_p.add_argument("--checkpoint-dir", default=None)
+    eval_p.add_argument("--results-dir", default=None)
+    eval_p.add_argument("--date-id", default=None, help="comma-separated race days")
+    eval_p.add_argument("--checkpoint", default=None, help="comma-separated nodes, e.g. T-5,SEALED")
+    eval_p.add_argument("--include-incomplete", action="store_true")
+    eval_p.add_argument("--json", action="store_true")
+    eval_p.set_defaults(func=cmd_evaluate)
+
+    combos_p = sub.add_parser("combos", help="Show stored 連贏 and 位置Q combination odds")
+    combos_p.add_argument("--store", default="data/snapshots.jsonl")
+    combos_p.add_argument("--date-id", type=int, required=True)
+    combos_p.add_argument("--scene", type=int, required=True)
+    combos_p.add_argument("--json", action="store_true")
+    combos_p.set_defaults(func=cmd_combos)
 
     rebuild_p = sub.add_parser(
         "rebuild",

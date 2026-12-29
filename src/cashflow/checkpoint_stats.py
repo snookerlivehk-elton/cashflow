@@ -18,6 +18,7 @@ from .anomalies import (
     bucket_interval,
     build_anomaly_boards,
 )
+from .candidates import CANDIDATE_VERSION, IntervalWindow, build_candidates
 from .checkpoints import (
     SEALED_LABEL,
     CheckpointBoard,
@@ -28,7 +29,6 @@ from .index_boards import (
     build_index_boards,
     gap_widen_scores,
     is_zero_score,
-    late_candidates,
     rank_by_score,
     shorten_ratios,
     shorten_scores,
@@ -38,6 +38,8 @@ from .ranking import field_horses_from_snapshots, horse_sort_key, present_horses
 from .rank_points import (
     bucket_rank_points,
     build_interval_rank_points,
+    is_late_bucket,
+    late_cutoff,
 )
 from .sampling import SampleGrid, resolve_baseline, sample_grid, scene_post_time, snapshot_time
 from .seal import seal_index, sealed_view, through_seal
@@ -118,6 +120,7 @@ def _compact_rank_points(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "rank": row.get("rank"),
                 "horse": str(row.get("horse")),
                 "points": row.get("points"),
+                "late_points": row.get("late_points", 0),
                 "odds_win": row.get("odds_win"),
             }
         )
@@ -207,6 +210,29 @@ def score_boards_at_snapshots(
         sudden_rows=sudden_rows,
     )
     _attach_odds(list(consensus.get("horses") or []), snapshots)
+    view, seal = sealed_view(snapshots)
+    scope = view if seal.anchor_index is None else view[: seal.anchor_index + 1]
+    candidates = dict(indexes.get("candidates") or {})
+    if scope:
+        post_dt = scene_post_time(view)
+        baseline = resolve_baseline(scope, post_dt=post_dt, seal=seal)
+        try:
+            window = IntervalWindow(view, seal, parse_fetched_at(scope[-1].fetched_at))
+        except (TypeError, ValueError):
+            window = None
+        point_rows = points.get("leaderboard") or []
+        candidates = build_candidates(
+            scope,
+            post_dt=post_dt,
+            baseline=scope[baseline.index] if baseline is not None else None,
+            window=window,
+            late_points={str(r["horse"]): int(r.get("late_points") or 0) for r in point_rows},
+            rank_rows=point_rows,
+            shorten_rows=shorten_rows,
+            gap_rows=gap_rows,
+            cumulative_rows=list(cumulative_rows),
+            sudden_rows=sudden_rows,
+        )
     return {
         "rank_points": _compact_rank_points(points),
         "odds_shorten": _compact_index(shorten_rows),
@@ -220,7 +246,8 @@ def score_boards_at_snapshots(
         "snapshot_count": len(snapshots),
         "node_t": snapshots[-1].fetched_at if snapshots else None,
         "baseline_fallback": bool(indexes.get("baseline_fallback")),
-        "candidates": dict(indexes.get("candidates") or {}),
+        "candidate_version": CANDIDATE_VERSION,
+        "candidates": candidates,
     }
 
 
@@ -235,6 +262,7 @@ def _rank_point_rows_from_totals(
     totals: dict[str, int],
     field: list[str],
     odds_snap: OddsSnapshot | None,
+    late: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     merged = dict(totals)
     for horse in field:
@@ -251,6 +279,7 @@ def _rank_point_rows_from_totals(
                 "rank": i,
                 "horse": horse,
                 "points": int(points),
+                "late_points": int((late or {}).get(horse, 0)),
                 "odds_win": None if odds_snap is None else odds_snap.win.get(horse),
             }
         )
@@ -388,6 +417,62 @@ def _mark_lag(frame: CheckpointFrame, node_t: str) -> None:
     frame.flags = flags
 
 
+def _candidate_window(board: CheckpointBoard, snaps: list[OddsSnapshot], seal) -> IntervalWindow | None:
+    if not board.frames or len(snaps) < 2:
+        return None
+    try:
+        since = min(parse_fetched_at(f.t) for f in board.frames)
+        return IntervalWindow(snaps, seal, since)
+    except (TypeError, ValueError):
+        return None
+
+
+def fill_candidates(board: CheckpointBoard, snapshots: list[OddsSnapshot]) -> bool:
+    """Add candidates to stored nodes and leave the official scores as stored."""
+    snaps, seal = sealed_view(snapshots)
+    if not snaps or not board_has_stat_boards(board):
+        return False
+    post_dt = scene_post_time(snaps)
+    grid = sample_grid(snaps, post_dt=post_dt, seal=seal)
+    cutoff = late_cutoff(grid.post_dt)
+    rank_buckets = [
+        (idx, awarded) for idx, awarded in bucket_rank_points(snaps, grid)
+        if is_late_bucket(snaps[idx], cutoff)
+    ]
+    window = _candidate_window(board, snaps, seal)
+    for frame in board.frames:
+        stats = frame.stat_boards
+        n = _prefix_len(snaps, frame.t)
+        end_i = min(max(n, 1) - 1, grid.end)
+        scope = snaps[: end_i + 1]
+        limit = _finished_limit(snaps, grid, end_i)
+        late: dict[str, int] = {}
+        for idx, awarded in rank_buckets:
+            if idx > limit:
+                break
+            for horse, points in awarded.items():
+                late[horse] = late.get(horse, 0) + points
+        rank_rows = [dict(row, late_points=int(late.get(str(row.get("horse")), 0)))
+                     for row in stats.get("rank_points") or []]
+        node_seal = seal if seal.sealed and end_i >= grid.end else None
+        baseline = resolve_baseline(scope, post_dt=post_dt, seal=node_seal)
+        stats["rank_points"] = rank_rows
+        stats["candidate_version"] = CANDIDATE_VERSION
+        stats["candidates"] = build_candidates(
+            scope,
+            post_dt=post_dt,
+            baseline=snaps[baseline.index] if baseline is not None else None,
+            window=window,
+            late_points=late,
+            rank_rows=rank_rows,
+            shorten_rows=stats.get("odds_shorten") or [],
+            gap_rows=stats.get("pla_catchup") or [],
+            cumulative_rows=_cumulative_rows(frame),
+            sudden_rows=stats.get("burst_count") or [],
+        )
+    return True
+
+
 def attach_stat_boards(
     board: CheckpointBoard, snapshots: list[OddsSnapshot]
 ) -> CheckpointBoard:
@@ -405,6 +490,8 @@ def attach_stat_boards(
     grid = sample_grid(snaps, post_dt=post_dt, seal=seal)
     rank_buckets = bucket_rank_points(snaps, grid)
     burst_buckets = _burst_events_through(snaps, grid)
+    cutoff = late_cutoff(grid.post_dt)
+    window = _candidate_window(board, snaps, seal)
 
     for frame in board.frames:
         n = _prefix_len(snaps, frame.t)
@@ -415,13 +502,17 @@ def attach_stat_boards(
         limit = _finished_limit(snaps, grid, end_i)
 
         totals: dict[str, int] = {}
+        late: dict[str, int] = {}
         for idx, awarded in rank_buckets:
             if idx > limit:
                 break
+            is_late = is_late_bucket(snaps[idx], cutoff)
             for horse, points in awarded.items():
                 totals[horse] = totals.get(horse, 0) + points
+                if is_late:
+                    late[horse] = late.get(horse, 0) + points
         rank_rows = _rank_point_rows_from_totals(
-            totals, field_horses_from_snapshots(scope), odds_snap
+            totals, field_horses_from_snapshots(scope), odds_snap, late
         )
 
         node_seal = seal if seal.sealed and end_i >= grid.end else None
@@ -464,7 +555,19 @@ def attach_stat_boards(
             "node_t": node_t,
             "lag_sec": round(frame.lag_sec or 0.0, 2),
             "baseline_fallback": bool(baseline and baseline.fallback),
-            "candidates": late_candidates(scope, post_dt),
+            "candidate_version": CANDIDATE_VERSION,
+            "candidates": build_candidates(
+                scope,
+                post_dt=post_dt,
+                baseline=snaps[baseline.index] if baseline is not None else None,
+                window=window,
+                late_points=late,
+                rank_rows=rank_rows,
+                shorten_rows=shorten_rows,
+                gap_rows=gap_rows,
+                cumulative_rows=_cumulative_rows(frame),
+                sudden_rows=sudden_rows,
+            ),
         }
     board.stat_boards_locked = bool(board.sealed)
     return board

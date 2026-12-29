@@ -122,7 +122,8 @@ def test_http_endpoints(tmp_path):
         assert "累計分數參考" not in html
         assert "位置錢追上來" not in html
         assert "突發流入次數" not in html
-        assert "賠率縮短" not in html.replace("賠率縮短指數", "")
+        assert "縮短" not in html
+        assert "拉長" not in html
         conn.request("GET", "/api/consensus?scene=5")
         consensus = json.loads(conn.getresponse().read())
         assert consensus["title"] == "綜合指數"
@@ -199,9 +200,9 @@ def test_http_endpoints(tmp_path):
         assert "歷史累計名次指數" in html
         assert "/api/anomalies" in html
         assert "/api/rank-points" in html
-        assert "賠率縮短指數" in html
+        assert "落飛指數" in html
         assert "位置追趕指數" in html
-        assert "歷史賠率縮短指數" in html
+        assert "歷史落飛指數" in html
         assert "歷史位置追趕指數" in html
         assert "/api/index-boards" in html
         assert "模擬投注回報" in html
