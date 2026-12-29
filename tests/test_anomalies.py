@@ -129,7 +129,7 @@ def test_five_minute_threshold_counts_absolute_amount_not_ratio():
     assert 0 < small_amt < 100_000
     boards = build_anomaly_boards(_closed_bucket(small))
     assert boards["count_board"] == []
-    assert boards["threshold_basis"] == "absolute_delta_win_plus_delta_pla"
+    assert boards["threshold_basis"] == "absolute_all_pool_inflow"
 
     # Favorite absorbs a large absolute amount on the same 5-minute gap.
     big = _pair(

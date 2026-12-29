@@ -12,6 +12,7 @@ from datetime import timedelta
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
+from .combo_inflow import combo_delta
 from .seal import sealed_view
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount
@@ -38,6 +39,7 @@ class CurvePoint:
     lifecycle: str | None = None
     cum_pla: dict[str, float] = field(default_factory=dict)
     odds_pla: dict[str, float] = field(default_factory=dict)
+    cum_combo: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -46,6 +48,8 @@ class CurvePoint:
             "cum_win": {k: round(v, 2) for k, v in self.cum.items()},
             "cum_pla": {k: round(v, 2) for k, v in self.cum_pla.items()},
         }
+        if self.cum_combo:
+            out["cum_combo"] = {k: round(v, 2) for k, v in self.cum_combo.items()}
         if self.odds:
             out["odds"] = {k: float(v) for k, v in self.odds.items()}
         if self.odds_pla:
@@ -62,6 +66,7 @@ class CurvePoint:
             cum={str(k): float(v) for k, v in cum.items()},
             odds={str(k): float(v) for k, v in (data.get("odds") or {}).items()},
             lifecycle=data.get("lifecycle"),
+            cum_combo={str(k): float(v) for k, v in (data.get("cum_combo") or {}).items()},
             cum_pla={
                 str(k): float(v) for k, v in (data.get("cum_pla") or {}).items()
             },
@@ -191,6 +196,7 @@ def build_late_curve(
 
     cum_win: dict[str, float] = {}
     cum_pla: dict[str, float] = {}
+    cum_combo: dict[str, float] = {}
     raw_points: list[CurvePoint] = []
     first = windowed[0]
     raw_points.append(
@@ -213,14 +219,19 @@ def build_late_curve(
                     odds=dict(t2.win),
                     lifecycle=t2.lifecycle,
                     cum_pla=dict(cum_pla),
+                    cum_combo=dict(cum_combo),
                     odds_pla=dict(t2.pla),
                 )
             )
             continue
         d_win = attribute_win_delta(t1, t2)
         d_pla = attribute_pla_delta(t1, t2)
-        if d_win is None and d_pla is None:
+        d_combo, _ = combo_delta(t1, t2)
+        if d_win is None and d_pla is None and not d_combo:
             continue
+        if d_combo and not (d_win is not None and "field_changed" in d_win.flags):
+            for horse, amount in d_combo.items():
+                cum_combo[horse] = cum_combo.get(horse, 0.0) + amount
         _apply_delta(cum_win, d_win)
         _apply_delta(cum_pla, d_pla)
         # Still emit a marker when only flagged frames advanced time
@@ -237,6 +248,7 @@ def build_late_curve(
                         odds=dict(t2.win),
                         lifecycle=t2.lifecycle,
                         cum_pla=dict(cum_pla),
+                    cum_combo=dict(cum_combo),
                         odds_pla=dict(t2.pla),
                     )
                 )
@@ -248,6 +260,7 @@ def build_late_curve(
                 odds=dict(t2.win),
                 lifecycle=t2.lifecycle,
                 cum_pla=dict(cum_pla),
+                cum_combo=dict(cum_combo),
                 odds_pla=dict(t2.pla),
             )
         )
@@ -261,10 +274,12 @@ def build_late_curve(
 
     final_win = points[-1].cum
     final_pla = points[-1].cum_pla
-    horses_set = set(final_win) | set(final_pla)
+    final_combo = points[-1].cum_combo
+    horses_set = set(final_win) | set(final_pla) | set(final_combo)
     ranked = sorted(
         (
-            (h, combined_amount(final_win.get(h, 0.0), final_pla.get(h, 0.0), pla_weight=pla_weight))
+            (h, combined_amount(final_win.get(h, 0.0), final_pla.get(h, 0.0), pla_weight=pla_weight,
+                                delta_combo=final_combo.get(h, 0.0)))
             for h in horses_set
         ),
         key=lambda x: x[1],
@@ -307,12 +322,13 @@ def series_at(
     else:
         i = len(series.points) - 1
     p = series.points[i]
-    horses = set(p.cum) | set(p.cum_pla)
+    horses = set(p.cum) | set(p.cum_pla) | set(p.cum_combo)
     ranked = sorted(
         (
             (
                 h,
-                combined_amount(p.cum.get(h, 0.0), p.cum_pla.get(h, 0.0)),
+                combined_amount(p.cum.get(h, 0.0), p.cum_pla.get(h, 0.0),
+                                delta_combo=p.cum_combo.get(h, 0.0)),
                 p.cum.get(h, 0.0),
                 p.cum_pla.get(h, 0.0),
             )

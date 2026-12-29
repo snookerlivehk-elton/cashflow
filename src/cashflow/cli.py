@@ -121,6 +121,8 @@ def cmd_replay(args: argparse.Namespace) -> int:
     for scene in scenes:
         scene_snaps = [s for s in snaps if s.scene_num == scene]
         scene_snaps.sort(key=lambda s: s.fetched_at)
+        if args.scene is None:
+            scene_snaps = store.combos.attach(scene_snaps)
         if len(scene_snaps) < 2:
             continue
         board = build_live_leaderboard(

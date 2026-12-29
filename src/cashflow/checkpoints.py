@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
+from .combo_inflow import combo_delta
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount, score_horse
 from .scoring_version import SCORING_VERSION, record_scoring_version
@@ -249,6 +250,8 @@ class _CumPoint:
     cum_pla: dict[str, float] = field(default_factory=dict)
     pool_pla: float = 0.0
     odds_pla: dict[str, float] = field(default_factory=dict)
+    cum_combo: dict[str, float] = field(default_factory=dict)
+    pool_combo: float = 0.0
 
 
 def _label_for_offset(minutes: int) -> str:
@@ -282,11 +285,14 @@ def _combined_cum(
     cum_pla: dict[str, float],
     *,
     pla_weight: float = PLA_SCORE_WEIGHT,
+    cum_combo: dict[str, float] | None = None,
 ) -> dict[str, float]:
-    horses = set(cum_win) | set(cum_pla)
+    combo = cum_combo or {}
+    horses = set(cum_win) | set(cum_pla) | set(combo)
     return {
         h: combined_amount(
-            cum_win.get(h, 0.0), cum_pla.get(h, 0.0), pla_weight=pla_weight
+            cum_win.get(h, 0.0), cum_pla.get(h, 0.0), pla_weight=pla_weight,
+            delta_combo=combo.get(h, 0.0),
         )
         for h in horses
     }
@@ -307,6 +313,8 @@ def build_cumulative_series(
 
     cum_win: dict[str, float] = {}
     cum_pla: dict[str, float] = {}
+    cum_combo: dict[str, float] = {}
+    pool_combo = 0.0
     points: list[_CumPoint] = [
         _CumPoint(
             t=snaps[0].fetched_at,
@@ -331,7 +339,9 @@ def build_cumulative_series(
                 _CumPoint(
                     t=t2.fetched_at,
                     dt=parse_fetched_at(t2.fetched_at),
-                    cum=_combined_cum(cum_win, cum_pla, pla_weight=pla_weight),
+                    cum=_combined_cum(cum_win, cum_pla, pla_weight=pla_weight, cum_combo=cum_combo),
+                cum_combo=dict(cum_combo),
+                pool_combo=pool_combo,
                     odds=dict(t2.win),
                     lifecycle=t2.lifecycle,
                     pool_win=t2.pool_win,
@@ -363,11 +373,18 @@ def build_cumulative_series(
                     cum_pla[h.horse] = (
                         cum_pla.get(h.horse, 0.0) + h.delta_investment_est
                     )
+        d_combo, d_pool_combo = combo_delta(t1, t2)
+        if d_combo and "field_changed" not in flags:
+            pool_combo += d_pool_combo
+            for horse, amount in d_combo.items():
+                cum_combo[horse] = cum_combo.get(horse, 0.0) + amount
         points.append(
             _CumPoint(
                 t=t2.fetched_at,
                 dt=parse_fetched_at(t2.fetched_at),
-                cum=_combined_cum(cum_win, cum_pla, pla_weight=pla_weight),
+                cum=_combined_cum(cum_win, cum_pla, pla_weight=pla_weight, cum_combo=cum_combo),
+                cum_combo=dict(cum_combo),
+                pool_combo=pool_combo,
                 odds=dict(t2.win),
                 lifecycle=attribution_lifecycle(t2.lifecycle),
                 pool_win=t2.pool_win,
@@ -425,10 +442,13 @@ def sample_at(
             w = (target - left.dt).total_seconds() / span
             cum_win = _interp_dicts(left.cum_win, right.cum_win, w)
             cum_pla = _interp_dicts(left.cum_pla, right.cum_pla, w)
+            cum_combo = _interp_dicts(left.cum_combo, right.cum_combo, w)
             fused = _CumPoint(
                 t=target.isoformat(),
                 dt=target,
-                cum=_combined_cum(cum_win, cum_pla),
+                cum=_combined_cum(cum_win, cum_pla, cum_combo=cum_combo),
+                cum_combo=cum_combo,
+                pool_combo=_lerp(left.pool_combo, right.pool_combo, w),
                 odds=_interp_dicts(left.odds, right.odds, w),
                 lifecycle=right.lifecycle if w >= 0.5 else left.lifecycle,
                 pool_win=_lerp(left.pool_win, right.pool_win, w),
@@ -448,10 +468,13 @@ def sample_at(
             w = (target - left.dt).total_seconds() / span
             cum_win = _interp_dicts(left.cum_win, right.cum_win, w)
             cum_pla = _interp_dicts(left.cum_pla, right.cum_pla, w)
+            cum_combo = _interp_dicts(left.cum_combo, right.cum_combo, w)
             fused = _CumPoint(
                 t=target.isoformat(),
                 dt=target,
-                cum=_combined_cum(cum_win, cum_pla),
+                cum=_combined_cum(cum_win, cum_pla, cum_combo=cum_combo),
+                cum_combo=cum_combo,
+                pool_combo=_lerp(left.pool_combo, right.pool_combo, w),
                 odds=_interp_dicts(left.odds, right.odds, w),
                 lifecycle=right.lifecycle if w >= 0.5 else left.lifecycle,
                 pool_win=_lerp(left.pool_win, right.pool_win, w),
@@ -572,10 +595,11 @@ def _rank_frame(
     """Rank THIS interval's ΔWIN+ΔPLA. Cumulative amounts are reference only."""
     interval_pool_win = sample.pool_win - prev.pool_win
     interval_pool_pla = sample.pool_pla - prev.pool_pla
-    interval_pool = interval_pool_win + PLA_SCORE_WEIGHT * interval_pool_pla
+    interval_pool = (interval_pool_win + PLA_SCORE_WEIGHT * interval_pool_pla
+                     + sample.pool_combo - prev.pool_combo)
     cum_pool_win = sample.pool_win - start_pool
     cum_pool_pla = sample.pool_pla - start_pool_pla
-    cum_pool = cum_pool_win + PLA_SCORE_WEIGHT * cum_pool_pla
+    cum_pool = cum_pool_win + PLA_SCORE_WEIGHT * cum_pool_pla + sample.pool_combo
     duration = max(abs(offset_sec), 1.0)
     board_flags = [f for f in sample.flags if f not in {"closed"}]
     interval_scored: list[
@@ -593,7 +617,8 @@ def _rank_frame(
             cum = combined_amount(cw, cp)
         dw = cw - prev.cum_win.get(horse, 0.0)
         dp = cp - prev.cum_pla.get(horse, 0.0)
-        di = combined_amount(dw, dp)
+        dc = sample.cum_combo.get(horse, 0.0) - prev.cum_combo.get(horse, 0.0)
+        di = combined_amount(dw, dp, delta_combo=dc)
         if min_abs_delta_i and abs(di) < min_abs_delta_i:
             # Full-field boards keep every usable-odds horse; a positive
             # threshold only drops noise when a caller asks for it.

@@ -9,6 +9,7 @@ from .attribution import (
     attribute_pla_delta,
     attribute_win_delta,
 )
+from .combo_inflow import combo_changed, combo_delta
 from .models import (
     Leaderboard,
     LeaderboardEntry,
@@ -29,7 +30,7 @@ from .ranking import window_seconds as span_seconds
 from .seal import effective_lifecycle, resolve_seal, sealed_view
 
 DISCLAIMER = (
-    "estimated from WIN+PLA pool + odds; not official per-horse investment"
+    "estimated from WIN+PLA (+QIN+QPL when stored) pool + odds; not official per-horse investment"
 )
 
 DEFAULT_MIN_DELTA_P = 1_000.0
@@ -72,6 +73,7 @@ def build_leaderboard_from_delta(
     include_negative: bool = True,
     pla_weight: float = PLA_SCORE_WEIGHT,
     field_horses: list[str] | None = None,
+    combo: tuple[dict[str, float], float] | None = None,
 ) -> Leaderboard:
     """Rank from adjacent WIN (+ optional PLA) attribution frames.
 
@@ -88,7 +90,8 @@ def build_leaderboard_from_delta(
 
     delta_pool_win = delta.delta_pool
     delta_pool_pla = pla_delta.delta_pool if pla_delta is not None else 0.0
-    delta_pool = delta_pool_win + pla_weight * delta_pool_pla
+    combo_by, delta_pool_combo = combo if combo is not None else ({}, 0.0)
+    delta_pool = delta_pool_win + pla_weight * delta_pool_pla + delta_pool_combo
 
     if abs(delta_pool) < min_delta_p and abs(delta_pool_win) < min_delta_p:
         flags.append("small_delta_pool")
@@ -108,7 +111,8 @@ def build_leaderboard_from_delta(
         dw = win_by[horse].delta_investment_est if horse in win_by else (0.0 if has_amount else None)
         dp = pla_by[horse].delta_investment_est if horse in pla_by else (0.0 if has_amount else None)
         combined = (
-            combined_amount(dw or 0.0, dp or 0.0, pla_weight=pla_weight)
+            combined_amount(dw or 0.0, dp or 0.0, pla_weight=pla_weight,
+                            delta_combo=combo_by.get(horse, 0.0))
             if has_amount
             else None
         )
@@ -154,6 +158,7 @@ def build_leaderboard_from_delta(
                 score=combined,
                 delta_win=dw,
                 delta_pla=dp,
+                delta_combo=combo_by.get(horse, 0.0) if combined is not None else None,
             )
         )
 
@@ -161,13 +166,14 @@ def build_leaderboard_from_delta(
         scene_num=delta.scene_num,
         lifecycle=delta.lifecycle,
         window={"t1": delta.t1, "t2": delta.t2, "kind": "adjacent"},
-        pool="WIN+PLA",
+        pool="WIN+PLA+QIN+QPL" if combo_by else "WIN+PLA",
         delta_pool=delta_pool,
         leaderboard=board,
         flags=flags,
         disclaimer=DISCLAIMER,
         delta_pool_win=delta_pool_win,
         delta_pool_pla=delta_pool_pla,
+        delta_pool_combo=delta_pool_combo if combo_by else None,
     )
 
 
@@ -203,7 +209,7 @@ def deltas_from_snapshots(
 def _snapshot_pair_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:
     if abs(t2.pool_win - t1.pool_win) >= 1e-9 or abs(t2.pool_pla - t1.pool_pla) >= 1e-9:
         return True
-    return t1.win != t2.win or t1.pla != t2.pla
+    return t1.win != t2.win or t1.pla != t2.pla or combo_changed(t1, t2)
 
 
 def live_interval_pair(
@@ -253,6 +259,7 @@ def build_live_leaderboard(
         top_n=top_n,
         pla_weight=pla_weight,
         field_horses=field_horses_from_snapshots(snapshots),
+        combo=combo_delta(t1, t2),
     )
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
     life = effective_lifecycle(snaps)
@@ -295,7 +302,14 @@ def build_rolling_leaderboard(
 
     win_deltas = deltas_from_snapshots(windowed, skip_sealed=False, pool="WIN")
     pla_deltas = deltas_from_snapshots(windowed, skip_sealed=False, pool="PLA")
-    if not win_deltas and not pla_deltas:
+    combo_by: dict[str, float] = {}
+    delta_pool_combo = 0.0
+    for a, b in pair_snapshots(windowed):
+        part, part_pool = combo_delta(a, b)
+        delta_pool_combo += part_pool
+        for horse, amount in part.items():
+            combo_by[horse] = combo_by.get(horse, 0.0) + amount
+    if not win_deltas and not pla_deltas and not combo_by:
         return None
 
     win_totals = accumulate_deltas(win_deltas, drop_flagged=True) if win_deltas else {}
@@ -303,7 +317,7 @@ def build_rolling_leaderboard(
     t1, t2 = windowed[0], windowed[-1]
     delta_pool_win = t2.pool_win - t1.pool_win
     delta_pool_pla = t2.pool_pla - t1.pool_pla
-    delta_pool = delta_pool_win + pla_weight * delta_pool_pla
+    delta_pool = delta_pool_win + pla_weight * delta_pool_pla + delta_pool_combo
     duration = span_seconds(
         t1.fetched_at, t2.fetched_at, fallback=float(window_seconds)
     )
@@ -333,7 +347,8 @@ def build_rolling_leaderboard(
         dw = float(win_totals[horse]) if horse in win_totals else (0.0 if has_amount else None)
         dp = float(pla_totals[horse]) if horse in pla_totals else (0.0 if has_amount else None)
         combined = (
-            combined_amount(dw or 0.0, dp or 0.0, pla_weight=pla_weight)
+            combined_amount(dw or 0.0, dp or 0.0, pla_weight=pla_weight,
+                            delta_combo=combo_by.get(horse, 0.0))
             if has_amount
             else None
         )
@@ -380,6 +395,7 @@ def build_rolling_leaderboard(
                 score=combined,
                 delta_win=dw,
                 delta_pla=dp,
+                delta_combo=combo_by.get(horse, 0.0) if combined is not None else None,
             )
         )
 
@@ -392,7 +408,7 @@ def build_rolling_leaderboard(
             "t2": t2.fetched_at,
             "kind": f"rolling_{int(window_seconds)}s",
         },
-        pool="WIN+PLA",
+        pool="WIN+PLA+QIN+QPL" if combo_by else "WIN+PLA",
         delta_pool=delta_pool,
         leaderboard=board,
         flags=flags,
@@ -401,6 +417,7 @@ def build_rolling_leaderboard(
         message=message,
         delta_pool_win=delta_pool_win,
         delta_pool_pla=delta_pool_pla,
+        delta_pool_combo=delta_pool_combo if combo_by else None,
     )
 
 

@@ -2,9 +2,8 @@
 
 Primary product score (sort key): ΔWIN + ΔPLA (HKD amounts in the late window).
 
-Optional backup if PLA noise is high (not the default):
-    PLA_SCORE_WEIGHT = 0.5  →  score = ΔWIN + 0.5×ΔPLA
-Keep curves as separate WIN / PLA series either way.
+Every pool counts at full weight: ΔWIN + ΔPLA + Δ連贏 + Δ位置Q.
+Keep curves as separate WIN / PLA series.
 
 Secondary display heuristics (confidence / shorten flags) still look at WIN odds.
 """
@@ -16,9 +15,7 @@ from typing import Iterable, Mapping
 
 from .models import OddsSnapshot, parse_fetched_at
 
-# Primary late-rank score uses full PLA weight (ΔWIN + ΔPLA).
-# Backup if PLA noise is high later (do NOT ship as default / UI / env):
-#   PLA_SCORE_WEIGHT = 0.5  →  score = ΔWIN + 0.5×ΔPLA
+# Every pool counts at full weight.
 PLA_SCORE_WEIGHT = 1.0
 
 # Lifecycle multipliers for late-money emphasis
@@ -81,9 +78,10 @@ def combined_amount(
     delta_pla: float,
     *,
     pla_weight: float = PLA_SCORE_WEIGHT,
+    delta_combo: float = 0.0,
 ) -> float:
-    """Primary late-rank score: ΔWIN + pla_weight×ΔPLA (default weight 1.0)."""
-    return float(delta_win) + float(pla_weight) * float(delta_pla)
+    """Primary late-rank score: ΔWIN + ΔPLA + Δ連贏 + Δ位置Q."""
+    return float(delta_win) + float(pla_weight) * float(delta_pla) + float(delta_combo)
 
 
 def horse_sort_key(horse: str) -> tuple[int, str]:

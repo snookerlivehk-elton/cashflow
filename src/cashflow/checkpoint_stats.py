@@ -24,14 +24,13 @@ from .checkpoints import (
     CheckpointBoard,
     CheckpointFrame,
 )
+from .combo_inflow import combo_start
 from .consensus import consensus_from_boards
 from .index_boards import (
     build_index_boards,
-    gap_widen_scores,
     is_zero_score,
     rank_by_score,
-    shorten_ratios,
-    shorten_scores,
+    score_against_first,
 )
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import field_horses_from_snapshots, horse_sort_key, present_horses
@@ -286,10 +285,8 @@ def _rank_point_rows_from_totals(
     return rows
 
 
-def _index_rows_at(first: OddsSnapshot, now: OddsSnapshot) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    ratios = shorten_ratios(now.win, first.win)
-    shorten = shorten_scores(ratios)
-    gap = gap_widen_scores(now.win, now.pla, first.win, first.pla)
+def _index_rows_at(first: OddsSnapshot, now: OddsSnapshot, combo_from: OddsSnapshot | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    _ratios, shorten, gap = score_against_first(now, first, combo_from)
 
     def rows_for(scores: dict[str, float]) -> list[dict[str, Any]]:
         ranked = rank_by_score(scores)
@@ -518,7 +515,7 @@ def attach_stat_boards(
         node_seal = seal if seal.sealed and end_i >= grid.end else None
         baseline = resolve_baseline(scope, post_dt=post_dt, seal=node_seal)
         if baseline is not None:
-            shorten_rows, gap_rows = _index_rows_at(snaps[baseline.index], odds_snap)
+            shorten_rows, gap_rows = _index_rows_at(snaps[baseline.index], odds_snap, combo_start(scope, baseline.index))
         else:
             shorten_rows, gap_rows = [], []
 

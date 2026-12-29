@@ -1,0 +1,184 @@
+"""Per-horse 連贏 and 位置Q money attached to snapshots for scoring.
+
+Each combination's estimated money is split evenly between its two horses,
+so the field total equals the pool total. Every pool counts at full weight.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import threading
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+from .combo_store import ComboStore, default_combo_dir
+from .models import ComboMoney, OddsSnapshot
+
+COMBO_POOLS = (("qin", "QIN"), ("qpl", "QPL"))
+MAX_ODDS = 999.0
+
+
+def combo_horse_money(odds: Mapping[str, Any] | None, pool_total: float) -> dict[str, float]:
+    weights: dict[str, float] = {}
+    for combo, raw in (odds or {}).items():
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if 1.0 < value < MAX_ODDS and "_" in str(combo):
+            weights[str(combo)] = 1.0 / value
+    total = sum(weights.values())
+    if total <= 0 or pool_total <= 0:
+        return {}
+    out: dict[str, float] = {}
+    for combo, weight in weights.items():
+        half = weight / total * pool_total / 2.0
+        for horse in combo.split("_"):
+            out[horse] = out.get(horse, 0.0) + half
+    return out
+
+
+def combo_money(row: Mapping[str, Any]) -> ComboMoney | None:
+    pools = row.get("pool") or {}
+    money: dict[str, dict[str, float]] = {}
+    totals: dict[str, float] = {}
+    for key, pool in COMBO_POOLS:
+        try:
+            total = float(pools.get(pool) or 0.0)
+        except (TypeError, ValueError):
+            continue
+        horses = combo_horse_money(row.get(key), total)
+        if horses:
+            money[pool] = horses
+            totals[pool] = total
+    if not money:
+        return None
+    return ComboMoney(money=money, pools=totals)
+
+
+def combo_delta(t1: OddsSnapshot, t2: OddsSnapshot) -> tuple[dict[str, float], float]:
+    """Per-horse 連贏+位置Q inflow and the matching pool change."""
+    a, b = t1.combo, t2.combo
+    if a is None or b is None or a is b:
+        return {}, 0.0
+    out: dict[str, float] = {}
+    delta_pool = 0.0
+    for pool, before in a.money.items():
+        after = b.money.get(pool)
+        if not after:
+            continue
+        delta_pool += b.pools[pool] - a.pools[pool]
+        for horse in before.keys() | after.keys():
+            out[horse] = out.get(horse, 0.0) + after.get(horse, 0.0) - before.get(horse, 0.0)
+    return out, delta_pool
+
+
+def combo_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:
+    a, b = t1.combo, t2.combo
+    return a is not None and b is not None and a is not b and a != b
+
+
+def combo_start(snaps: list[OddsSnapshot], start: int = 0) -> OddsSnapshot | None:
+    """First frame at or after ``start`` that carries combo money."""
+    for snap in snaps[start:]:
+        if snap.combo is not None:
+            return snap
+    return None
+
+
+def attach_combos(snaps: list[OddsSnapshot], rows: Mapping[str, ComboMoney]) -> list[OddsSnapshot]:
+    """Attach each frame's combo money, carrying the latest forward over gaps."""
+    if not rows or not snaps:
+        return snaps
+    out: list[OddsSnapshot] = []
+    current: dict[Any, ComboMoney] = {}
+    for snap in snaps:
+        found = rows.get(snap.fetched_at)
+        if found is not None:
+            current[snap.date_id] = found
+        money = current.get(snap.date_id)
+        out.append(snap if money is None else replace(snap, combo=money))
+    return out
+
+
+class ComboMoneyIndex:
+    """Cached per-race combo money read from ``data/combos``."""
+
+    def __init__(self, store_path: str | Path) -> None:
+        self.store = ComboStore(default_combo_dir(store_path))
+        self._lock = threading.Lock()
+        self._cache: dict[tuple[int, int], dict[str, Any]] = {}
+
+    def _add(self, rows: dict[str, ComboMoney], lines: Iterable[str | bytes]) -> None:
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            money = combo_money(row)
+            if money is not None:
+                rows[str(row.get("fetched_at"))] = money
+
+    def rows(self, date_id: int, scene_num: int) -> dict[str, ComboMoney]:
+        path = self.store.path_for(date_id, scene_num)
+        gz = path.with_name(path.name + ".gz")
+        try:
+            gz_stamp = gz.stat().st_mtime_ns
+        except OSError:
+            gz_stamp = None
+        try:
+            st = path.stat()
+            ino, size = st.st_ino, st.st_size
+        except OSError:
+            ino, size = None, 0
+        if gz_stamp is None and ino is None:
+            return {}
+        key = (int(date_id), int(scene_num))
+        with self._lock:
+            entry = self._cache.get(key)
+            if (entry is None or entry["gz"] != gz_stamp or entry["ino"] != ino
+                    or size < entry["offset"]):
+                entry = {"gz": gz_stamp, "ino": ino, "offset": 0, "rows": {}}
+                if gz_stamp is not None:
+                    try:
+                        with gzip.open(gz, "rt", encoding="utf-8") as fh:
+                            self._add(entry["rows"], fh)
+                    except (OSError, EOFError):
+                        pass
+                if len(self._cache) >= 16:
+                    self._cache.pop(next(iter(self._cache)))
+                self._cache[key] = entry
+            if ino is not None and size > entry["offset"]:
+                try:
+                    with path.open("rb") as fh:
+                        fh.seek(entry["offset"])
+                        chunk = fh.read()
+                except OSError:
+                    chunk = b""
+                end = chunk.rfind(b"\n") + 1
+                if end:
+                    rows = dict(entry["rows"])
+                    self._add(rows, chunk[:end].splitlines())
+                    entry["rows"] = rows
+                    entry["offset"] += end
+            return entry["rows"]
+
+    def attach(self, snaps: list[OddsSnapshot]) -> list[OddsSnapshot]:
+        if not snaps or not self.store.directory.is_dir():
+            return snaps
+        scene = snaps[-1].scene_num
+        dates = {int(s.date_id) for s in snaps if s.date_id is not None}
+        if len(dates) == 1:
+            return attach_combos(snaps, self.rows(next(iter(dates)), scene))
+        out: list[OddsSnapshot] = []
+        by_date: dict[Any, list[OddsSnapshot]] = {}
+        for snap in snaps:
+            by_date.setdefault(snap.date_id, []).append(snap)
+        for did, group in by_date.items():
+            out.extend(group if did is None else attach_combos(group, self.rows(int(did), scene)))
+        out.sort(key=lambda s: s.fetched_at)
+        return out

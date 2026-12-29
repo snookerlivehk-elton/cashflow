@@ -13,38 +13,59 @@ from typing import Any, Mapping
 from .attribution import implied_investments
 from .checkpoints import build_cumulative_series
 from .consensus import consensus_from_boards
-from .index_boards import gap_widen_scores, implied_shares, late_candidates
+from .index_boards import full_inflow, late_candidates, score_against_first
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import horse_sort_key, present_horses
 from .seal import SealState
 
-CANDIDATE_VERSION = 1
+CANDIDATE_VERSION = 2
 INTERVAL_WINDOW_SEC = 300
 
 CANDIDATE_DEFS = (
     {"id": "interval_5m", "label_zh": "5 分鐘區間資金"},
     {"id": "consensus_5m", "label_zh": "綜合指數（5 分鐘區間）"},
-    {"id": "pla_catchup_v2", "label_zh": "位置追趕（位置資金增加）"},
+    {"id": "pla_catchup_v2", "label_zh": "位置追趕（全彩池資金增加）"},
     {"id": "rank_points_late", "label_zh": "T-30 後累計名次"},
     {"id": "odds_shorten_late", "label_zh": "T-30 起落飛"},
     {"id": "pla_catchup_late", "label_zh": "T-30 起位置追趕"},
 )
 
 
-def gap_widen_scores_v2(now: OddsSnapshot, first: OddsSnapshot) -> dict[str, float]:
-    """位置追趕 that also needs the horse's own PLA money to grow."""
-    scores = gap_widen_scores(now.win, now.pla, first.win, first.pla)
-    delta_pool = now.pool_pla - first.pool_pla
-    if delta_pool <= 0:
-        return {horse: 0.0 for horse in scores}
-    share0, share1 = implied_shares(first.pla), implied_shares(now.pla)
-    inv0 = implied_investments(first.pla, first.pool_pla)
-    inv1 = implied_investments(now.pla, now.pool_pla)
+def _pool_total(snap: OddsSnapshot, other: OddsSnapshot) -> float:
+    total = snap.pool_win + snap.pool_pla
+    if snap.combo is not None and other.combo is not None:
+        total += sum(v for k, v in snap.combo.pools.items() if k in other.combo.pools)
+    return total
+
+
+def _horse_money(snap: OddsSnapshot, other: OddsSnapshot) -> dict[str, float]:
     out: dict[str, float] = {}
-    for horse, score in scores.items():
-        before, after = share0.get(horse, 0.0), share1.get(horse, 0.0)
-        inflow = (inv1.get(horse, 0.0) - inv0.get(horse, 0.0)) / delta_pool
-        out[horse] = score if score > 0 and after > before and inflow > before else 0.0
+    for odds, pool in ((snap.win, snap.pool_win), (snap.pla, snap.pool_pla)):
+        for horse, money in implied_investments(odds, pool).items():
+            out[horse] = out.get(horse, 0.0) + money
+    if snap.combo is not None and other.combo is not None:
+        for key, horses in snap.combo.money.items():
+            if key in other.combo.money:
+                for horse, money in horses.items():
+                    out[horse] = out.get(horse, 0.0) + money
+    return out
+
+
+def gap_widen_scores_v2(now: OddsSnapshot, first: OddsSnapshot) -> dict[str, float]:
+    """Full inflow for horses whose share of all pools grew."""
+    _ratios, _shorten, scores = score_against_first(now, first)
+    p0, p1 = _pool_total(first, now), _pool_total(now, first)
+    delta_pool = p1 - p0
+    if p0 <= 0 or delta_pool <= 0:
+        return {horse: 0.0 for horse in scores}
+    m0, m1 = _horse_money(first, now), _horse_money(now, first)
+    inflow = full_inflow(first, now)
+    out: dict[str, float] = {}
+    for horse in scores:
+        before = m0.get(horse, 0.0) / p0
+        after = m1.get(horse, 0.0) / p1
+        amount = inflow.get(horse, 0.0)
+        out[horse] = amount if amount > 0 and after > before and amount / delta_pool > before else 0.0
     return out
 
 

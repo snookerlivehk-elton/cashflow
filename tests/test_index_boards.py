@@ -16,6 +16,7 @@ from cashflow.index_boards import (
     SHORTEN_HINT_ZH,
     baseline_snapshot,
     build_index_boards,
+    full_inflow,
     gap_widen_scores,
     implied_shares,
     positive_top6,
@@ -75,7 +76,7 @@ def test_baseline_skips_placeholder_odds_and_small_pools():
     assert payload["first_at"] == "2026-12-23T12:30:00+08:00"
     row = next(r for r in payload["shorten"]["leaderboard"] if r["horse"] == "1")
     assert row["first_odds_win"] == 5.0
-    assert abs(row["score"] - 0.2) < 1e-12
+    assert abs(row["score"] - full_inflow(snaps[3], snaps[4])["1"]) < 1e-6
 
 
 def test_boards_stay_empty_below_pool_threshold():
@@ -128,10 +129,11 @@ def test_shorten_uses_first_frame_not_previous_or_25s_lookback():
     horse2 = next(row for row in payload["shorten"]["leaderboard"] if row["horse"] == "2")
     # 7.0 is back up from 6.0, but still below the first-frame 10.0.
     assert abs(horse1["ratio"] - 0.7) < 1e-12
-    assert abs(horse1["score"] - 0.3) < 1e-12
+    inflow = full_inflow(snaps[0], snaps[-1])
+    assert abs(horse1["score"] - inflow["1"]) < 1e-6
     assert horse1["ratio"] != 7.0 / 6.0
-    # Horse 2 rose versus the first frame, so it is deducted.
-    assert abs(horse2["score"] - (1.0 - 9.0 / 8.0)) < 1e-12
+    # Horse 2 lost money versus the first frame, so it is deducted.
+    assert abs(horse2["score"] - inflow["2"]) < 1e-6
     assert horse2["score"] < 0
     assert payload["shorten"]["top6"] == ["1"]
 
@@ -157,12 +159,12 @@ def test_zero_and_negative_shorten_rows():
     ]
     payload = build_index_boards(snaps)
     rows = payload["shorten"]["leaderboard"]
-    assert [row["horse"] for row in rows] == ["1", "3", "2", "4"]
-    assert rows[0]["rank"] == 1 and rows[0]["score"] > 0
-    assert rows[1]["rank"] == 2 and rows[1]["score"] < 0
-    assert rows[2]["rank"] is None and rows[2]["score"] == 0
-    assert rows[3]["rank"] is None and rows[3]["score"] == 0
+    assert rows[0]["horse"] == "1" and rows[0]["rank"] == 1 and rows[0]["score"] > 0
+    assert all(row["score"] < 0 for row in rows[1:])
     assert payload["shorten"]["top6"] == ["1"]
+    gap = payload["gap_widen"]["leaderboard"]
+    assert [row["horse"] for row in gap] == ["1", "2", "3", "4"]
+    assert all(row["rank"] is None and row["score"] == 0 for row in gap[1:])
 
 
 def test_gap_widen_scores_only_when_gap_expands_and_never_deducts():
@@ -204,16 +206,16 @@ def test_stats_use_frozen_cumulative_scores_and_positive_top6_counts():
     assert sample_indexes(snaps) == [0, 2, 3]
     payload = build_index_boards(snaps)
     stats = {row["horse"]: row for row in payload["shorten"]["stats"]}
-    # Frozen now vs first: horse 1 = 1 - 0.7 = 0.3; horse 2 = 1 - 1.1 = -0.1; horse 3 = 1 - 1.2 = -0.2
-    assert abs(stats["1"]["cum_score"] - 0.3) < 1e-12
-    assert abs(stats["2"]["cum_score"] - (-0.1)) < 1e-12
-    assert abs(stats["3"]["cum_score"] - (-0.2)) < 1e-12
+    inflow = full_inflow(snaps[0], snaps[-1])
+    for horse in ("1", "2", "3"):
+        assert abs(stats[horse]["cum_score"] - inflow[horse]) < 1e-6
     assert stats["1"]["pick_count"] >= 1
     assert payload["shorten"]["top6"] == ["1"]
     board_score = next(row["score"] for row in payload["shorten"]["leaderboard"] if row["horse"] == "1")
     assert abs(stats["1"]["cum_score"] - board_score) < 1e-12
     # Summing the sampled scores would not equal the freeze score.
-    assert abs(stats["1"]["cum_score"] - 0.5) > 1e-6
+    summed = sum(full_inflow(snaps[0], snaps[i])["1"] for i in (2, 3))
+    assert abs(stats["1"]["cum_score"] - summed) > 1
 
 
 def test_pick_counts_use_one_frame_per_time_bucket():
@@ -234,7 +236,7 @@ def test_pick_counts_use_one_frame_per_time_bucket():
     assert payload["shorten"]["scoring_snapshot_count"] == 7
     # Horse 1 is positive only on the 25-second sample, not on the skipped dense frames.
     assert stats["1"]["pick_count"] == 1
-    assert abs(stats["1"]["cum_score"] - 0.2) < 1e-12
+    assert abs(stats["1"]["cum_score"] - full_inflow(snaps[0], snaps[-1])["1"]) < 1e-6
 
 
 def test_zero_cum_score_stats_stay_unranked_at_bottom_even_with_prior_picks():

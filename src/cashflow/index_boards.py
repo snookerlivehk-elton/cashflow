@@ -5,14 +5,10 @@ at the 封盤 anchor. The baseline is the first frame where both WIN and PLA
 pools reach $200,000 and no odds are the 999 placeholder.
 
 Scoring:
-- 落飛指數: ratio = now WIN / baseline WIN. Board score = 1 - ratio.
-  Only a lower WIN than the baseline earns a positive score. Equal to
-  the baseline scores 0 and is not ranked. Higher than the baseline
-  keeps a negative score. An intermediate rebound still counts as shortened
-  when now is still below the baseline.
-- 位置追趕指數: gap = PLA share − WIN share. Score only when the gap from
-  the baseline to now has widened. Unchanged or narrowed scores 0, with
-  no deduction and no place on the positive board.
+- Both boards score each horse's full estimated inflow from the baseline:
+  ΔWIN + ΔPLA, plus Δ連贏 + Δ位置Q when combination odds are stored.
+- 落飛指數 keeps negative inflow as a negative score.
+- 位置追趕指數 treats zero or negative inflow as 0.
 
 These boards are reference only. They do not replace the latest-interval
 rank, and they do not change sudden-inflow thresholds, the PLA weight, or
@@ -23,9 +19,11 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from .attribution import attribute_pla_delta, attribute_win_delta
+from .combo_inflow import combo_delta, combo_start
 from .leaderboard import DISCLAIMER, race_state_for
 from .models import OddsSnapshot
-from .ranking import field_horses_from_snapshots, horse_sort_key
+from .ranking import combined_amount, field_horses_from_snapshots, horse_sort_key
 from .sampling import (
     BASELINE_MIN_POOL,
     BASELINE_PENDING_ZH,
@@ -48,15 +46,16 @@ BASELINE_HINT_ZH = (
     "未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。"
 )
 
+ALL_POOL_ZH = "全彩池流入＝ΔWIN＋ΔPLA，有組合賠率時再加連贏和位置Q 流入，各彩池都按全額計算。"
+
 SHORTEN_HINT_ZH = (
     "參考用，不取代區間資金指數。"
     + BASELINE_HINT_ZH
     + "從基準累計到當下，封盤後凍結在封盤節點。"
-    "比值＝現在獨贏／基準獨贏。只留兩幀獨贏都大於 1 且小於 999 的馬。"
-    "分數＝1－比值。現在獨贏低於基準（落飛）才得正分，落飛越多分越高。"
-    "等於基準得 0 分，不入正分榜，可列在表底，不給名次。"
-    "高於基準（回飛）按幅度扣分，分數為負。"
-    "中間某一段回飛，只要現在仍低於基準，累計仍算落飛。"
+    + ALL_POOL_ZH
+    + "分數＝該馬由基準到現在的全彩池流入。只留兩幀獨贏都大於 1 且小於 999 的馬。"
+    "流入為正才得正分，流入為負時分數為負。0 分不入正分榜，可列在表底，不給名次。"
+    "比值＝現在獨贏／基準獨贏，只供參考。"
     "排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。"
     "統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。"
     "正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。"
@@ -67,10 +66,9 @@ GAP_HINT_ZH = (
     "參考用，不取代區間資金指數。"
     + BASELINE_HINT_ZH
     + "從基準累計到當下，封盤後凍結在封盤節點。"
-    "兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 或達到 999 的不進占比。"
-    "累計差距＝位置占比－獨贏占比。"
-    "分數只在累計差距比基準擴大時給出，等於擴大的幅度。"
-    "不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。"
+    + ALL_POOL_ZH
+    + "分數＝該馬由基準到現在的全彩池流入。只留兩幀獨贏和位置都大於 1 且小於 999 的馬。"
+    "流入為零或負數都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。"
     "排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。"
     "統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。"
     "正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。"
@@ -310,12 +308,33 @@ def _stats_rows(
     return scored_rows + zero_rows
 
 
-def _score_against_first(
-    now: OddsSnapshot, first: OddsSnapshot
+def full_inflow(first: OddsSnapshot, now: OddsSnapshot, combo_from: OddsSnapshot | None = None) -> dict[str, float]:
+    """Each horse's full estimated inflow across every available pool."""
+    win_d = attribute_win_delta(first, now, skip_unchanged=False)
+    pla_d = attribute_pla_delta(first, now, skip_unchanged=False)
+    win_by = {h.horse: h.delta_investment_est for h in (win_d.horses if win_d else [])}
+    pla_by = {h.horse: h.delta_investment_est for h in (pla_d.horses if pla_d else [])}
+    begin = first
+    if first.combo is None and combo_from is not None and combo_from.fetched_at <= now.fetched_at:
+        begin = combo_from
+    combo_by, _ = combo_delta(begin, now)
+    return {
+        horse: combined_amount(win_by.get(horse, 0.0), pla_by.get(horse, 0.0),
+                               delta_combo=combo_by.get(horse, 0.0))
+        for horse in win_by.keys() | pla_by.keys()
+    }
+
+
+def score_against_first(
+    now: OddsSnapshot, first: OddsSnapshot, combo_from: OddsSnapshot | None = None
 ) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
     ratios = shorten_ratios(now.win, first.win)
-    shorten = shorten_scores(ratios)
-    gap = gap_widen_scores(now.win, now.pla, first.win, first.pla)
+    inflow = full_inflow(first, now, combo_from)
+    shorten = {horse: inflow.get(horse, 0.0) for horse in ratios}
+    gap = {
+        horse: max(inflow.get(horse, 0.0), 0.0)
+        for horse in gap_widen_scores(now.win, now.pla, first.win, first.pla)
+    }
     return ratios, shorten, gap
 
 
@@ -333,7 +352,7 @@ def late_candidates(snaps: list[OddsSnapshot], post_dt) -> dict[str, Any]:
     if start is None:
         return {"odds_shorten_late": [], "pla_catchup_late": []}
     first, now = snaps[start], snaps[-1]
-    _ratios, shorten, gap = _score_against_first(now, first)
+    _ratios, shorten, gap = score_against_first(now, first, combo_start(snaps, start))
 
     def rows(scores: dict[str, float]) -> list[dict[str, Any]]:
         return [
@@ -357,6 +376,7 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
     grid = sample_grid(all_snaps, seal=seal)
     first = None if grid.start is None else snaps[grid.start]
     now = snaps[-1] if snaps else None
+    combo_from = None if grid.start is None else combo_start(snaps, grid.start)
 
     if now is None or first is None:
         reason = "尚無快照" if now is None else BASELINE_PENDING_ZH
@@ -375,7 +395,7 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
         shorten_scores_now: dict[str, float] = {}
         gap_scores_now: dict[str, float] = {}
     else:
-        ratios, shorten_scores_now, gap_scores_now = _score_against_first(now, first)
+        ratios, shorten_scores_now, gap_scores_now = score_against_first(now, first, combo_from)
         shorten_ranked = rank_by_score(shorten_scores_now)
         gap_ranked = rank_by_score(gap_scores_now)
         shorten_board = {
@@ -424,8 +444,8 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
     gap_scored = 0
     if first is not None:
         for idx in sampled:
-            _ratios, shorten_scores_i, gap_scores_i = _score_against_first(
-                snaps[idx], first
+            _ratios, shorten_scores_i, gap_scores_i = score_against_first(
+                snaps[idx], first, combo_from
             )
             if shorten_scores_i:
                 shorten_scored += 1

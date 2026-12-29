@@ -8,6 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from .combo_inflow import ComboMoneyIndex
 from .models import OddsSnapshot
 from .race_date import near_post_race_date, recorded_race_date
 from .seal import is_legacy_tail, is_post_signal, mark_recording_ended, resolve_seal
@@ -36,6 +37,7 @@ class JsonlSnapshotStore:
         self._mtime_ns: int | None = None
         self._first_post: dict[tuple[int, int], str] = {}
         self._finished: dict[int, tuple[int, set[int]]] = {}
+        self.combos = ComboMoneyIndex(self.path)
 
     def append(self, snapshot: OddsSnapshot) -> None:
         with self._lock:
@@ -75,7 +77,7 @@ class JsonlSnapshotStore:
         if date_id is not None:
             snaps = [s for s in snaps if s.date_id == date_id]
         snaps.sort(key=lambda s: s.fetched_at)
-        return self.with_ended_recordings(snaps)
+        return self.combos.attach(self.with_ended_recordings(snaps))
 
     def with_ended_recordings(self, snaps: list[OddsSnapshot]) -> list[OddsSnapshot]:
         """Confirm old recordings that stopped before 90 quiet seconds were stored."""
