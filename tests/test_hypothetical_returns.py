@@ -370,3 +370,219 @@ def test_date_range_keeps_period_cumulative_rate(tmp_path):
     assert period["return_rate"] == period["net"] / period["cost"]
     # The second day missed, so its cost stays in the period total.
     assert period["cost"] > first["cost"]
+
+
+def _day_snap(
+    date_id: int,
+    scene: int,
+    ts: str,
+    *,
+    sealed: bool,
+    pool_win: float,
+    win: dict,
+):
+    return OddsSnapshot(
+        fetched_at=ts,
+        date_id=date_id,
+        scene_num=scene,
+        win=win,
+        pla={h: max(1.2, v / 2) for h, v in win.items()},
+        pool={"WIN": pool_win, "PLA": pool_win * 0.6},
+        lifecycle="SEALED" if sealed else "LATE",
+        scene_status=5 if sealed else 1,
+    )
+
+
+def _official_race(scene: int, horse: str, amount: float) -> dict:
+    return {
+        "scene_num": scene,
+        "finish": [{"place": 1, "horse": horse}],
+        "payouts": {"WIN": [{"combo": horse, "amount": amount}]},
+        "settled": True,
+    }
+
+
+def _seed_two_sealed_races(store: JsonlSnapshotStore, date_id: int) -> None:
+    win_a = {"1": 5.0, "2": 6.0, "3": 8.0}
+    win_b = {"1": 4.2, "2": 6.1, "3": 8.2}
+    for scene in (1, 2):
+        store.append(
+            _day_snap(
+                date_id,
+                scene,
+                "2026-12-26T12:00:00+08:00",
+                sealed=False,
+                pool_win=1000,
+                win=win_a,
+            )
+        )
+        store.append(
+            _day_snap(
+                date_id,
+                scene,
+                "2026-12-26T12:00:20+08:00",
+                sealed=False,
+                pool_win=1800,
+                win=win_b,
+            )
+        )
+        store.append(
+            _day_snap(
+                date_id,
+                scene,
+                "2026-12-26T12:30:00+08:00",
+                sealed=True,
+                pool_win=1800,
+                win=win_b,
+            )
+        )
+
+
+def test_partial_stored_results_refetch_and_settle_new_races(tmp_path, monkeypatch):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    _seed_two_sealed_races(store, 574)
+    results = ResultStore(tmp_path / "results")
+    returns = ReturnStore(tmp_path / "returns")
+    results.save(
+        574,
+        {
+            "date_id": 574,
+            "race_date": "2026-12-26",
+            "venue_zh": "沙田",
+            "status": "ok",
+            "fetched_at": "2026-12-26T13:04:01+08:00",
+            "races": {"1": _official_race(1, "1", 40.0)},
+        },
+    )
+    first = evaluate_hypothetical_returns(
+        store, results, returns, pool="WIN", date_id=574, fetch=False
+    )
+    assert first["n_unsettled"] == 1
+    race1_before = returns.load(574)["races"]["1"]
+    assert race1_before["status"] == "settled"
+
+    calls: list[object] = []
+
+    def fake_fetch(race_date):
+        calls.append(race_date)
+        return {
+            "race_date": "2026-12-26",
+            "venue_zh": "沙田",
+            "source_url": "https://example.test/resultsall",
+            "fetched_at": "2026-12-26T18:00:00+08:00",
+            "races": {
+                "1": _official_race(1, "1", 40.0),
+                "2": _official_race(2, "2", 55.0),
+            },
+            "race_count": 2,
+        }
+
+    monkeypatch.setattr(
+        "cashflow.hypothetical_returns.fetch_and_parse_meeting", fake_fetch
+    )
+    payload = evaluate_hypothetical_returns(
+        store, results, returns, pool="WIN", date_id=574, fetch=True
+    )
+    assert calls
+    stored_results = results.load(574)
+    assert stored_results is not None
+    assert set(stored_results["races"]) == {"1", "2"}
+    assert payload["n_unsettled"] == 0
+    latest = next(row for row in payload["rows"] if row["board"] == "latest_interval")
+    assert latest["n_races"] == 2
+    stored_returns = returns.load(574)
+    assert stored_returns["races"]["1"]["status"] == "settled"
+    assert stored_returns["races"]["2"]["status"] == "settled"
+    assert stored_returns["races"]["1"]["settled_at"] == race1_before["settled_at"]
+    assert stored_returns["races"]["1"]["boards"] == race1_before["boards"]
+
+
+def test_complete_stored_results_do_not_refetch(tmp_path, monkeypatch):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    _seed_two_sealed_races(store, 574)
+    results = ResultStore(tmp_path / "results")
+    returns = ReturnStore(tmp_path / "returns")
+    results.save(
+        574,
+        {
+            "date_id": 574,
+            "race_date": "2026-12-26",
+            "venue_zh": "沙田",
+            "status": "ok",
+            "fetched_at": "2026-12-26T18:00:00+08:00",
+            "races": {
+                "1": _official_race(1, "1", 40.0),
+                "2": _official_race(2, "2", 55.0),
+            },
+        },
+    )
+
+    def boom(race_date):
+        raise AssertionError(f"complete stored results must not refetch ({race_date})")
+
+    monkeypatch.setattr(
+        "cashflow.hypothetical_returns.fetch_and_parse_meeting", boom
+    )
+    payload = evaluate_hypothetical_returns(
+        store, results, returns, pool="WIN", date_id=574, fetch=True
+    )
+    assert payload["n_unsettled"] == 0
+    latest = next(row for row in payload["rows"] if row["board"] == "latest_interval")
+    assert latest["n_races"] == 2
+    stored_results = results.load(574)
+    assert stored_results is not None
+    assert stored_results["fetched_at"] == "2026-12-26T18:00:00+08:00"
+
+
+def test_force_refetches_complete_stored_results(tmp_path, monkeypatch):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    _seed_two_sealed_races(store, 574)
+    results = ResultStore(tmp_path / "results")
+    returns = ReturnStore(tmp_path / "returns")
+    results.save(
+        574,
+        {
+            "date_id": 574,
+            "race_date": "2026-12-26",
+            "venue_zh": "沙田",
+            "status": "ok",
+            "fetched_at": "2026-12-26T18:00:00+08:00",
+            "races": {
+                "1": _official_race(1, "1", 40.0),
+                "2": _official_race(2, "2", 55.0),
+            },
+        },
+    )
+    calls: list[object] = []
+
+    def fake_fetch(race_date):
+        calls.append(race_date)
+        return {
+            "race_date": "2026-12-26",
+            "venue_zh": "沙田",
+            "source_url": "https://example.test/resultsall",
+            "fetched_at": "2026-12-26T19:00:00+08:00",
+            "races": {
+                "1": _official_race(1, "1", 40.0),
+                "2": _official_race(2, "2", 55.0),
+            },
+            "race_count": 2,
+        }
+
+    monkeypatch.setattr(
+        "cashflow.hypothetical_returns.fetch_and_parse_meeting", fake_fetch
+    )
+    payload = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_id=574,
+        fetch=True,
+        force_fetch=True,
+    )
+    assert calls
+    assert payload["n_unsettled"] == 0
+    stored_results = results.load(574)
+    assert stored_results is not None
+    assert stored_results["fetched_at"] == "2026-12-26T19:00:00+08:00"
