@@ -504,7 +504,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">最新一幀相對上一幀的 ΔWIN＋ΔPLA 排名 · 封盤後只留封盤前最後一個間隔 · 節點回放仍從 T-30 到封盤</p>
+      <p class="sub">最近一次有變動的間隔的 ΔWIN＋ΔPLA 排名 · 池子和賠率都沒變時保留上一輪排序 · 封盤後只留封盤前最後一個有變動的間隔 · 節點回放仍從 T-30 到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -522,7 +522,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="flags" id="flags"></div>
     <section class="panel" id="intervalTopPanel">
       <h2>區間資金指數</h2>
-      <p class="hint">每一幀新快照都按上一幀到這一幀的 ΔWIN＋ΔPLA 重排。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個間隔，不加總。</p>
+      <p class="hint">按最近一次獨贏池、位置池或賠率有變動的相鄰幀排名。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
