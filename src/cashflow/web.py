@@ -614,7 +614,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <section class="view" id="view-history" hidden>
     <p class="hint" id="histHint">保留約 15 個賽馬日的曲線與數字</p>
     <section class="panel" id="histReturnsPanel">
-      <h2>假設投注回報</h2>
+      <h2>模擬投注回報</h2>
       <p class="hint" id="histReturnsHint">獨立歷史列表，不寫進即時排行。可揀選日期期間。結果以該期間的累計回報和累計回報率為主。累計回報率＝期間內淨回報合計／成本合計。未中成本照扣，可以是負數。落注名單用該場封盤時凍結的排名。取不到的場次標成未結算。歷史列表讀已存結算。</p>
       <div class="returns-tools">
         <label>彩池
@@ -647,7 +647,7 @@ PAGE_HTML = """<!DOCTYPE html>
         </label>
       </div>
       <div class="meta" id="histReturnsMeta"></div>
-      <div id="histReturnsBoard"><p class="empty">載入假設投注回報…</p></div>
+      <div id="histReturnsBoard"><p class="empty">載入模擬投注回報…</p></div>
       <div id="histReturnsUnsettled"></div>
     </section>
     <div class="day-nav" id="dayNav"></div>
@@ -724,7 +724,7 @@ PAGE_HTML = """<!DOCTYPE html>
   </section>
 
   <section class="view" id="view-stats" hidden>
-    <p class="hint" id="statsHint">總覽同時列出綜合指數和各指數的臨場前 6 名馬號和即時名次變動，以及假設投注回報。順序是綜合指數、區間資金指數、賠率縮短指數、位置追趕指數、累計名次指數、突發流入指數。詳細分數和檢查點表留在分頁。綜合指數權重：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。名次分第 1 名 6 分到第 6 名 1 分。封盤後節點鎖定。</p>
+    <p class="hint" id="statsHint">總覽同時列出綜合指數和各指數的臨場前 6 名馬號和即時名次變動，以及模擬投注回報。順序是綜合指數、區間資金指數、賠率縮短指數、位置追趕指數、累計名次指數、突發流入指數。詳細分數和檢查點表留在分頁。綜合指數權重：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。名次分第 1 名 6 分到第 6 名 1 分。封盤後節點鎖定。</p>
     <div class="day-nav" id="statsDayNav"></div>
     <div class="scene-nav" id="statsSceneNav" aria-label="統計場次"></div>
     <div class="meta" id="statsMeta"></div>
@@ -742,7 +742,7 @@ PAGE_HTML = """<!DOCTYPE html>
       <div id="statsBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="statsReturnsPanel">
-      <h2>假設投注回報</h2>
+      <h2>模擬投注回報</h2>
       <p class="hint" id="statsReturnsHint">可選每個檢查點。封盤回報仍用原本的封盤凍結排名，另外保存。未封盤或節點尚未固定的場次不結算。正分榜只取正分馬。綜合指數也列入可選回報。</p>
       <div class="returns-tools">
         <label>彩池
@@ -769,7 +769,7 @@ PAGE_HTML = """<!DOCTYPE html>
         </label>
       </div>
       <div class="meta" id="statsReturnsMeta"></div>
-      <div id="statsReturnsBoard"><p class="empty">載入假設投注回報…</p></div>
+      <div id="statsReturnsBoard"><p class="empty">載入模擬投注回報…</p></div>
       <div id="statsReturnsUnsettled"></div>
     </section>
   </section>
@@ -2440,7 +2440,7 @@ function renderHypotheticalReturns(data) {
   const unsettledBox = $('histReturnsUnsettled');
   if (!board) return;
   if (!data) {
-    board.innerHTML = '<p class="empty">尚無假設投注回報</p>';
+    board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
     if (meta) meta.innerHTML = '';
     if (unsettledBox) unsettledBox.innerHTML = '';
     return;
@@ -2475,7 +2475,7 @@ function renderHypotheticalReturns(data) {
   if (meta) meta.innerHTML = bits.join('');
   const rows = data.rows || [];
   if (!rows.length) {
-    board.innerHTML = '<p class="empty">尚無假設投注回報</p>';
+    board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
   } else {
     let html = '<table><thead><tr>'
       + '<th>榜</th><th>累計回報</th><th>累計回報率</th>'
@@ -2522,7 +2522,7 @@ async function loadHypotheticalReturns() {
     url += '&checkpoint=' + encodeURIComponent(state.histReturnsCheckpoint);
   }
   if ($('histReturnsBoard')) {
-    $('histReturnsBoard').innerHTML = '<p class="empty">載入假設投注回報…</p>';
+    $('histReturnsBoard').innerHTML = '<p class="empty">載入模擬投注回報…</p>';
   }
   try {
     const res = await fetch(url);
@@ -2533,7 +2533,7 @@ async function loadHypotheticalReturns() {
   } catch (e) {
     if (seq !== state.histReturnsSeq) return;
     if ($('histReturnsBoard')) {
-      $('histReturnsBoard').innerHTML = '<p class="empty">假設投注回報載入失敗：'
+      $('histReturnsBoard').innerHTML = '<p class="empty">模擬投注回報載入失敗：'
         + (e.message || e) + '</p>';
     }
   }
@@ -2958,7 +2958,7 @@ function renderStatsReturns(data) {
   const unsettledBox = $('statsReturnsUnsettled');
   if (!board) return;
   if (!data) {
-    board.innerHTML = '<p class="empty">尚無假設投注回報</p>';
+    board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
     if (meta) meta.innerHTML = '';
     if (unsettledBox) unsettledBox.innerHTML = '';
     return;
@@ -2971,7 +2971,7 @@ function renderStatsReturns(data) {
   }
   const rows = data.rows || [];
   if (!rows.length) {
-    board.innerHTML = '<p class="empty">尚無假設投注回報</p>';
+    board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
   } else {
     let html = '<table><thead><tr>'
       + '<th>榜</th><th>累計回報</th><th>累計回報率</th>'
@@ -3025,7 +3025,7 @@ async function loadStatsReturns() {
     url += '&checkpoint=' + encodeURIComponent(checkpoint);
   }
   if ($('statsReturnsBoard')) {
-    $('statsReturnsBoard').innerHTML = '<p class="empty">載入假設投注回報…</p>';
+    $('statsReturnsBoard').innerHTML = '<p class="empty">載入模擬投注回報…</p>';
   }
   try {
     const res = await fetch(url);
@@ -3037,7 +3037,7 @@ async function loadStatsReturns() {
   } catch (e) {
     if (!statsReturnsSelectionMatches(dateId, pool, checkpoint, seq)) return;
     if ($('statsReturnsBoard')) {
-      $('statsReturnsBoard').innerHTML = '<p class="empty">假設投注回報載入失敗：'
+      $('statsReturnsBoard').innerHTML = '<p class="empty">模擬投注回報載入失敗：'
         + (e.message || e) + '</p>';
     }
   }
@@ -3120,7 +3120,7 @@ async function loadStatsPage() {
         if ($('statsOverview')) $('statsOverview').innerHTML = '<p class="empty">載入中…</p>';
         if ($('statsOverviewMeta')) $('statsOverviewMeta').textContent = '';
         if ($('statsReturnsBoard')) {
-          $('statsReturnsBoard').innerHTML = '<p class="empty">載入假設投注回報…</p>';
+          $('statsReturnsBoard').innerHTML = '<p class="empty">載入模擬投注回報…</p>';
         }
         if ($('statsReturnsMeta')) $('statsReturnsMeta').innerHTML = '';
         if ($('statsReturnsUnsettled')) $('statsReturnsUnsettled').innerHTML = '';

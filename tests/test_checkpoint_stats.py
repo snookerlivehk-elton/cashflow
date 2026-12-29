@@ -204,6 +204,9 @@ def test_checkpoint_returns_do_not_overwrite_sealed_returns(tmp_path):
         checkpoints=checkpoints,
     )
     assert checkpoint["source"] == "stored_checkpoint_returns"
+    assert "模擬投注回報" in checkpoint["hint_zh"]
+    assert "假設投注" not in checkpoint["hint_zh"]
+    assert "封盤" in checkpoint["hint_zh"]
     assert {row["board_zh"] for row in checkpoint["rows"]} == {
         "區間資金指數",
         "累計名次指數",
