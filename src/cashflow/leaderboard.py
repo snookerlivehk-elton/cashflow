@@ -213,6 +213,37 @@ def _snapshot_pair_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:
     return t1.win != t2.win or t1.pla != t2.pla
 
 
+def _live_rank_end_index(snaps: list[OddsSnapshot]) -> int:
+    """Last snapshot index the live rank may use. Seal stops at the first sealed frame."""
+    sealed = looks_sealed(snaps) or snaps[-1].lifecycle in {"SEALED", "CLOSED"}
+    end_i = len(snaps) - 1
+    if sealed:
+        for i, snap in enumerate(snaps):
+            if snap.lifecycle in {"SEALED", "CLOSED"}:
+                return i
+    return end_i
+
+
+def live_changed_pairs(
+    snapshots: list[OddsSnapshot],
+    *,
+    limit: int | None = None,
+) -> list[tuple[OddsSnapshot, OddsSnapshot]]:
+    """Adjacent pairs whose WIN pool, PLA pool, or odds changed, oldest first."""
+    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    if len(snaps) < 2:
+        return []
+    end_i = _live_rank_end_index(snaps)
+    pairs: list[tuple[OddsSnapshot, OddsSnapshot]] = []
+    for i in range(end_i, 0, -1):
+        if _snapshot_pair_changed(snaps[i - 1], snaps[i]):
+            pairs.append((snaps[i - 1], snaps[i]))
+            if limit is not None and len(pairs) >= limit:
+                break
+    pairs.reverse()
+    return pairs
+
+
 def live_interval_pair(
     snapshots: list[OddsSnapshot],
 ) -> tuple[OddsSnapshot, OddsSnapshot] | None:
@@ -225,20 +256,8 @@ def live_interval_pair(
     confirmed only after stagnant frames, so later confirmation frames
     are not used. Returns None when no interval has changed yet.
     """
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
-    if len(snaps) < 2:
-        return None
-    sealed = looks_sealed(snaps) or snaps[-1].lifecycle in {"SEALED", "CLOSED"}
-    end_i = len(snaps) - 1
-    if sealed:
-        for i, snap in enumerate(snaps):
-            if snap.lifecycle in {"SEALED", "CLOSED"}:
-                end_i = i
-                break
-    for i in range(end_i, 0, -1):
-        if _snapshot_pair_changed(snaps[i - 1], snaps[i]):
-            return snaps[i - 1], snaps[i]
-    return None
+    pairs = live_changed_pairs(snapshots, limit=1)
+    return pairs[-1] if pairs else None
 
 
 def build_live_leaderboard(
@@ -276,6 +295,200 @@ def build_live_leaderboard(
     board.race_state = state
     board.message = message
     return board
+
+
+def _board_for_pair(
+    snapshots: list[OddsSnapshot],
+    t1: OddsSnapshot,
+    t2: OddsSnapshot,
+    *,
+    min_abs_delta_i: float,
+    min_delta_p: float,
+    top_n: int | None,
+    pla_weight: float,
+) -> Leaderboard | None:
+    win_delta = attribute_win_delta(t1, t2, skip_unchanged=False)
+    pla_delta = attribute_pla_delta(t1, t2, skip_unchanged=False)
+    if win_delta is None:
+        return None
+    return build_leaderboard_from_delta(
+        win_delta,
+        pla_delta=pla_delta,
+        min_abs_delta_i=min_abs_delta_i,
+        min_delta_p=min_delta_p,
+        top_n=top_n,
+        pla_weight=pla_weight,
+        field_horses=field_horses_from_snapshots(snapshots),
+    )
+
+
+def _apply_live_race_state(board: Leaderboard, snapshots: list[OddsSnapshot]) -> Leaderboard:
+    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    life = snaps[-1].lifecycle
+    if looks_sealed(snaps) and life != "CLOSED":
+        life = "SEALED"
+    state, message = race_state_for(life, snaps)
+    board.lifecycle = life
+    board.race_state = state
+    board.message = message
+    return board
+
+
+def build_two_interval_leaderboard(
+    snapshots: list[OddsSnapshot],
+    *,
+    min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
+    min_delta_p: float = DEFAULT_MIN_DELTA_P,
+    top_n: int | None = None,
+    pla_weight: float = PLA_SCORE_WEIGHT,
+) -> Leaderboard | None:
+    """Live comparison board: sum the latest two changed intervals.
+
+    After 封盤 this returns the same last-interval board as the live rank,
+    so the sealed result stays on the current freeze rule.
+    """
+    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    if len(snaps) < 2:
+        return None
+    sealed = looks_sealed(snaps) or snaps[-1].lifecycle in {"SEALED", "CLOSED"}
+    if sealed:
+        return build_live_leaderboard(
+            snaps,
+            min_abs_delta_i=min_abs_delta_i,
+            min_delta_p=min_delta_p,
+            top_n=top_n,
+            pla_weight=pla_weight,
+        )
+    pairs = live_changed_pairs(snaps, limit=2)
+    if not pairs:
+        return None
+    if len(pairs) == 1:
+        return build_live_leaderboard(
+            snaps,
+            min_abs_delta_i=min_abs_delta_i,
+            min_delta_p=min_delta_p,
+            top_n=top_n,
+            pla_weight=pla_weight,
+        )
+
+    boards = []
+    for t1, t2 in pairs:
+        board = _board_for_pair(
+            snaps,
+            t1,
+            t2,
+            min_abs_delta_i=min_abs_delta_i,
+            min_delta_p=min_delta_p,
+            top_n=None,
+            pla_weight=pla_weight,
+        )
+        if board is None:
+            return build_live_leaderboard(
+                snaps,
+                min_abs_delta_i=min_abs_delta_i,
+                min_delta_p=min_delta_p,
+                top_n=top_n,
+                pla_weight=pla_weight,
+            )
+        boards.append(board)
+
+    first, second = boards
+    by_horse: dict[str, dict[str, float | None]] = {}
+    for board in boards:
+        for entry in board.leaderboard:
+            slot = by_horse.setdefault(
+                entry.horse,
+                {"delta_win": 0.0, "delta_pla": 0.0, "combined": 0.0, "seen": 0.0},
+            )
+            if entry.delta_investment_est is None:
+                continue
+            slot["seen"] = 1.0
+            slot["combined"] = float(slot["combined"] or 0.0) + float(entry.delta_investment_est)
+            slot["delta_win"] = float(slot["delta_win"] or 0.0) + float(entry.delta_win or 0.0)
+            slot["delta_pla"] = float(slot["delta_pla"] or 0.0) + float(entry.delta_pla or 0.0)
+
+    odds_t1 = {e.horse: e.odds_t1 for e in first.leaderboard}
+    odds_t2 = {e.horse: e.odds_t2 for e in second.leaderboard}
+    delta_pool_win = float(first.delta_pool_win or 0.0) + float(second.delta_pool_win or 0.0)
+    delta_pool_pla = float(first.delta_pool_pla or 0.0) + float(second.delta_pool_pla or 0.0)
+    delta_pool = delta_pool_win + pla_weight * delta_pool_pla
+    duration = span_seconds(first.window.get("t1"), second.window.get("t2"), fallback=5.0)
+    flags: list[str] = []
+    for flag in list(first.flags) + list(second.flags):
+        if flag not in flags:
+            flags.append(flag)
+    if abs(delta_pool) < min_delta_p and abs(delta_pool_win) < min_delta_p:
+        if "small_delta_pool" not in flags:
+            flags.append("small_delta_pool")
+
+    horses = list(field_horses_from_snapshots(snaps))
+    for horse in sorted(by_horse, key=horse_sort_key):
+        if horse not in horses:
+            horses.append(horse)
+
+    scored = []
+    life = snaps[-1].lifecycle
+    for horse in horses:
+        slot = by_horse.get(horse)
+        combined = None if slot is None or not slot["seen"] else float(slot["combined"] or 0.0)
+        dw = None if combined is None else float(slot["delta_win"] or 0.0)
+        dp = None if combined is None else float(slot["delta_pla"] or 0.0)
+        share = (
+            (combined / delta_pool)
+            if combined is not None and abs(delta_pool) >= 1e-9
+            else None
+        )
+        sig = None
+        if combined is not None:
+            sig = score_horse(
+                delta_i=combined,
+                share=share,
+                odds_t1=odds_t1.get(horse),
+                odds_t2=odds_t2.get(horse),
+                lifecycle=life,
+                duration_sec=duration,
+                board_flags=flags,
+            )
+        scored.append((horse, combined, dw, dp, share, sig))
+
+    scored.sort(key=lambda x: ranking_sort_key(x[0], x[1]))
+    rows: list[LeaderboardEntry] = []
+    for i, (horse, combined, dw, dp, share, sig) in enumerate(clip_ranked(scored, top_n), start=1):
+        rows.append(
+            LeaderboardEntry(
+                rank=i,
+                horse=horse,
+                delta_investment_est=combined,
+                share_of_delta_pool=share,
+                odds_t1=odds_t1.get(horse),
+                odds_t2=odds_t2.get(horse),
+                confidence=sig.confidence if sig else "ok",
+                rate_per_sec=(None if combined is None else combined / max(duration, 1.0)),
+                odds_change_pct=sig.odds_change_pct if sig else None,
+                shortened=bool(sig.shortened) if sig else False,
+                score=combined,
+                delta_win=dw,
+                delta_pla=dp,
+            )
+        )
+
+    board = Leaderboard(
+        scene_num=second.scene_num,
+        lifecycle=life,
+        window={
+            "t1": first.window.get("t1") or "",
+            "t2": second.window.get("t2") or "",
+            "kind": "two_interval",
+        },
+        pool="WIN+PLA",
+        delta_pool=delta_pool,
+        leaderboard=rows,
+        flags=flags,
+        disclaimer=DISCLAIMER,
+        delta_pool_win=delta_pool_win,
+        delta_pool_pla=delta_pool_pla,
+    )
+    return _apply_live_race_state(board, snaps)
 
 
 def build_rolling_leaderboard(

@@ -46,10 +46,11 @@ Open `http://127.0.0.1:8080/`.
 Window + refresh show as read-only status; cadence follows server lifecycle (`REFRESH_MODE` / `?refresh=` / `?window=` still work).  
 Advanced overrides (window / refresh / reload) live under **運維 → 進階覆寫**.  
 **Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
+**Two-interval compare:** Live 臨場 shows 兩段區間資金指數 on the right of 區間資金指數. While the race is open, the right board sums the latest two changed adjacent intervals. After 封盤 both boards freeze on the last changed interval before seal. Stats, consensus, and `/api/v1/picks?board=latest_interval` still use the single-interval board.  
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
-Live board copy: **區間資金指數** is the ΔWIN+ΔPLA of the latest adjacent snapshot interval that changed; **檢查點區間資金／排名** is each T-N / 封盤 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
+Live board copy: **區間資金指數** is the ΔWIN+ΔPLA of the latest adjacent snapshot interval that changed; **兩段區間資金指數** sums the latest two changed intervals while open; **檢查點區間資金／排名** is each T-N / 封盤 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
