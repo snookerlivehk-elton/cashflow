@@ -196,6 +196,7 @@ def history_days_payload(
         by_scene.setdefault(key, []).append(snap)
     for key, snaps in by_scene.items():
         snaps.sort(key=lambda s: s.fetched_at)
+        snaps = store.with_ended_recordings(snaps)
         seal = resolve_seal(snaps)
         counts[key]["lifecycle"] = effective_lifecycle(snaps, seal)
         if seal.sealed:

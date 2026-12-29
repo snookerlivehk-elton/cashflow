@@ -151,3 +151,32 @@ def test_poller_tracks_quiet_time_restores_and_writes_final_frame(tmp_path, monk
     assert poll(restarted, 200) == []
     state = resolve_seal(restarted.store.load_scene(1))
     assert state.sealed and state.anchor_at == final[0].fetched_at
+
+
+def test_finished_legacy_recording_seals_at_last_change(tmp_path):
+    import json
+    from dataclasses import replace
+
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    snaps = [_snap(0, win=900_000), *_quiet(10, 30, 10, life="SEALED")]
+    store.extend(snaps)
+    assert resolve_seal(store.load_scene(1, date_id=575)).sealed is False
+
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "575.json").write_text(
+        json.dumps({"races": {"1": {"finish": [{"place": 1, "horse": "1"}]}}}), encoding="utf-8"
+    )
+    state = resolve_seal(store.load_scene(1, date_id=575))
+    assert state.sealed is True and state.anchor_index == 1
+
+    store.append(replace(_snap(40, life="SEALED"), raw_meta={"quiet_sec": 30.0}))
+    assert resolve_seal(store.load_scene(1, date_id=575)).sealed is False
+
+
+def test_legacy_recording_ends_when_next_race_starts(tmp_path):
+    from dataclasses import replace
+
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    store.extend([_snap(0, win=900_000), *_quiet(10, 30, 10, life="SEALED")])
+    store.append(replace(_snap(1800), scene_num=2))
+    assert resolve_seal(store.load_scene(1, date_id=575)).sealed is True

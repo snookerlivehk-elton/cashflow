@@ -33,7 +33,8 @@ from .parse import HKT
 from .result_store import ResultStore
 from .return_store import ReturnStore
 from .scoring_version import SCORING_VERSION, record_scoring_version
-from .seal import resolve_seal
+from .seal import is_legacy_tail, mark_recording_ended, resolve_seal
+from .store import JsonlSnapshotStore
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -177,6 +178,16 @@ def rebuild_day(
     official = meeting.get("races") or {}
     old_returns = _read_json(ret_dir / f"{date_id}.json") or {}
     old_cp_returns = _read_json(ret_dir / "checkpoints" / f"{date_id}.json") or {}
+    store = JsonlSnapshotStore(store_path) if source == "snapshots" else None
+    for scene, snaps in scenes.items():
+        if not is_legacy_tail(snaps[-1]) or resolve_seal(snaps).sealed:
+            continue
+        race = official.get(str(scene)) or {}
+        if race.get("finish"):
+            scenes[scene] = mark_recording_ended(snaps)
+        elif store is not None:
+            scenes[scene] = store.with_ended_recordings(snaps)
+
     returns_races = dict(old_returns.get("races") or {})
     old_nodes = dict(old_cp_returns.get("checkpoints") or {})
     node_races = {
@@ -212,7 +223,7 @@ def rebuild_day(
                 old_rec,
                 build_settled_race_record(date_id=date_id, scene_num=scene, snaps=snaps, race=race),
             )
-        elif race_is_stored_settled(old_rec) and seal.sealed:
+        elif race_is_stored_settled(old_rec):
             new_rec = old_rec
         else:
             new_rec = _unsettled(date_id, scene, reason)
@@ -234,7 +245,7 @@ def rebuild_day(
                         race=race,
                     ),
                 )
-            elif race_is_stored_settled(prev) and seal.sealed:
+            elif race_is_stored_settled(prev):
                 rec = prev
             else:
                 rec = _unsettled(date_id, scene, reason, label)

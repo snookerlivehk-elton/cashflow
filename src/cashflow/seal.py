@@ -7,7 +7,7 @@ last pool change. Stored ``SEALED`` labels are not trusted as confirmation.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from .models import OddsSnapshot, parse_fetched_at
@@ -17,6 +17,7 @@ SEAL_MIN_QUIET_FRAMES = 2
 POOL_CHANGE_EPS = 1.0
 
 _POST_LABELS = frozenset({"AT_POST", "SEALED", "CLOSED"})
+RECORDING_ENDED = "recording_ended"
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,18 @@ def is_post_signal(snap: OddsSnapshot) -> bool:
 
 def is_closed(snap: OddsSnapshot) -> bool:
     return snap.lifecycle == "CLOSED"
+
+
+def is_legacy_tail(snap: OddsSnapshot) -> bool:
+    """A SEALED frame from the poller that stopped recording without a CLOSED frame."""
+    return snap.lifecycle == "SEALED" and "quiet_sec" not in (snap.raw_meta or {})
+
+
+def mark_recording_ended(snaps: list[OddsSnapshot]) -> list[OddsSnapshot]:
+    """Flag in memory that an old recording has finished."""
+    last = snaps[-1]
+    marked = replace(last, raw_meta={**(last.raw_meta or {}), RECORDING_ENDED: True})
+    return [*snaps[:-1], marked]
 
 
 def _ts(snap: OddsSnapshot) -> datetime | None:
@@ -102,6 +115,8 @@ def resolve_seal(snapshots: list[OddsSnapshot]) -> SealState:
     anchor = order[change_i]
 
     closed_i = next((i for i in range(post_i, len(snaps)) if is_closed(snaps[i])), None)
+    if closed_i is None and (snaps[-1].raw_meta or {}).get(RECORDING_ENDED):
+        closed_i = len(snaps) - 1
     if closed_i is not None:
         return SealState(
             True,
