@@ -197,7 +197,8 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert boards["api_version"] == "v1"
         assert boards["is_reference"] is True
         assert boards["replaces_latest_interval_rank"] is False
-        assert boards["baseline"] == "first_frame"
+        assert boards["baseline"] == "pool_threshold"
+        assert boards["baseline_min_pool"] == 200_000
         assert isinstance(boards["shorten"]["leaderboard"], list)
         assert isinstance(boards["gap_widen"]["leaderboard"], list)
         assert "封盤" in (boards["shorten"].get("hint_zh") or "")
@@ -435,6 +436,9 @@ def test_j18_docs_cover_anomaly_pull():
     assert "位置追赶指数" in text
     assert "综合指数" in text
     assert "100000" in text
+    assert "675000" in text
+    assert "pool_threshold" in text
+    assert "scoring_version" in text
     assert "封盤" in text
     assert "密封" not in text
     assert "10000、2 分钟" not in text

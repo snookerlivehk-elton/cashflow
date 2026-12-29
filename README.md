@@ -46,9 +46,10 @@ Open `http://127.0.0.1:8080/`.
 Window + refresh show as read-only status; cadence follows server lifecycle (`REFRESH_MODE` / `?refresh=` / `?window=` still work).  
 Advanced overrides (window / refresh / reload) live under **運維 → 進階覆寫**.  
 **Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
+**Checkpoint files:** checkpoint and curve JSON are written to a temporary file and then replaced, so a concurrent stats refresh does not read a half-written file. A failed stats refresh keeps the previous overview on screen.  
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.  
-Live boards stay on the page. Each has a short Traditional Chinese note for what it shows, the time window, and the ranking rule: **區間資金指數** sorts ΔWIN+ΔPLA on the latest adjacent interval whose pools or odds changed; **累計名次指數** sums interval rank points from the first snapshot through 封盤; **賠率縮短指數** and **位置追趕指數** score first-frame cumulative moves and freeze at 封盤; **檢查點區間資金／排名** sorts that checkpoint interval; **區間排名曲線** plots interval rank by node and draws the top 6 horses by default; **累計資金參考** and **臨場累積流入曲線** keep cumulative amounts as reference; **突發流入指數** ranks burst count from the first snapshot through 封盤 using a gap-scaled money threshold; **即時流入異常** lists horses whose latest interval reached that threshold; **綜合指數** weights the six boards and lists the top 6.
+Live boards stay on the page. Each has a short Traditional Chinese note for what it shows, the time window, and the ranking rule: **區間資金指數** sorts ΔWIN+ΔPLA on the latest adjacent interval whose pools or odds changed; **累計名次指數** sums time-bucket rank points from the baseline frame through 封盤; **賠率縮短指數** and **位置追趕指數** score cumulative moves from the baseline frame and freeze at 封盤; **檢查點區間資金／排名** sorts that checkpoint interval; **區間排名曲線** plots interval rank by node and draws the top 6 horses by default; **累計資金參考** and **臨場累積流入曲線** keep cumulative amounts as reference; **突發流入指數** ranks burst count over fixed time buckets from the baseline frame through 封盤 using a bucket-scaled money threshold; **即時流入異常** lists horses whose latest bucket reached that threshold; **綜合指數** weights the six boards and lists the top 6.
 
 | Route | Purpose |
 | --- | --- |
@@ -152,7 +153,7 @@ ssh -i ~/.ssh/<your-aliyun-key> -p "${ALIYUN_PORT:-22}" "${ALIYUN_USER}@${ALIYUN
 
 ### Live poller → JSONL snapshots
 
-Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. From 30 minutes before post the late scene tightens toward a 2-second floor. The floor applies to one scene snapshot: timely, rank, and odds for the same frame may run together, and the next snapshot of that scene waits at least 2 seconds. Scenes are not all polled every 2 seconds. While any scene is on the late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). If helper parse fails, falls back to `time_bar` / lifecycle.
+Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. From 30 minutes before post the late scene tightens toward a 2-second floor. The floor applies to one scene snapshot: timely, rank, and odds for the same frame may run together, and the next snapshot of that scene waits at least 2 seconds. Scenes are not all polled every 2 seconds. While any scene is on the late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). Only the scenes that exist for the meeting are polled, using `timely.scene_count`, or the helper schedule and `rank.racing_status` when that is absent. If helper parse fails, the poller uses the `rank` post time or `timely` first/last post times, then `time_bar` / lifecycle; an open scene with no T-30 flag stays on the 2-minute interval.
 
 | Condition | Cadence |
 | --- | --- |
@@ -164,7 +165,7 @@ Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list
 | **15 ≥ m > 5** | **10 s** |
 | **5 ≥ m > 3** | **5 s** |
 | **3 ≥ m** until 封盤 | **2 s** |
-| SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (封盤 = ΔWIN≈0 for ≥3 frames after at_post; **not** type=5 alone) |
+| SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (封盤 = WIN and PLA pools unchanged for 90 s after at_post; the anchor is the last pool change, ignoring trailing adjustments under 0.5% of the final WIN+PLA pool) |
 
 Post time source: helper title e.g. `2026年12月16日 18:40 跑馬地…` per scene.
 
@@ -244,38 +245,45 @@ cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --jso
 
 UI: live top board is the latest adjacent-snapshot interval; after 封盤 it freezes on the last interval before 封盤. **檢查點區間資金／排名** tabs stay for T-30…封盤 replay (SEALED shown as **封盤**). Cumulative boards remain as reference.
 
-### 累計分數參考
+### 累計名次指數
 
-Reference board only. It does not replace **最新區間排名**, and it does not change sudden-inflow thresholds or `PLA_SCORE_WEIGHT`.
+Reference board only. It does not replace 區間資金指數, and it does not change sudden-inflow thresholds or `PLA_SCORE_WEIGHT`.
 
-From the first snapshot of the scene, every usable adjacent interval is ranked by the current ΔWIN+ΔPLA score. Rank 1 gets 8 points, rank 2 gets 7, … rank 8 gets 1, rank 9 and after get 0. Equal amounts rank the smaller horse number first; ranks are not shared. An interval counts only when its end is not later than the first 封盤 frame, and only when WIN pool, PLA pool, WIN odds, or PLA odds changed. After 封盤 the board stays at the pre-seal totals. Live and history pages both show this board, labelled **參考**.
+From the baseline frame (see below), each fixed, clock-aligned time bucket is ranked by ΔWIN+ΔPLA: 5 minutes before T-120, 2 minutes from T-120 to T-30, and 30 seconds from T-30 to 封盤. Each bucket uses its last frame, and only finished buckets count; 封盤 adds the final partial bucket. Rank 1 gets 8 points, rank 2 gets 7, … rank 8 gets 1, rank 9 and after get 0. Equal amounts rank the smaller horse number first. Unchanged buckets are skipped.
 
-### 賠率縮短 / 位置錢追上來
+### 賠率縮短指數 / 位置追趕指數
 
-Reference boards only. They do not replace **最新區間排名**, and they do not change sudden-inflow thresholds, `PLA_SCORE_WEIGHT`, or the cumulative rank-point board.
+Reference boards only. Both accumulate from the baseline frame to now, then freeze at the 封盤 anchor. The baseline is the first frame where WIN and PLA pools are both ≥ $200,000 and no odds are 999. Before that the boards are empty (「彩池未達 $20 萬，暫不計分」). If the threshold is still unmet at T-30, the T-30 frame is used and `baseline_fallback` is set.
 
-Both boards accumulate from the scene’s first snapshot to now, then freeze at the first 封盤 frame. They do not compare the latest quote with the previous snapshot or with a 25-second lookback. Cashflow has no `win_drop`, so 賠率縮短 does not invent a fallback.
+- **賠率縮短指數:** `ratio = now WIN / baseline WIN`. Keep horses whose WIN odds on both frames are `> 1` and `< 999`. Board score = `1 - ratio`. Only a lower WIN than the baseline earns a positive score. Equal scores 0 and is not ranked; higher keeps a negative score.
+- **位置追趕指數:** each frame normalizes `1/odds` into WIN share and PLA share. Gap = PLA share − WIN share. Score only when the gap from the baseline to now has widened. Unchanged or narrowed scores 0.
 
-- **賠率縮短:** `ratio = now WIN / first-frame WIN`. Keep horses whose WIN odds on both frames are `> 1`. Board score = `1 - ratio`. Only a lower WIN than the first frame earns a positive score. Equal to the first frame scores 0, is not ranked, and may sit at the bottom with no rank. Higher than the first frame keeps a negative score. An intermediate rebound still counts as shortened when now is still below the first frame. Rank by score descending, then horse number. Top 6 marks only positive-score horses.
-- **位置錢追上來:** each frame normalizes `1/odds` into WIN share and PLA share; odds `<= 1` are left out. Gap = PLA share − WIN share. Score only when the gap from the first frame to now has widened. Unchanged or narrowed scores 0, with no deduction and no place on the positive board. Rank by score descending, then horse number. Top 6 marks only positive-score horses.
+Stats count positive-score top 6 entries on the same fixed time buckets. Checkpoints also store T-30-based `odds_shorten_late` and `pla_catchup_late` under `stat_boards.candidates`.
 
-Stats use these cumulative scores and count how often each horse entered the positive-score top 6 on frames sampled at least 25 seconds apart from the first snapshot through the first 封盤 frame. After 封盤 the boards freeze. Snapshots have no finishing order, and the page has no results source, so hit rate is not shown; the copy says 入圍率 needs finishing places.
+### 突發流入指數 / 即時流入異常
 
-### 突發流入次數 / 即時流入異常
+Reference boards only. Computed on the same fixed time buckets from the baseline frame through 封盤. Ranking is **event count**.
 
-Reference boards only. Computed from **raw** adjacent snapshots for every horse (not the interval rank boards, downsampled curves, or interpolated checkpoints). Ranking is **event count**, not cumulative ΔWIN+ΔPLA.
-
-- **突發流入次數:** first snapshot of the scene through 封盤. An event is one adjacent interval whose ΔWIN+ΔPLA reaches an absolute money threshold for that poll gap: 5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000. If the actual gap differs, the threshold scales by actual seconds ÷ nominal seconds. The same interval counts as 大額流入 when the amount exceeds 4× that scaled threshold. Shows sudden count, large-inflow count, the large-inflow amount, and latest odds. Not a ratio of the horse’s own baseline.
-- **即時流入異常:** horses whose latest short interval reaches that money threshold. Shows time, ΔWIN, ΔPLA, combined amount, whether it is a large inflow, and whether WIN odds shortened. Drops off when the latest interval is no longer over the threshold.
+- **突發流入指數:** an event is one bucket whose ΔWIN+ΔPLA reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. The 30-second buckets use 40,000 from T-15 to T-5 and 60,000 from T-5 to T-3. Over 4× that threshold is 大額流入.
+- **即時流入異常:** horses whose latest bucket reaches that money threshold.
 
 Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).
 
-### 假設投注回報
+### 模擬投注回報
 
 Independent history list. It is not drawn on the live ranking tables. Each row is one ranking board: 最新區間排名、累計分數參考、賠率縮短、位置錢追上來、突發流入次數. Picks use the ranking frozen at 封盤. Boards that only rank positive scores take only positive-score horses. WIN / PLACE bet the top two at $10 each. QUINELLA / QUINELLA PLACE bet every pair of the top three at $10 each. Short fields use the actual ticket count. Dividends are official HKJC WIN, PLACE, QUINELLA, and QUINELLA PLACE amounts for a $10 unit. A miss pays 0 and still counts its stake. Every settled race with tickets is included, hit or miss. A race with no dividend for that pool is skipped. Net = payout − cost and may be negative. Return rate = net / cost over all settled race costs. Snapshots have no finish or dividends; retained race days are filled from the public HKJC Results All page and stored under `data/results/`. After each race is settled, every board and every pool is written under `data/returns/`. The history list reads those stored records and can filter a race-date range. The main figures are the period cumulative return and cumulative return rate: total net divided by total cost, with miss stakes still deducted. Refreshing the page does not drop a race that already settled. Races that cannot be fetched stay 未結算.
 
 ```bash
 cashflow results --store data/snapshots.jsonl
+```
+
+### Scoring version and rebuild
+
+Checkpoints and 模擬投注 records carry `scoring_version` (currently 2; older records count as 1). Online reads keep version 1 records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
+
+```bash
+cashflow rebuild --date-id 572          # dry run: show differences
+cashflow rebuild --date-id 572 --apply  # back up checkpoints/ and returns/, then rewrite
 ```
 
 ## Package layout
@@ -292,6 +300,9 @@ src/cashflow/
   checkpoint_store.py  # compact checkpoint JSON
   parse.py             # odds / timely / rank parsers
   lifecycle.py         # OPEN→…→SEALED→CLOSED
+  seal.py              # 90-second 封盤 rule
+  sampling.py          # baseline frame + fixed time buckets
+  rebuild.py           # recompute one race day
   attribution.py       # WIN/PLA implied share → ΔI
   ranking.py           # PLA_SCORE_WEIGHT=1.0 (backup 0.5 comment only)
   anomalies.py         # sudden-inflow count + live jump boards from raw snaps
@@ -299,8 +310,8 @@ src/cashflow/
   result_store.py      # stored meeting finish + official dividends
   return_store.py      # stored per-race hypothetical returns
   hypothetical_returns.py  # 封盤-frozen $10 hypothetical returns
-  rank_points.py       # adjacent-interval rank points (reference board)
-  index_boards.py      # first-frame 賠率縮短 / 位置錢追上來 (reference boards)
+  rank_points.py       # time-bucket rank points (reference board)
+  index_boards.py      # baseline 賠率縮短指數 / 位置追趕指數 (reference boards)
   leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1

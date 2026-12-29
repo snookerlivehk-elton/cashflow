@@ -141,7 +141,7 @@ def test_sealed_live_board_keeps_last_interval_before_seal():
             scene_status=5,
         ),
         _snap(
-            "2026-12-16T20:41:10+08:00",
+            "2026-12-16T20:41:40+08:00",
             pool_win=2_050_000,
             pool_pla=820_000,
             win={"1": 2.6, "2": 6.3, "7": 4.8},

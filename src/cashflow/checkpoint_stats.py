@@ -15,13 +15,9 @@ from typing import Any, Mapping
 
 from .anomalies import (
     LARGE_INFLOW_MULTIPLE,
-    _interval_rows as anomaly_interval_rows,
+    bucket_interval,
     build_anomaly_boards,
-    nominal_gap_sec,
-    scaled_threshold,
-    scheduled_post_time,
 )
-from .leaderboard import SEALED_STAGNANT_FRAMES, SEALED_WIN_EPS
 from .checkpoints import (
     SEALED_LABEL,
     CheckpointBoard,
@@ -32,21 +28,22 @@ from .index_boards import (
     build_index_boards,
     gap_widen_scores,
     is_zero_score,
+    late_candidates,
     rank_by_score,
-    scoring_snaps,
     shorten_ratios,
     shorten_scores,
 )
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import field_horses_from_snapshots, horse_sort_key
 from .rank_points import (
-    _interval_board,
+    bucket_rank_points,
     build_interval_rank_points,
-    first_seal_index,
-    interval_pair_changed,
-    points_for_rank,
-    scoring_end_index,
 )
+from .sampling import SampleGrid, resolve_baseline, sample_grid, scene_post_time, snapshot_time
+from .seal import seal_index, sealed_view, through_seal
+
+STALE_SAMPLE_SEC = 60.0
+STALE_SAMPLE_FLAG = "stale_sample"
 
 STAT_BOARD_IDS = (
     "rank_points",
@@ -219,6 +216,8 @@ def score_boards_at_snapshots(
         },
         "snapshot_count": len(snapshots),
         "node_t": snapshots[-1].fetched_at if snapshots else None,
+        "baseline_fallback": bool(indexes.get("baseline_fallback")),
+        "candidates": dict(indexes.get("candidates") or {}),
     }
 
 
@@ -282,30 +281,8 @@ def _index_rows_at(first: OddsSnapshot, now: OddsSnapshot) -> tuple[list[dict[st
 
 
 def _through_seal_fast(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
-    """Same cutoff as anomalies._through_seal, without rescanning the prefix."""
-    if not snapshots:
-        return []
-    out: list[OddsSnapshot] = []
-    ever_post = False
-    need = SEALED_STAGNANT_FRAMES + 1
-    for snap in snapshots:
-        out.append(snap)
-        if (snap.scene_status is not None and snap.scene_status >= 5) or snap.lifecycle in {
-            "AT_POST",
-            "SEALED",
-        }:
-            ever_post = True
-        if snap.lifecycle in {"SEALED", "CLOSED"}:
-            break
-        if snap.lifecycle in {"CLOSED"} or not ever_post or len(out) < need:
-            continue
-        recent = out[-need:]
-        if all(
-            abs(b.pool_win - a.pool_win) < SEALED_WIN_EPS
-            for a, b in zip(recent, recent[1:])
-        ):
-            break
-    return out
+    """Same cutoff as anomalies._through_seal."""
+    return through_seal(snapshots)
 
 
 def _burst_rows_from_events(
@@ -354,56 +331,56 @@ def _burst_rows_from_events(
 
 
 def _burst_events_through(
-    snaps: list[OddsSnapshot],
-    end_i: int,
-    post_dt: Any,
-    interval_cache: dict[int, dict[str, Any] | None],
-    event_cache: dict[str, tuple[int, dict[str, list[dict[str, Any]]]]],
-) -> dict[str, list[dict[str, Any]]]:
-    """Event lists after interval ``end_i``, scored with one post time."""
-    key_post = "" if post_dt is None else post_dt.isoformat()
-    prev_end, events = event_cache.get(key_post, (0, {}))
-    if prev_end >= end_i:
-        return events
-    events = {horse: list(rows) for horse, rows in events.items()}
-    for i in range(prev_end + 1, end_i + 1):
-        if i not in interval_cache:
-            interval_cache[i] = anomaly_interval_rows(snaps[i - 1], snaps[i])
-        row = interval_cache[i]
+    snaps: list[OddsSnapshot], grid: SampleGrid
+) -> list[tuple[int, dict[str, dict[str, Any]]]]:
+    """Burst events of each time bucket, keyed by the bucket's end index."""
+    out: list[tuple[int, dict[str, dict[str, Any]]]] = []
+    for start, point in grid.intervals():
+        row = bucket_interval(snaps, start, point, grid.post_dt)
         if row is None or not row["short"]:
             continue
-        t2 = snaps[i]
-        nominal = nominal_gap_sec(t2, float(row["duration_sec"]), post_dt=post_dt)
-        threshold = scaled_threshold(nominal, float(row["duration_sec"]))
+        threshold = float(row["threshold"])
+        events: dict[str, dict[str, Any]] = {}
         for horse, cur in row["horses"].items():
             amount = float(cur["inflow"])
             if amount < threshold:
                 continue
-            events.setdefault(horse, []).append(
-                {
-                    "amount": amount,
-                    "large_inflow": amount > threshold * LARGE_INFLOW_MULTIPLE,
-                    "t": row["t2"],
-                }
-            )
-    event_cache[key_post] = (end_i, events)
-    return events
+            events[horse] = {
+                "amount": amount,
+                "large_inflow": amount > threshold * LARGE_INFLOW_MULTIPLE,
+                "t": row["t2"],
+            }
+        if events:
+            out.append((point.index, events))
+    return out
 
 
-def _burst_rows_for_prefix(
-    prefix: list[OddsSnapshot],
-    scene_snaps: list[OddsSnapshot],
-    interval_cache: dict[int, dict[str, Any] | None],
-    event_cache: dict[str, tuple[int, dict[str, list[dict[str, Any]]]]],
-) -> list[dict[str, Any]]:
-    snaps = _through_seal_fast(prefix)
-    if len(snaps) < 2:
-        return []
-    post_dt = scheduled_post_time(snaps)
-    events = _burst_events_through(
-        scene_snaps, len(snaps) - 1, post_dt, interval_cache, event_cache
-    )
-    return _burst_rows_from_events(events, snaps[-1])
+def _finished_limit(snaps: list[OddsSnapshot], grid: SampleGrid, end_i: int) -> int:
+    """Last snapshot index covered by buckets finished at ``end_i``."""
+    if grid.sealed and end_i >= grid.end:
+        return grid.end
+    ts = snapshot_time(snaps[end_i])
+    if ts is None:
+        return -1
+    now = ts.timestamp()
+    limit = -1
+    for point in grid.points:
+        if point.bucket_end > now:
+            break
+        limit = point.index
+    return limit
+
+
+def _mark_lag(frame: CheckpointFrame, node_t: str) -> None:
+    try:
+        lag = (parse_fetched_at(frame.target_t) - parse_fetched_at(node_t)).total_seconds()
+    except (TypeError, ValueError):
+        lag = 0.0
+    frame.lag_sec = lag
+    flags = [f for f in frame.flags if f != STALE_SAMPLE_FLAG]
+    if lag > STALE_SAMPLE_SEC:
+        flags.append(STALE_SAMPLE_FLAG)
+    frame.flags = flags
 
 
 def attach_stat_boards(
@@ -414,54 +391,49 @@ def attach_stat_boards(
     Walk the scene once. Re-scoring every node from the first frame made a
     sealed day take longer than the HTTP request could wait.
     """
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    snaps, seal = sealed_view(snapshots)
     if not snaps:
         board.stat_boards_locked = bool(board.sealed)
         return board
 
-    # Rank-point totals after each prefix length. Interval i ends at snaps[i].
-    totals_at: list[dict[str, int]] = [dict() for _ in range(len(snaps))]
-    totals: dict[str, int] = {}
-    sealed_at = first_seal_index(snaps)
-    score_limit = len(snaps) - 1 if sealed_at is None else sealed_at
-    for i in range(1, len(snaps)):
-        if i <= score_limit:
-            t1, t2 = snaps[i - 1], snaps[i]
-            if interval_pair_changed(t1, t2):
-                ranked = _interval_board(snaps[: i + 1])
-                if ranked is not None:
-                    for entry in ranked.leaderboard:
-                        totals[entry.horse] = totals.get(entry.horse, 0) + points_for_rank(
-                            entry.rank
-                        )
-        totals_at[i] = dict(totals)
-        if sealed_at is not None and i >= sealed_at:
-            # Later prefixes stay frozen at the first 封盤 frame.
-            for j in range(i, len(snaps)):
-                totals_at[j] = dict(totals)
-            break
+    post_dt = scene_post_time(snaps)
+    grid = sample_grid(snaps, post_dt=post_dt, seal=seal)
+    rank_buckets = bucket_rank_points(snaps, grid)
+    burst_buckets = _burst_events_through(snaps, grid)
 
-    interval_cache: dict[int, dict[str, Any] | None] = {}
-    event_cache: dict[str, tuple[int, dict[str, list[dict[str, Any]]]]] = {}
     for frame in board.frames:
         n = _prefix_len(snaps, frame.t)
         prefix = snaps[:n] if n else snaps[:1]
-        end_i = scoring_end_index(prefix)
-        odds_snap = prefix[end_i] if end_i >= 0 else prefix[-1]
-        field = field_horses_from_snapshots(prefix[: end_i + 1] if end_i >= 0 else prefix)
+        end_i = min(len(prefix) - 1, grid.end)
+        scope = snaps[: end_i + 1]
+        odds_snap = scope[-1]
+        limit = _finished_limit(snaps, grid, end_i)
+
+        totals: dict[str, int] = {}
+        for idx, awarded in rank_buckets:
+            if idx > limit:
+                break
+            for horse, points in awarded.items():
+                totals[horse] = totals.get(horse, 0) + points
         rank_rows = _rank_point_rows_from_totals(
-            totals_at[len(prefix) - 1],
-            field,
-            odds_snap,
+            totals, field_horses_from_snapshots(scope), odds_snap
         )
-        scoring = scoring_snaps(prefix)
-        if scoring:
-            shorten_rows, gap_rows = _index_rows_at(scoring[0], scoring[-1])
+
+        node_seal = seal if seal.sealed and end_i >= grid.end else None
+        baseline = resolve_baseline(scope, post_dt=post_dt, seal=node_seal)
+        if baseline is not None:
+            shorten_rows, gap_rows = _index_rows_at(snaps[baseline.index], odds_snap)
         else:
             shorten_rows, gap_rows = [], []
-        sudden_rows = _burst_rows_for_prefix(
-            prefix, snaps, interval_cache, event_cache
-        )
+
+        events: dict[str, list[dict[str, Any]]] = {}
+        for idx, bucket in burst_buckets:
+            if idx > limit:
+                break
+            for horse, event in bucket.items():
+                events.setdefault(horse, []).append(event)
+        sudden_rows = _burst_rows_from_events(events, odds_snap)
+
         consensus = consensus_from_boards(
             interval_rows=_interval_rows(frame),
             rank_point_rows=rank_rows,
@@ -471,6 +443,8 @@ def attach_stat_boards(
             sudden_rows=sudden_rows,
         )
         _attach_odds(list(consensus.get("horses") or []), prefix)
+        node_t = prefix[-1].fetched_at
+        _mark_lag(frame, node_t)
         frame.stat_boards = {
             "rank_points": rank_rows,
             "odds_shorten": shorten_rows,
@@ -482,7 +456,10 @@ def attach_stat_boards(
                 "empty": bool(consensus.get("empty")),
             },
             "snapshot_count": len(prefix),
-            "node_t": prefix[-1].fetched_at if prefix else None,
+            "node_t": node_t,
+            "lag_sec": round(frame.lag_sec or 0.0, 2),
+            "baseline_fallback": bool(baseline and baseline.fallback),
+            "candidates": late_candidates(scope, post_dt),
         }
     board.stat_boards_locked = bool(board.sealed)
     return board
@@ -512,17 +489,13 @@ def previous_live_snapshots(
 ) -> list[OddsSnapshot]:
     """Snapshots for the live board just before the current scoring frame.
 
-    After 封盤 the scoring frame stays on the first seal snapshot, so the
-    previous board is the last pre-seal slice.
+    After 封盤 the scoring frame stays on the 封盤 anchor, so the
+    previous board is the slice before that anchor.
     """
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
     if len(snaps) < 2:
         return []
-    sealed_at = None
-    for i, snap in enumerate(snaps):
-        if snap.lifecycle in {"SEALED", "CLOSED"}:
-            sealed_at = i
-            break
+    sealed_at = seal_index(snaps)
     end = sealed_at if sealed_at is not None else len(snaps) - 1
     if end < 1:
         return []

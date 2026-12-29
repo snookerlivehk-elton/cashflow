@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import Iterable
 
@@ -31,6 +32,7 @@ class CurveSeriesStore:
     def __init__(self, directory: str | Path) -> None:
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
 
     def _path(self, scene_num: int, date_id: int | None) -> Path:
         did = "na" if date_id is None else str(date_id)
@@ -38,27 +40,34 @@ class CurveSeriesStore:
 
     def save(self, series: CurveSeries) -> Path:
         path = self._path(series.scene_num, series.date_id)
-        path.write_text(
-            json.dumps(series.to_dict(), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        payload = json.dumps(series.to_dict(), ensure_ascii=False, indent=2) + "\n"
+        tmp = path.with_name(path.name + ".tmp")
+        with self._lock:
+            tmp.write_text(payload, encoding="utf-8")
+            tmp.replace(path)
         return path
+
+    def _read_series(self, path: Path) -> CurveSeries | None:
+        try:
+            return CurveSeries.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            log.warning("failed to read curves %s: %s", path, exc)
+            return None
 
     def load(
         self, scene_num: int, *, date_id: int | None = None
     ) -> CurveSeries | None:
         # Exact date_id first; else newest matching scene*.json
-        if date_id is not None:
-            path = self._path(scene_num, date_id)
-            if path.exists():
-                return CurveSeries.from_dict(json.loads(path.read_text(encoding="utf-8")))
-            return None
-        matches = sorted(self.directory.glob(f"*_scene{scene_num}.json"))
-        if not matches:
-            return None
-        return CurveSeries.from_dict(
-            json.loads(matches[-1].read_text(encoding="utf-8"))
-        )
+        with self._lock:
+            if date_id is not None:
+                path = self._path(scene_num, date_id)
+                if path.exists():
+                    return self._read_series(path)
+                return None
+            matches = sorted(self.directory.glob(f"*_scene{scene_num}.json"))
+            if not matches:
+                return None
+            return self._read_series(matches[-1])
 
     def upsert_from_snapshots(
         self,

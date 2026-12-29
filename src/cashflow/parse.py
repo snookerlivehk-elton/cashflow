@@ -140,6 +140,12 @@ def parse_rank_lifecycle(payload: dict[str, Any]) -> dict[str, Any]:
         "content_type": int(content_type) if content_type is not None else None,
         "date_id": data.get("date_id"),
         "scene_result": data.get("scene_result"),
+        "post_time": _optional_int(data.get("time")),
+        "meeting_scenes": sorted(
+            n
+            for n in (_optional_int(k) for k in _as_mapping(data.get("racing_status")))
+            if n is not None and n > 0
+        ),
     }
 
 

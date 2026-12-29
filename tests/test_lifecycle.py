@@ -44,17 +44,30 @@ def test_type5_alone_is_not_sealed():
     assert should_attribute(life)
 
 
-def test_sealed_requires_stagnant_after_at_post():
+def test_three_unchanged_frames_do_not_seal():
     life = classify_lifecycle(
         LifecycleInputs(
             scene_num=5,
             scene_status=5,
             stagnant_win_frames=3,
             ever_at_post=True,
+            quiet_sec=6.0,
         )
     )
+    assert life == Lifecycle.AT_POST
+
+
+def test_sealed_requires_90_quiet_seconds_after_at_post():
+    def life_at(quiet):
+        return classify_lifecycle(
+            LifecycleInputs(scene_num=5, scene_status=5, ever_at_post=True, quiet_sec=quiet)
+        )
+
+    assert life_at(89.9) == Lifecycle.AT_POST
+    life = life_at(90.0)
     assert life == Lifecycle.SEALED
     assert not should_attribute(life)
+    assert life_at(0.0) == Lifecycle.AT_POST
 
 
 def test_time_bar_near_without_status_2():
@@ -162,8 +175,14 @@ def test_monitor_scene5_transitions(load_fixture):
     prev_win = None
     ever_at_post = False
     seen = []
+    from cashflow.models import parse_fetched_at
+
+    changed_at = None
     for poll in data["polls"]:
         win = poll["pool_WIN"]
+        ts = parse_fetched_at(poll["ts"])
+        if prev_win is None or abs(win - prev_win) >= 1:
+            changed_at = ts
         stagnant = next_stagnant_frames(prev_win, win, stagnant)
         status = poll["scene_status"]
         if status is not None and status >= 5:
@@ -178,6 +197,7 @@ def test_monitor_scene5_transitions(load_fixture):
                 time_bar=poll["time_bar"],
                 stagnant_win_frames=stagnant,
                 ever_at_post=ever_at_post,
+                quiet_sec=(ts - changed_at).total_seconds(),
             )
         )
         if not seen or seen[-1] != life.value:

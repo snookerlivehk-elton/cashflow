@@ -35,13 +35,20 @@ from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .checkpoints import SEALED_LABEL, build_checkpoint_board, frame_by_label
 from .hkjc_results import combo_key, fetch_and_parse_meeting
 from .index_boards import build_index_boards
-from .leaderboard import build_live_leaderboard, looks_sealed
+from .leaderboard import build_live_leaderboard
 from .models import OddsSnapshot, parse_fetched_at
 from .parse import HKT
-from .rank_points import build_interval_rank_points, first_seal_index
+from .rank_points import build_interval_rank_points
 from .result_store import ResultStore
 from .retention import list_date_ids
 from .return_store import ReturnStore
+from .scoring_version import (
+    LEGACY_SCORING_ZH,
+    SCORING_VERSION,
+    is_current_version,
+    record_scoring_version,
+)
+from .seal import resolve_seal
 from .store import JsonlSnapshotStore
 
 UNIT_STAKE = 10.0
@@ -121,7 +128,7 @@ CHECKPOINT_BOARD_DEFS = (
 )
 
 HINT_ZH = (
-    "假設投注回報只列歷史結果，不寫進即時排行。"
+    "模擬投注回報只列歷史結果，不寫進即時排行。"
     "每一列是一個排行榜。落注名單用該場封盤時凍結的排名。"
     "正分才入選的榜只取正分馬。"
     "獨贏、位置：頭兩位各 $10。連贏、位置Q：頭三位兩兩組合，每注 $10。"
@@ -157,12 +164,7 @@ def meeting_race_date(snapshots: Iterable[OddsSnapshot]) -> date | None:
 
 
 def scene_is_sealed(snapshots: list[OddsSnapshot]) -> bool:
-    if not snapshots:
-        return False
-    if first_seal_index(snapshots) is not None:
-        return True
-    last = snapshots[-1]
-    return last.lifecycle in {"SEALED", "CLOSED"} or looks_sealed(snapshots)
+    return resolve_seal(snapshots).sealed
 
 
 def _positive_horses(rows: list[Mapping[str, Any]], *, score_key: str) -> list[str]:
@@ -355,6 +357,45 @@ def race_result_ready(race: Mapping[str, Any] | None) -> bool:
     return bool(finish) and bool(payouts)
 
 
+def _stored_race_result(races: Mapping[str, Any] | None, scene: int) -> Mapping[str, Any] | None:
+    if not isinstance(races, Mapping):
+        return None
+    race = races.get(str(scene))
+    if race is None:
+        race = races.get(scene)
+    return race if isinstance(race, Mapping) else None
+
+
+def stored_result_lacks_finish_and_dividends(race: Mapping[str, Any] | None) -> bool:
+    """True when a stored race has neither finishing order nor dividends."""
+    if not race:
+        return True
+    finish = race.get("finish") or []
+    payouts = race.get("payouts") or {}
+    return not finish and not payouts
+
+
+def meeting_results_incomplete(
+    existing: Mapping[str, Any] | None,
+    scenes: Iterable[int],
+) -> bool:
+    """True when stored HKJC results cannot cover every meeting race.
+
+    Incomplete if the stored race count is below the meeting race count, or a
+    meeting race's stored result lacks both finishing order and dividends.
+    """
+    scene_list = [int(scene) for scene in scenes]
+    races = (existing or {}).get("races") if existing else None
+    if not isinstance(races, Mapping):
+        return bool(scene_list) or existing is None
+    if len(races) < len(scene_list):
+        return True
+    for scene in scene_list:
+        if stored_result_lacks_finish_and_dividends(_stored_race_result(races, scene)):
+            return True
+    return False
+
+
 def ensure_meeting_results(
     store: JsonlSnapshotStore,
     results: ResultStore,
@@ -363,9 +404,11 @@ def ensure_meeting_results(
     fetch: bool = True,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Load stored results, fetching HKJC when asked and the file is missing."""
+    """Load stored results, refetching HKJC when missing, incomplete, or forced."""
     existing = results.load(date_id)
-    if existing and not force:
+    scenes = _scenes_for_date(store, date_id)
+    incomplete = bool(existing) and meeting_results_incomplete(existing, scenes)
+    if existing and not force and not incomplete:
         return existing
     snaps = [
         snap
@@ -490,9 +533,8 @@ def build_settled_race_record(
         "status": "settled",
         "status_zh": "已結算",
         "settled_at": _now_iso(),
-        "first_seal_at": None
-        if first_seal_index(snaps) is None
-        else snaps[first_seal_index(snaps)].fetched_at,
+        "first_seal_at": resolve_seal(snaps).anchor_at,
+        "scoring_version": SCORING_VERSION,
         "ranks": ranks,
         "boards": boards,
     }
@@ -567,6 +609,17 @@ def settle_and_store_meeting(
         snaps = store.load_scene(scene, date_id=date_id)
         if race_is_stored_settled(existing):
             race = official.get(key)
+            if snaps and is_current_version(existing) and race_result_ready(race):
+                seal = resolve_seal(snaps)
+                if seal.sealed and seal.anchor_at != existing.get("first_seal_at"):
+                    stored_races[key] = build_settled_race_record(
+                        date_id=date_id,
+                        scene_num=scene,
+                        snaps=snaps,
+                        race=race or {},
+                    )
+                    changed = True
+                    continue
             if _missing_return_boards(existing) and snaps and race_result_ready(race):
                 stored_races[key] = _fill_missing_return_boards(
                     dict(existing),
@@ -739,6 +792,7 @@ def build_checkpoint_settled_race_record(
     frame_t: str | None,
     ranks: dict[str, list[str]],
     race: Mapping[str, Any],
+    scoring_version: int = SCORING_VERSION,
 ) -> dict[str, Any]:
     boards: dict[str, Any] = {}
     for board in CHECKPOINT_BOARD_DEFS:
@@ -773,6 +827,7 @@ def build_checkpoint_settled_race_record(
         "status": "settled",
         "status_zh": "已結算",
         "settled_at": _now_iso(),
+        "scoring_version": scoring_version,
         "ranks": ranks,
         "boards": boards,
     }
@@ -830,6 +885,24 @@ def settle_and_store_checkpoint_meeting(
         if race_is_stored_settled(existing):
             if (
                 ranks is not None
+                and frame is not None
+                and board is not None
+                and is_current_version(existing)
+                and board.scoring_version == SCORING_VERSION
+                and existing.get("checkpoint_t") != frame.t
+            ):
+                stored_races[key] = build_checkpoint_settled_race_record(
+                    date_id=date_id,
+                    scene_num=scene,
+                    label=label,
+                    frame_t=frame.t,
+                    ranks=ranks,
+                    race=race or {},
+                )
+                changed = True
+                continue
+            if (
+                ranks is not None
                 and _missing_checkpoint_return_boards(existing)
             ):
                 stored_races[key] = _fill_missing_checkpoint_return_boards(
@@ -847,6 +920,7 @@ def settle_and_store_checkpoint_meeting(
                 frame_t=frame.t,
                 ranks=ranks,
                 race=race or {},
+                scoring_version=board.scoring_version if board is not None else SCORING_VERSION,
             )
             changed = True
             continue
@@ -912,6 +986,7 @@ def evaluate_checkpoint_returns(
     date_to: str | date | None = None,
     fetch: bool = True,
     force_fetch: bool = False,
+    current_only: bool = False,
 ) -> dict[str, Any]:
     pool_code = pool if pool in POOLS else "WIN"
     start = date_from if isinstance(date_from, date) else parse_race_date(date_from)
@@ -921,6 +996,7 @@ def evaluate_checkpoint_returns(
     meetings: list[dict[str, Any]] = []
     unsettled: list[dict[str, Any]] = []
     available_dates: list[str] = []
+    legacy: list[dict[str, Any]] = []
 
     for did in date_ids:
         stored = settle_and_store_checkpoint_meeting(
@@ -941,6 +1017,7 @@ def evaluate_checkpoint_returns(
         races = stored.get("races") or {}
         meeting_unsettled = 0
         meeting_settled = 0
+        meeting_legacy = 0
         for key in sorted(races, key=lambda item: int(item) if str(item).isdigit() else 0):
             record = races[key]
             scene = int(record.get("scene_num") or key)
@@ -957,6 +1034,19 @@ def evaluate_checkpoint_returns(
                 for board in CHECKPOINT_BOARD_DEFS:
                     buckets[board["id"]]["n_unsettled"] += 1
                 continue
+            version = record_scoring_version(record)
+            if version != SCORING_VERSION:
+                legacy.append(
+                    {
+                        "date_id": did,
+                        "scene_num": scene,
+                        "scoring_version": version,
+                        "label_zh": LEGACY_SCORING_ZH,
+                    }
+                )
+                if current_only:
+                    continue
+                meeting_legacy += 1
             meeting_settled += 1
             for board in CHECKPOINT_BOARD_DEFS:
                 board_row = (record.get("boards") or {}).get(board["id"]) or {}
@@ -978,6 +1068,7 @@ def evaluate_checkpoint_returns(
                 "stored_races": meeting_settled,
                 "settled_races": meeting_settled,
                 "unsettled_races": meeting_unsettled,
+                "legacy_races": meeting_legacy,
             }
         )
 
@@ -1024,13 +1115,17 @@ def evaluate_checkpoint_returns(
         "rows": rows,
         "unsettled": unsettled,
         "n_unsettled": len(unsettled),
+        "scoring_version": SCORING_VERSION,
+        "current_only": bool(current_only),
+        "legacy_scoring": legacy,
+        "n_legacy_scoring": len(legacy),
         "checkpoint": label,
         "checkpoint_zh": node_zh,
         "checkpoints": [
             {"id": item, "label_zh": checkpoint_return_zh(item)} for item in CHECKPOINT_LABELS
         ],
         "hint_zh": (
-            "假設投注回報只列歷史結果，不寫進即時排行。"
+            "模擬投注回報只列歷史結果，不寫進即時排行。"
             f"落注名單用該場 {node_zh} 檢查點已存的排名。"
             "正分才入選的榜只取正分馬。"
             "獨贏、位置：頭兩位各 $10。連贏、位置Q：頭三位兩兩組合，每注 $10。"
@@ -1056,6 +1151,7 @@ def evaluate_hypothetical_returns(
     checkpoint: str | None = None,
     checkpoint_returns: ReturnStore | None = None,
     checkpoints: CheckpointBoardStore | None = None,
+    current_only: bool = False,
 ) -> dict[str, Any]:
     label = normalize_checkpoint_label(checkpoint)
     if label is not None:
@@ -1073,6 +1169,7 @@ def evaluate_hypothetical_returns(
             date_to=date_to,
             fetch=fetch,
             force_fetch=force_fetch,
+            current_only=current_only,
         )
     pool_code = pool if pool in POOLS else "WIN"
     start = date_from if isinstance(date_from, date) else parse_race_date(date_from)
@@ -1082,6 +1179,7 @@ def evaluate_hypothetical_returns(
     meetings: list[dict[str, Any]] = []
     unsettled: list[dict[str, Any]] = []
     available_dates: list[str] = []
+    legacy: list[dict[str, Any]] = []
 
     for did in date_ids:
         stored = settle_and_store_meeting(
@@ -1100,6 +1198,7 @@ def evaluate_hypothetical_returns(
         races = stored.get("races") or {}
         meeting_unsettled = 0
         meeting_settled = 0
+        meeting_legacy = 0
         for key in sorted(races, key=lambda item: int(item) if str(item).isdigit() else 0):
             record = races[key]
             scene = int(record.get("scene_num") or key)
@@ -1116,6 +1215,19 @@ def evaluate_hypothetical_returns(
                 for board in BOARD_DEFS:
                     buckets[board["id"]]["n_unsettled"] += 1
                 continue
+            version = record_scoring_version(record)
+            if version != SCORING_VERSION:
+                legacy.append(
+                    {
+                        "date_id": did,
+                        "scene_num": scene,
+                        "scoring_version": version,
+                        "label_zh": LEGACY_SCORING_ZH,
+                    }
+                )
+                if current_only:
+                    continue
+                meeting_legacy += 1
             meeting_settled += 1
             for board in BOARD_DEFS:
                 board_row = (record.get("boards") or {}).get(board["id"]) or {}
@@ -1137,6 +1249,7 @@ def evaluate_hypothetical_returns(
                 "stored_races": meeting_settled,
                 "settled_races": meeting_settled,
                 "unsettled_races": meeting_unsettled,
+                "legacy_races": meeting_legacy,
             }
         )
 
@@ -1182,6 +1295,10 @@ def evaluate_hypothetical_returns(
         "rows": rows,
         "unsettled": unsettled,
         "n_unsettled": len(unsettled),
+        "scoring_version": SCORING_VERSION,
+        "current_only": bool(current_only),
+        "legacy_scoring": legacy,
+        "n_legacy_scoring": len(legacy),
         "hint_zh": HINT_ZH,
         "pick_rule_zh": "封盤凍結排名；獨贏／位置頭兩位；連贏／位置Q頭三位組合",
         "source": "stored_returns",

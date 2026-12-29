@@ -26,6 +26,7 @@ from .ranking import (
     score_horse,
 )
 from .ranking import window_seconds as span_seconds
+from .seal import effective_lifecycle, resolve_seal, sealed_view
 
 DISCLAIMER = (
     "estimated from WIN+PLA pool + odds; not official per-horse investment"
@@ -39,27 +40,15 @@ SEALED_WIN_EPS = 1.0
 
 
 def looks_sealed(snapshots: list[OddsSnapshot], *, n: int = SEALED_STAGNANT_FRAMES) -> bool:
-    """True when ever AT_POST/type≥5 and last n consecutive ΔWIN≈0."""
-    if len(snapshots) < n + 1:
-        return False
-    ever_post = any(
-        (s.scene_status is not None and s.scene_status >= 5)
-        or s.lifecycle in {"AT_POST", "SEALED"}
-        for s in snapshots
-    )
-    if not ever_post:
-        return False
-    recent = snapshots[-(n + 1) :]
-    for a, b in zip(recent, recent[1:]):
-        if abs(b.pool_win - a.pool_win) >= SEALED_WIN_EPS:
-            return False
-    return True
+    """True when ``resolve_seal`` confirms 封盤. ``n`` is kept for compatibility."""
+    del n
+    return resolve_seal(snapshots).sealed
 
 
 def race_state_for(lifecycle: str | None, snapshots: list[OddsSnapshot]) -> tuple[str, str | None]:
     if lifecycle == "CLOSED" or (snapshots and snapshots[-1].lifecycle == "CLOSED"):
         return "finished", "已完賽"
-    if lifecycle == "SEALED" or looks_sealed(snapshots):
+    if looks_sealed(snapshots) if snapshots else lifecycle == "SEALED":
         return "sealed", "已開賽／已封盤（彩池已靜止）"
     return "open", None
 
@@ -198,9 +187,13 @@ def deltas_from_snapshots(
     """Pair adjacent snapshots into ΔI frames for WIN or PLA."""
     out: list[WinAttributionDelta] = []
     attr = attribute_win_delta if pool.upper() == "WIN" else attribute_pla_delta
-    for t1, t2 in pair_snapshots(snapshots):
-        if skip_sealed and t2.lifecycle in {"SEALED", "CLOSED"}:
-            continue
+    snaps = list(snapshots)
+    if skip_sealed:
+        snaps, state = sealed_view(snaps)
+        anchor = state.anchor_index
+        if anchor is not None:
+            snaps = snaps[: anchor + 1]
+    for t1, t2 in pair_snapshots(snaps):
         d = attr(t1, t2)
         if d is not None:
             out.append(d)
@@ -221,20 +214,14 @@ def live_interval_pair(
     Uses the latest interval whose WIN pool, PLA pool, or WIN/PLA odds
     changed. A newer frame with the same pools and odds does not replace
     that pair, so the ranking stays on the last interval that moved.
-    After 封盤, the search stops at the first sealed snapshot. Seal is
-    confirmed only after stagnant frames, so later confirmation frames
-    are not used. Returns None when no interval has changed yet.
+    After 封盤, the search stops at the 封盤 anchor, so later confirmation
+    frames are not used. Returns None when no interval has changed yet.
     """
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    snaps, state = sealed_view(snapshots)
     if len(snaps) < 2:
         return None
-    sealed = looks_sealed(snaps) or snaps[-1].lifecycle in {"SEALED", "CLOSED"}
-    end_i = len(snaps) - 1
-    if sealed:
-        for i, snap in enumerate(snaps):
-            if snap.lifecycle in {"SEALED", "CLOSED"}:
-                end_i = i
-                break
+    anchor = state.anchor_index
+    end_i = len(snaps) - 1 if anchor is None else anchor
     for i in range(end_i, 0, -1):
         if _snapshot_pair_changed(snaps[i - 1], snaps[i]):
             return snaps[i - 1], snaps[i]
@@ -268,9 +255,7 @@ def build_live_leaderboard(
         field_horses=field_horses_from_snapshots(snapshots),
     )
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
-    life = snaps[-1].lifecycle
-    if looks_sealed(snaps) and life != "CLOSED":
-        life = "SEALED"
+    life = effective_lifecycle(snaps)
     state, message = race_state_for(life, snaps)
     board.lifecycle = life
     board.race_state = state
@@ -296,27 +281,20 @@ def build_rolling_leaderboard(
     if len(snapshots) < 2:
         return None
 
-    snaps = sorted(snapshots, key=lambda s: s.fetched_at)
-    life = snaps[-1].lifecycle
-    if looks_sealed(snaps) and life not in {"CLOSED"}:
-        life = "SEALED"
+    snaps, seal = sealed_view(snapshots)
+    life = effective_lifecycle(snaps, seal)
+    scored_snaps = snaps if seal.anchor_index is None else snaps[: seal.anchor_index + 1]
+    if len(scored_snaps) < 2:
+        return None
 
-    end = parse_fetched_at(snaps[-1].fetched_at)
+    end = parse_fetched_at(scored_snaps[-1].fetched_at)
     start = end - timedelta(seconds=window_seconds)
-    windowed = [s for s in snaps if parse_fetched_at(s.fetched_at) >= start]
+    windowed = [s for s in scored_snaps if parse_fetched_at(s.fetched_at) >= start]
     if len(windowed) < 2:
-        windowed = snaps[-2:]
+        windowed = scored_snaps[-2:]
 
-    rank_snaps = [
-        s
-        for s in windowed
-        if s.lifecycle not in {"SEALED", "CLOSED"} or s is windowed[-1]
-    ]
-    if len(rank_snaps) < 2:
-        rank_snaps = windowed
-
-    win_deltas = deltas_from_snapshots(rank_snaps, skip_sealed=True, pool="WIN")
-    pla_deltas = deltas_from_snapshots(rank_snaps, skip_sealed=True, pool="PLA")
+    win_deltas = deltas_from_snapshots(windowed, skip_sealed=False, pool="WIN")
+    pla_deltas = deltas_from_snapshots(windowed, skip_sealed=False, pool="PLA")
     if not win_deltas and not pla_deltas:
         return None
 

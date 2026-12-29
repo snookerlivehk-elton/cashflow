@@ -160,6 +160,7 @@ def test_http_endpoints(tmp_path):
         assert "/api/history" in html
         assert "/api/ops" in html
         assert "maybeJumpScene" in html
+        assert "const kept = state.statsPayload" in html
         assert "sceneSwitching" in html
         assert "loadedScene" in html
         assert "currentSceneConfirmedSealed" in html
@@ -193,9 +194,9 @@ def test_http_endpoints(tmp_path):
         assert "該區間" in html
         assert "晚窗起點到所選節點" in html
         assert "ΔWIN＋ΔPLA" in html
-        assert "本場第一幀到現在，直至封盤" in html
+        assert "基準幀到現在，直至封盤" in html
         assert "突發次數" in html
-        assert "最新一段間隔" in html
+        assert "最新一個固定時間格" in html
         assert "金額門檻" in html
         assert "大額流入" in html
         assert "依<strong>馬號</strong>列出" in html
@@ -205,6 +206,8 @@ def test_http_endpoints(tmp_path):
         assert "歷史累計名次指數" in html
         assert "參考用，不取代區間資金指數" in html
         assert "第 1 名 8 分" in html
+        assert "按固定時間格計分" in html
+        assert "相對<strong>基準幀</strong>" in html
         assert "只列最高的 6 匹" in html
         assert "/api/anomalies" in html
         assert "/api/rank-points" in html
@@ -213,12 +216,13 @@ def test_http_endpoints(tmp_path):
         assert "歷史賠率縮短指數" in html
         assert "歷史位置追趕指數" in html
         assert "/api/index-boards" in html
-        assert "假設投注回報" in html
+        assert "模擬投注回報" in html
+        assert "假設投注" not in html
         assert "歷史累計名次指數" in html
         live_html_chk = html[html.find('id="view-live"') : html.find('id="view-history"')]
         hist_html_chk = html[html.find('id="view-history"') : html.find('id="view-ops"')]
-        assert "假設投注回報" not in live_html_chk
-        assert "假設投注回報" in hist_html_chk
+        assert "模擬投注回報" not in live_html_chk
+        assert "模擬投注回報" in hist_html_chk
         assert "/api/hypothetical-returns" in html
         assert "returns-scroll" in html
         assert "histReturnsFrom" in html
@@ -339,7 +343,7 @@ def test_refresh_skips_live_when_sealed(tmp_path):
     for i, win in enumerate([10_000_000, 10_000_000, 10_000_000, 10_000_000]):
         store.append(
             OddsSnapshot(
-                fetched_at=f"2026-12-16T20:41:0{i}+08:00",
+                fetched_at=f"2026-12-16T20:4{i + 1}:00+08:00",
                 date_id=571,
                 scene_num=8,
                 win={"1": 4.0, "2": 8.0},
@@ -419,3 +423,68 @@ def test_scene_picker_highlight_follows_shown_scene():
     ]
     assert "loadCheckpoints(seq, scene)" in live_load
     assert "Keep checkpoint nodes on the latest live sample" in PAGE_HTML
+
+
+def test_stats_survives_partial_checkpoint_and_concurrent_reads(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    _seed(store)
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5],
+        default_scene=5,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=100,
+        min_delta_p=1000,
+        fetch_hkjc_results=False,
+    )
+    handler = make_handler(state)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=8)
+        conn.request("GET", "/api/stats?scene=5")
+        first = conn.getresponse()
+        payload = json.loads(first.read())
+        assert first.status == 200
+        assert payload["scene_num"] == 5
+
+        checkpoint = tmp_path / "checkpoints" / "571_scene5.json"
+        assert checkpoint.exists()
+        checkpoint.write_text("{", encoding="utf-8")
+        conn.request("GET", "/api/stats?scene=5")
+        rebuilt = conn.getresponse()
+        rebuilt_payload = json.loads(rebuilt.read())
+        assert rebuilt.status == 200
+        assert rebuilt_payload["scene_num"] == 5
+        assert rebuilt_payload.get("boards")
+
+        errors: list[BaseException] = []
+
+        def hammer() -> None:
+            try:
+                local = HTTPConnection("127.0.0.1", port, timeout=8)
+                for _ in range(12):
+                    local.request("GET", "/api/stats?scene=5")
+                    res = local.getresponse()
+                    body = json.loads(res.read())
+                    assert res.status == 200
+                    assert body["scene_num"] == 5
+                local.close()
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        workers = [threading.Thread(target=hammer) for _ in range(6)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        assert errors == []
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

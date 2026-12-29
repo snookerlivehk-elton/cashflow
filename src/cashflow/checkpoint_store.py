@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from pathlib import Path
 
 from .checkpoint_stats import attach_stat_boards, board_has_stat_boards
@@ -19,8 +20,9 @@ from .checkpoints import (
     build_checkpoint_board,
 )
 from .curves import DEFAULT_LATE_WINDOW_SEC
-from .leaderboard import looks_sealed
 from .models import OddsSnapshot
+from .scoring_version import SCORING_VERSION
+from .seal import resolve_seal
 from .store import JsonlSnapshotStore
 
 log = logging.getLogger(__name__)
@@ -32,6 +34,7 @@ class CheckpointBoardStore:
     def __init__(self, directory: str | Path) -> None:
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
 
     def _path(self, scene_num: int, date_id: int | None) -> Path:
         did = "na" if date_id is None else str(date_id)
@@ -39,28 +42,35 @@ class CheckpointBoardStore:
 
     def save(self, board: CheckpointBoard) -> Path:
         path = self._path(board.scene_num, board.date_id)
-        path.write_text(
-            json.dumps(board.to_dict(), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        payload = json.dumps(board.to_dict(), ensure_ascii=False, indent=2) + "\n"
+        tmp = path.with_name(path.name + ".tmp")
+        with self._lock:
+            tmp.write_text(payload, encoding="utf-8")
+            tmp.replace(path)
         return path
+
+    def _read_board(self, path: Path) -> CheckpointBoard | None:
+        try:
+            return CheckpointBoard.from_dict(
+                json.loads(path.read_text(encoding="utf-8"))
+            )
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            log.warning("failed to read checkpoints %s: %s", path, exc)
+            return None
 
     def load(
         self, scene_num: int, *, date_id: int | None = None
     ) -> CheckpointBoard | None:
-        if date_id is not None:
-            path = self._path(scene_num, date_id)
-            if path.exists():
-                return CheckpointBoard.from_dict(
-                    json.loads(path.read_text(encoding="utf-8"))
-                )
-            return None
-        matches = sorted(self.directory.glob(f"*_scene{scene_num}.json"))
-        if not matches:
-            return None
-        return CheckpointBoard.from_dict(
-            json.loads(matches[-1].read_text(encoding="utf-8"))
-        )
+        with self._lock:
+            if date_id is not None:
+                path = self._path(scene_num, date_id)
+                if path.exists():
+                    return self._read_board(path)
+                return None
+            matches = sorted(self.directory.glob(f"*_scene{scene_num}.json"))
+            if not matches:
+                return None
+            return self._read_board(matches[-1])
 
     def upsert_from_snapshots(
         self,
@@ -69,20 +79,22 @@ class CheckpointBoardStore:
         late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
         top_n: int | None = DEFAULT_TOP_N,
         min_abs_delta_i: float = DEFAULT_MIN_ABS_DELTA_I,
+        force: bool = False,
     ) -> CheckpointBoard | None:
         existing = self.load(snapshots[-1].scene_num, date_id=snapshots[-1].date_id) if snapshots else None
-        sealed_now = bool(snapshots) and (
-            looks_sealed(snapshots)
-            or snapshots[-1].lifecycle in {"SEALED", "CLOSED"}
-        )
         if (
-            existing is not None
+            not force
+            and existing is not None
             and existing.sealed
             and existing.stat_boards_locked
             and board_has_stat_boards(existing)
-            and sealed_now
         ):
-            return existing
+            # Older versions wait for `cashflow rebuild` instead of a mass rewrite.
+            if existing.scoring_version != SCORING_VERSION:
+                return existing
+            seal = resolve_seal(snapshots)
+            if seal.sealed and seal.anchor_at == existing.post_time:
+                return existing
         board = build_checkpoint_board(
             snapshots,
             late_window_sec=late_window_sec,
