@@ -103,7 +103,7 @@ BOARD_DEFS = (
     },
     {
         "id": "odds_shorten",
-        "label_zh": "賠率縮短指數",
+        "label_zh": "落飛指數",
         "positive_only": True,
     },
     {
@@ -136,7 +136,7 @@ CHECKPOINT_BOARD_DEFS = (
     },
     {
         "id": "odds_shorten",
-        "label_zh": "賠率縮短指數",
+        "label_zh": "落飛指數",
         "positive_only": True,
     },
     {

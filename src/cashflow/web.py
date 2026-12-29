@@ -551,7 +551,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="flags" id="flags"></div>
     <section class="panel" id="intervalTopPanel">
       <h2>區間資金指數</h2>
-      <p class="hint">按最近一次獨贏池、位置池或賠率有變動的相鄰幀排名。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。</p>
+      <p class="hint">按最近一次獨贏池、位置池或賠率有變動的相鄰幀排名。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
@@ -562,8 +562,8 @@ PAGE_HTML = """<!DOCTYPE html>
       <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="indexShortenPanel">
-      <h2>賠率縮短指數（參考）</h2>
-      <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。比值＝現在獨贏／基準獨贏。只留兩幀獨贏都大於 1 且小於 999 的馬。分數＝1－比值。現在獨贏低於基準才得正分，縮得越多分越高。等於基準得 0 分，不入正分榜，可列在表底，不給名次。高於基準按幅度扣分，分數為負。中間某一段賠率回升，只要現在仍低於基準，累計仍算縮短。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。歷史命中率見歷史頁和統計頁的模擬投注。</p>
+      <h2>落飛指數（參考）</h2>
+      <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。比值＝現在獨贏／基準獨贏。只留兩幀獨贏都大於 1 且小於 999 的馬。分數＝1－比值。現在獨贏低於基準（落飛）才得正分，落飛越多分越高。等於基準得 0 分，不入正分榜，可列在表底，不給名次。高於基準（回飛）按幅度扣分，分數為負。中間某一段回飛，只要現在仍低於基準，累計仍算落飛。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。歷史命中率見歷史頁和統計頁的模擬投注。</p>
       <div class="cp-meta" id="indexShortenMeta"></div>
       <div class="index-split">
         <div id="indexShortenBoard"><p class="empty">載入中…</p></div>
@@ -629,12 +629,12 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="liveAnomalyPanel">
       <h2>即時流入異常（參考）</h2>
-      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、合計，以及是否大額流入、獨贏賠率有沒有縮短。這一段不再達標就會下榜。</p>
+      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、合計，以及是否大額流入、獨贏賠率有沒有落飛。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="consensusPanel">
       <h2>綜合指數</h2>
-      <p class="hint">六種排序按名次換分後加權：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。每種第 1 名 6 分，直到第 6 名 1 分。只列綜合分最高的 6 匹，跟著刷新更新。綜合指數名次按分數排列，市場熱門名次按當時獨贏賠率由熱到冷排列。</p>
+      <p class="hint">六種排序按名次換分後加權：區間資金指數 30、累計名次指數 15、落飛指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。每種第 1 名 6 分，直到第 6 名 1 分。只列綜合分最高的 6 匹，跟著刷新更新。綜合指數名次按分數排列，市場熱門名次按當時獨贏賠率由熱到冷排列。</p>
       <div id="consensusBoard"><p class="empty">載入中…</p></div>
     </section>
   </section>
@@ -705,8 +705,8 @@ PAGE_HTML = """<!DOCTYPE html>
       <div id="histRankPointsBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel" id="histIndexShortenPanel">
-      <h2>歷史賠率縮短指數（參考）</h2>
-      <p class="hint">參考用，不是歷史主排名。公式與臨場賠率縮短指數相同：對基準累計，沒變 0 分不入正分榜，上升扣分，封盤後凍結。歷史命中率見模擬投注回報。</p>
+      <h2>歷史落飛指數（參考）</h2>
+      <p class="hint">參考用，不是歷史主排名。公式與臨場落飛指數相同：對基準累計，沒變 0 分不入正分榜，回飛扣分，封盤後凍結。歷史命中率見模擬投注回報。</p>
       <div class="cp-meta" id="histIndexShortenMeta"></div>
       <div class="index-split">
         <div id="histIndexShortenBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -748,20 +748,20 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histConsensusPanel">
       <h2>綜合指數</h2>
-      <p class="hint">與臨場相同的加權算法：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。按目前選中的賽馬日與場次計算。只列綜合分最高的 6 匹。綜合指數名次按分數排列，市場熱門名次按當時獨贏賠率由熱到冷排列。</p>
+      <p class="hint">與臨場相同的加權算法：區間資金指數 30、累計名次指數 15、落飛指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。按目前選中的賽馬日與場次計算。只列綜合分最高的 6 匹。綜合指數名次按分數排列，市場熱門名次按當時獨贏賠率由熱到冷排列。</p>
       <div id="histConsensusBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
   </section>
 
   <section class="view" id="view-stats" hidden>
-    <p class="hint" id="statsHint">總覽同時列出綜合指數和各指數的臨場前 6 名馬號和即時名次變動，以及模擬投注回報。順序是綜合指數、區間資金指數、賠率縮短指數、位置追趕指數、累計名次指數、突發流入指數。詳細分數和檢查點表留在分頁。綜合指數權重：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。名次分第 1 名 6 分到第 6 名 1 分。封盤後節點鎖定。</p>
+    <p class="hint" id="statsHint">總覽同時列出綜合指數和各指數的臨場前 6 名馬號和即時名次變動，以及模擬投注回報。順序是綜合指數、區間資金指數、落飛指數、位置追趕指數、累計名次指數、突發流入指數。詳細分數和檢查點表留在分頁。綜合指數權重：區間資金指數 30、累計名次指數 15、落飛指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。名次分第 1 名 6 分到第 6 名 1 分。封盤後節點鎖定。</p>
     <div class="day-nav" id="statsDayNav"></div>
     <div class="scene-nav" id="statsSceneNav" aria-label="統計場次"></div>
     <div class="meta" id="statsMeta"></div>
     <div class="stats-tabs" id="statsBoardTabs"></div>
     <section class="panel" id="statsOverviewPanel">
       <h2>指數總覽</h2>
-      <p class="hint">每個指數一列。左邊是指數名稱，右邊由左到右是臨場前 6 名馬號。賠率縮短指數只列正分馬。旁邊的小字是即時名次變動，上升為正。點名稱可看該指數的詳細數字。</p>
+      <p class="hint">每個指數一列。左邊是指數名稱，右邊由左到右是臨場前 6 名馬號。落飛指數只列正分馬。旁邊的小字是即時名次變動，上升為正。點名稱可看該指數的詳細數字。</p>
       <div class="cp-meta" id="statsOverviewMeta"></div>
       <div id="statsOverview"><p class="empty">載入中…</p></div>
     </section>
@@ -1802,7 +1802,7 @@ function renderLiveAnomalies(rows) {
     box.innerHTML = '<p class="empty">最新一段沒有達到突發金額門檻</p>';
     return;
   }
-  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>大額</th><th>獨贏縮短</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>大額</th><th>獨贏落飛</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.horse + '</td><td>' + shortTime(e.t) + '</td><td class="mono">'
       + fmt(e.amount) + '</td><td class="mono">'
@@ -1998,7 +1998,7 @@ function renderConsensus(boardId, data) {
   const rankLabels = [
     ['interval', '區間'],
     ['rank_points', '累計分'],
-    ['shorten', '縮短'],
+    ['shorten', '落飛'],
     ['gap', '位置'],
     ['cumulative', '累計金'],
     ['sudden', '突發'],
@@ -2637,8 +2637,8 @@ async function load(live, opts) {
 function oddsMove(t1, t2) {
   const a = Number(t1), b = Number(t2);
   if (!(a > 0) || !(b > 0)) return { zh: '—', cls: 'move-flat' };
-  if (b < a) return { zh: '縮短', cls: 'move-short' };
-  if (b > a) return { zh: '拉長', cls: 'move-long' };
+  if (b < a) return { zh: '落飛', cls: 'move-short' };
+  if (b > a) return { zh: '回飛', cls: 'move-long' };
   return { zh: '持平', cls: 'move-flat' };
 }
 
@@ -2711,7 +2711,7 @@ function render(data) {
       ? (e.odds_t1 + '→' + e.odds_t2) : '—';
     const move = oddsMove(e.odds_t1, e.odds_t2);
     const rate = (e.rate_per_sec != null) ? fmt(e.rate_per_sec) : '—';
-    const mark = e.shortened ? ' <span class="short">縮</span>' : '';
+    const mark = e.shortened ? ' <span class="short">落飛</span>' : '';
     html += '<tr>'
       + '<td>' + e.rank + '</td>'
       + '<td>' + e.horse + mark + '</td>'
@@ -2968,7 +2968,7 @@ async function loadHistScene() {
     renderIndexBoards(idata, true);
   } catch (e) {
     renderIndexBoards(null, true);
-    if ($('histIndexShortenBoard')) $('histIndexShortenBoard').innerHTML = '<p class="empty">尚無賠率縮短指數</p>';
+    if ($('histIndexShortenBoard')) $('histIndexShortenBoard').innerHTML = '<p class="empty">尚無落飛指數</p>';
     if ($('histIndexGapBoard')) $('histIndexGapBoard').innerHTML = '<p class="empty">尚無位置追趕指數</p>';
   }
   try {
@@ -3066,7 +3066,7 @@ function horseChipStyle(horse) {
 const STATS_BOARDS = [
   { id: 'consensus', title: '綜合指數', score: '綜合分' },
   { id: 'latest_interval', title: '區間資金指數', score: '金額' },
-  { id: 'odds_shorten', title: '賠率縮短指數', score: '分數' },
+  { id: 'odds_shorten', title: '落飛指數', score: '分數' },
   { id: 'pla_catchup', title: '位置追趕指數', score: '分數' },
   { id: 'rank_points', title: '累計名次指數', score: '分數' },
   { id: 'burst_count', title: '突發流入指數', score: '次數' },
@@ -3685,7 +3685,7 @@ def index_boards_payload(
     scene: int,
     date_id: int | None = None,
 ) -> dict[str, Any]:
-    """賠率縮短指數 and 位置追趕指數 reference boards. Does not replace live rank."""
+    """落飛指數 and 位置追趕指數 reference boards. Does not replace live rank."""
     snaps = store.load_scene(scene, date_id=date_id)
     if date_id is None and snaps and snaps[-1].date_id is not None:
         latest_date = snaps[-1].date_id
@@ -4068,7 +4068,7 @@ def stats_payload(
         "boards": boards,
         "weights": dict((consensus.get("weights") or {})),
         "hint_zh": (
-            "總覽列出綜合指數、區間資金指數、賠率縮短指數、位置追趕指數、累計名次指數、突發流入指數的臨場前 6 名馬號和即時名次變動。"
+            "總覽列出綜合指數、區間資金指數、落飛指數、位置追趕指數、累計名次指數、突發流入指數的臨場前 6 名馬號和即時名次變動。"
             "臨場顯示最新值。封盤前 T-N 距最新快照 N 分鐘，封盤後固定為封盤前 N 分鐘。檢查點分數和名次由該節點時間之前的快照重算後保存。"
             "檢查點變動相對上一檢查點。即時名次變動相對上一幀計分。"
             "封盤後節點鎖定。綜合指數的檢查點用該節點已存的區間排名和累計資金名次。"

@@ -185,7 +185,7 @@ def test_unsealed_or_missing_results_are_unsettled(tmp_path):
     assert {row["board_zh"] for row in payload["rows"]} == {
         "區間資金指數",
         "累計名次指數",
-        "賠率縮短指數",
+        "落飛指數",
         "位置追趕指數",
         "突發流入指數",
         "綜合指數",
