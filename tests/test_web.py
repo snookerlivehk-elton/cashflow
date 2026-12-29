@@ -187,6 +187,8 @@ def test_http_endpoints(tmp_path):
         assert "即時流入異常" in html
         assert "參考用" in html
         assert "累計資金參考" in html
+        assert 'id="cumBoard"' not in html
+        assert 'id="cumCpBoard"' in html
         assert "累計名次指數" in html
         assert "歷史累計名次指數" in html
         assert "/api/anomalies" in html
