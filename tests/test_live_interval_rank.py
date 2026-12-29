@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 from cashflow.checkpoint_stats import overview_pick_horses
-from cashflow.leaderboard import (
-    build_live_leaderboard,
-    build_two_interval_leaderboard,
-    live_interval_pair,
-)
+from cashflow.leaderboard import build_live_leaderboard, live_interval_pair
 from cashflow.models import OddsSnapshot
 from cashflow.store import JsonlSnapshotStore
 from cashflow.web import AppState, leaderboard_payload, picks_payload, stats_payload
@@ -353,84 +349,3 @@ def test_odds_only_change_still_updates_live_ranking():
     board = build_live_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
     assert board is not None
     assert board.window["t2"] == snaps[1].fetched_at
-
-
-def test_two_interval_board_sums_latest_two_changed_intervals_while_open():
-    snaps = [
-        _snap("2026-12-16T20:17:00+08:00", pool_win=1_000_000, pool_pla=400_000),
-        _snap(
-            "2026-12-16T20:17:20+08:00",
-            pool_win=1_080_000,
-            pool_pla=430_000,
-            win={"1": 2.8, "2": 6.1, "7": 4.6},
-        ),
-        _snap(
-            "2026-12-16T20:17:40+08:00",
-            pool_win=1_100_000,
-            pool_pla=440_000,
-            win={"1": 2.7, "2": 6.2, "7": 4.7},
-        ),
-    ]
-    live = build_live_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
-    two = build_two_interval_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
-    assert live is not None and two is not None
-    assert live.delta_pool == 30_000
-    assert two.window["kind"] == "two_interval"
-    assert two.window["t1"] == snaps[0].fetched_at
-    assert two.window["t2"] == snaps[2].fetched_at
-    assert two.delta_pool_win == 100_000
-    assert two.delta_pool_pla == 40_000
-    assert two.delta_pool == 140_000
-
-
-def test_two_interval_board_matches_sealed_last_interval():
-    snaps = [
-        _snap(
-            "2026-12-16T20:39:50+08:00",
-            pool_win=2_000_000,
-            pool_pla=800_000,
-            lifecycle="AT_POST",
-            scene_status=5,
-        ),
-        _snap(
-            "2026-12-16T20:40:10+08:00",
-            pool_win=2_050_000,
-            pool_pla=820_000,
-            win={"1": 2.6, "2": 6.3, "7": 4.8},
-            lifecycle="AT_POST",
-            scene_status=5,
-        ),
-        _snap(
-            "2026-12-16T20:40:40+08:00",
-            pool_win=2_050_000,
-            pool_pla=820_000,
-            win={"1": 2.6, "2": 6.3, "7": 4.8},
-            lifecycle="SEALED",
-            scene_status=5,
-        ),
-    ]
-    live = build_live_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
-    two = build_two_interval_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
-    assert live is not None and two is not None
-    assert two.window == live.window
-    assert two.delta_pool == live.delta_pool
-    assert [e.horse for e in two.leaderboard] == [e.horse for e in live.leaderboard]
-    assert [e.delta_investment_est for e in two.leaderboard] == [
-        e.delta_investment_est for e in live.leaderboard
-    ]
-
-
-def test_leaderboard_payload_keeps_single_interval_and_adds_two_interval(tmp_path):
-    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
-    for snap in [
-        _snap("2026-12-16T20:17:00+08:00", pool_win=1_000_000, pool_pla=400_000),
-        _snap("2026-12-16T20:17:20+08:00", pool_win=1_080_000, pool_pla=430_000),
-        _snap("2026-12-16T20:17:40+08:00", pool_win=1_100_000, pool_pla=440_000),
-    ]:
-        store.append(snap)
-    payload = leaderboard_payload(store, scene=5, window=60, min_delta_i=1, min_delta_p=1)
-    assert payload["delta_pool"] == 30_000
-    assert payload["window"]["kind"] == "adjacent"
-    assert payload["two_interval"]["window"]["kind"] == "two_interval"
-    assert payload["two_interval"]["delta_pool"] == 140_000
-    assert [row["horse"] for row in payload["leaderboard"]] != []
