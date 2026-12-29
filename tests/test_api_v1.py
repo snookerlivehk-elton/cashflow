@@ -149,6 +149,8 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert "delta_win" in row and "delta_pla" in row
         assert "delta_investment_est" in row
         assert board["sealed"] is False
+        assert isinstance(board["two_interval"]["leaderboard"], list)
+        assert "kind" in board["two_interval"]["window"]
 
         conn.request("GET", "/api/v1/curves?scene=5")
         curves = json.loads(conn.getresponse().read())
@@ -425,6 +427,7 @@ def test_j18_docs_cover_anomaly_pull():
     assert "/api/v1/index-boards" in text
     assert "/api/v1/consensus" in text
     assert "/api/v1/picks" in text
+    assert "two_interval" in text
     assert "排序保持上一轮" in text
     assert "count_board" in text
     assert "live_board" in text

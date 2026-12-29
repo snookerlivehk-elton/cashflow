@@ -53,6 +53,7 @@ from .curves import (
 )
 from .leaderboard import (
     build_live_leaderboard,
+    build_two_interval_leaderboard,
     looks_sealed,
     race_state_for,
 )
@@ -107,7 +108,7 @@ PAGE_HTML = """<!DOCTYPE html>
       var(--bg);
     color: var(--text);
   }
-  main { max-width: 960px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+  main { max-width: 1280px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
   .top {
     display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
     gap: 0.75rem 1rem; margin-bottom: 0.85rem;
@@ -227,6 +228,17 @@ PAGE_HTML = """<!DOCTYPE html>
     margin-top: 1.15rem; padding-top: 0.95rem; border-top: 1px solid var(--line);
   }
   .panel h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.3rem; }
+  .interval-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 0.75rem; margin: 0 0 0.3rem;
+  }
+  .interval-head h2 { margin: 0; }
+  .interval-head h2.interval-head-right { text-align: right; margin-left: auto; }
+  .interval-split { display: grid; gap: 1rem; }
+  .interval-split .board-scroll { overflow-x: auto; }
+  @media (min-width: 980px) {
+    .interval-split { grid-template-columns: 1fr 1fr; }
+  }
   .panel .hint { color: var(--muted); font-size: 0.78rem; margin: 0 0 0.7rem; }
   .board-help {
     margin: 0 0 0.75rem; padding: 0.7rem 0.85rem;
@@ -536,10 +548,22 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
     <section class="panel" id="intervalTopPanel">
-      <h2>區間資金指數</h2>
-      <p class="hint help">顯示<strong>最近一次有變動的相鄰幀</strong>每一匹有可用賠率的馬的 ΔWIN、ΔPLA 與合計，包括零與負流入。時間窗是最近一次獨贏池、位置池或賠率有變動的相鄰兩張快照；新快照若池子和賠率都沒變，排序保持上一輪。<strong>封盤</strong>後只留封盤前最後一個有變動的間隔，不加總。排名規則：按該間隔 <strong>ΔWIN＋ΔPLA</strong> 合計由大到小，名次 1 在最上。</p>
-      <div class="cp-meta" id="liveIntervalMeta"></div>
-      <div id="board"><p class="empty">載入中…</p></div>
+      <div class="interval-head">
+        <h2>區間資金指數</h2>
+        <h2 class="interval-head-right">兩段區間資金指數</h2>
+      </div>
+      <p class="hint help"><strong>區間資金指數</strong>（左邊）：顯示<strong>最近一次有變動的相鄰幀</strong>每一匹有可用賠率的馬的 ΔWIN、ΔPLA 與合計，包括零與負流入。時間窗是最近一次獨贏池、位置池或賠率有變動的相鄰兩張快照。排名規則：按該間隔 <strong>ΔWIN＋ΔPLA</strong> 合計由大到小，名次 1 在最上。</p>
+      <p class="hint help"><strong>兩段區間資金指數</strong>（右邊）：顯示同一批馬最近兩段有變動間隔的 ΔWIN、ΔPLA 與合計。時間窗是臨場最近兩段有變動的相鄰間隔，只有一段時與左邊相同。排名規則：把這兩段的 <strong>ΔWIN＋ΔPLA</strong> 加總後由大到小。新快照若池子和賠率都沒變，兩邊都保持上一輪。<strong>封盤</strong>後兩邊都只留封盤前最後一個有變動的間隔，不加總。統計、綜合指數與 picks 仍用左邊的單段排名。</p>
+      <div class="interval-split">
+        <div>
+          <div class="cp-meta" id="liveIntervalMeta"></div>
+          <div class="board-scroll" id="board"><p class="empty">載入中…</p></div>
+        </div>
+        <div>
+          <div class="cp-meta" id="twoIntervalMeta"></div>
+          <div class="board-scroll" id="twoIntervalBoard"><p class="empty">載入中…</p></div>
+        </div>
+      </div>
     </section>
     <section class="panel" id="rankPointsPanel">
       <h2>累計名次指數</h2>
@@ -852,6 +876,9 @@ const state = {
   windowSec: 0,
   refreshMode: 'auto',
   lastJumpedFrom: null,
+  loadedScene: null,
+  sceneSwitching: false,
+  sceneSwitchSeq: 0,
   sealedHoldScene: null,
   sealedHoldReturnedAt: 0,
   sealedHoldTimer: null,
@@ -1202,9 +1229,14 @@ async function refreshSceneStatus() {
     setQs({ scene: state.scene });
   }
   renderSceneNav('sceneNav', scenes, state.scene, async (n) => {
+    const token = beginSceneSwitch();
     state.scene = n;
     state.lastJumpedFrom = null;
     await refreshSceneStatus();
+    if (Number(state.scene) !== Number(n) || token !== state.sceneSwitchSeq) {
+      endSceneSwitch(token);
+      return;
+    }
     if (sceneIsSettled(sceneStatusRow(n))) markSealedHold(n);
     else clearSealedHold();
     state.rankCurveHorses = null;
@@ -1212,8 +1244,23 @@ async function refreshSceneStatus() {
     setQs({ scene: n });
     clearLiveSceneView();
     showBanner(null);
-    load(false).then(armTimer);
+    load(false).then(() => {
+      endSceneSwitch(token);
+      armTimer();
+    });
   }, state.scenesStatus);
+}
+
+function beginSceneSwitch() {
+  state.sceneSwitchSeq += 1;
+  state.sceneSwitching = true;
+  state.lifecycle = null;
+  state.loadedScene = null;
+  return state.sceneSwitchSeq;
+}
+
+function endSceneSwitch(token) {
+  if (token === state.sceneSwitchSeq) state.sceneSwitching = false;
 }
 
 const SEALED_HOLD_MS = 5 * 60 * 1000;
@@ -1314,6 +1361,13 @@ function armTimer() {
 
 async function tick() {
   if (state.page !== 'live') return;
+  if (state.sceneSwitching) return;
+  // Sealed lifecycle belongs to the scene whose board is already on screen.
+  // A just-selected next race must not inherit the previous race's seal.
+  if (Number(state.loadedScene) !== Number(state.scene)) {
+    if (!state.busy) await load(false, { light: true });
+    return;
+  }
   if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
     if (!state.checkpoints || !state.checkpoints.sealed) {
       await loadCheckpoints(state.loadSeq, state.scene);
@@ -1361,11 +1415,30 @@ async function pickNextActiveScene(current) {
   return other ? other.scene_num : null;
 }
 
-async function maybeJumpScene() {
+async function currentSceneConfirmedSealed(scene) {
+  if (Number(state.loadedScene) === Number(scene)
+      && (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED')) {
+    return true;
+  }
+  let st = sceneStatusRow(scene);
+  if (!st) {
+    await refreshSceneStatus();
+    st = sceneStatusRow(scene);
+  }
+  return sceneIsSettled(st);
+}
+
+async function maybeJumpScene(opts) {
+  opts = opts || {};
+  // A switch in progress may still jump after the new scene's own board is loaded.
+  if (state.sceneSwitching && !opts.afterLoad) return;
   if ($('replayMode') && $('replayMode').checked) return;
   if ($('nodeReplayMode') && $('nodeReplayMode').checked) return;
   const cur = state.scene;
   if (state.lastJumpedFrom === cur) return;
+  if (!(await currentSceneConfirmedSealed(cur))) return;
+  if (Number(state.scene) !== Number(cur)) return;
+  if (state.sceneSwitching && !opts.afterLoad) return;
   if (Number(state.sealedHoldScene) === Number(cur)) {
     const held = sceneStatusRow(cur);
     if (!held || !held.sealed_at) await refreshSceneStatus();
@@ -1376,6 +1449,9 @@ async function maybeJumpScene() {
   }
   const next = await pickNextActiveScene(cur);
   if (next == null || Number(next) === Number(cur)) return;
+  if (Number(state.scene) !== Number(cur)) return;
+  if (state.sceneSwitching && !opts.afterLoad) return;
+  const token = beginSceneSwitch();
   clearSealedHold();
   state.lastJumpedFrom = cur;
   state.scene = next;
@@ -1383,9 +1459,13 @@ async function maybeJumpScene() {
   clearLiveSceneView();
   setQs({ scene: next });
   showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
-  await refreshSceneStatus();
-  await load(true);
-  armTimer();
+  try {
+    await refreshSceneStatus();
+    await load(true);
+  } finally {
+    endSceneSwitch(token);
+    armTimer();
+  }
 }
 
 function drawCurve(canvasId, legendId, series, scrubIndex) {
@@ -1468,6 +1548,8 @@ function liveLoadCurrent(seq, scene) {
 
 function clearLiveSceneView() {
   $('board').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('twoIntervalBoard')) $('twoIntervalBoard').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('twoIntervalMeta')) $('twoIntervalMeta').textContent = '';
   $('meta').innerHTML = '';
   $('flags').innerHTML = '';
   if ($('countBoard')) $('countBoard').innerHTML = '<p class="empty">載入中…</p>';
@@ -2272,7 +2354,7 @@ async function load(live, opts) {
       if (state.curve && state.curve.points && state.curve.points.length) {
         $('replayScrub').disabled = !$('replayMode').checked;
       }
-      await maybeJumpScene();
+      await maybeJumpScene({ afterLoad: true });
     } else {
       state.lastJumpedFrom = null;
     }
@@ -2300,6 +2382,8 @@ async function load(live, opts) {
 
 function render(data) {
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
+  if (data.scene_num != null) state.loadedScene = Number(data.scene_num);
+  else state.loadedScene = Number(state.scene);
   state.lifecycle = data.lifecycle || null;
   state.suggestedSec = data.suggested_refresh_sec != null
     ? data.suggested_refresh_sec : state.suggestedSec;
@@ -2334,12 +2418,18 @@ function render(data) {
     : '';
   $('disclaimer').textContent = data.disclaimer
     || 'estimated from WIN+PLA pool + odds; not official per-horse investment';
-  const boardBox = $('board');
-  const metaBox = $('liveIntervalMeta');
+  renderIntervalBoard($('board'), $('liveIntervalMeta'), data, rows, '相鄰幀 ');
+  const two = data.two_interval || {};
+  const twoRows = Array.isArray(two.leaderboard) ? two.leaderboard : [];
+  const twoPrefix = (two.window && two.window.kind === 'two_interval') ? '兩段 ' : '相鄰幀 ';
+  renderIntervalBoard($('twoIntervalBoard'), $('twoIntervalMeta'), two, twoRows, twoPrefix);
+}
+
+function renderIntervalBoard(boardBox, metaBox, data, rows, prefix) {
   const win = data.window || {};
   if (metaBox) {
     if (win.t1 && win.t2) {
-      metaBox.textContent = '相鄰幀 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2)
+      metaBox.textContent = prefix + shortTime(win.t1) + ' → ' + shortTime(win.t2)
         + ' · 區間ΔP ' + fmt(data.delta_pool);
     } else {
       metaBox.textContent = '';
@@ -2349,7 +2439,8 @@ function render(data) {
     if (boardBox) {
       if (state.meetingActive === false) {
         boardBox.innerHTML = '<p class="empty">休市中。切換至「歷史」可查看保留賽馬日曲線與數字。</p>';
-      } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
+      } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED'
+          || state.lifecycle === 'SEALED') {
         boardBox.innerHTML = '<p class="empty">封盤前最後一個間隔尚無可用排名。</p>';
       } else {
         boardBox.innerHTML = '<p class="empty">尚無區間排名（需要 ≥2 幀快照）</p>';
@@ -3268,6 +3359,7 @@ def leaderboard_payload(
                 "pool": "WIN+PLA",
                 "delta_pool": 0.0,
                 "leaderboard": [],
+                "two_interval": {"window": {"kind": "insufficient"}, "leaderboard": [], "delta_pool": 0.0},
                 "flags": ["need_more_snapshots"],
                 "disclaimer": (
                     "estimated from WIN+PLA pool + odds; "
@@ -3306,6 +3398,7 @@ def leaderboard_payload(
                 "delta_pool_win": delta_pool_win,
                 "delta_pool_pla": delta_pool_pla,
                 "leaderboard": [],
+                "two_interval": {"window": {"kind": "empty"}, "leaderboard": [], "delta_pool": 0.0},
                 "flags": ["no_attributable_delta"],
                 "disclaimer": "estimated from pool + odds; not official per-horse investment",
                 "snapshot_count": len(snaps),
@@ -3316,6 +3409,17 @@ def leaderboard_payload(
 
     out = board.to_dict()
     out["snapshot_count"] = len(snaps)
+    two = build_two_interval_leaderboard(
+        snaps,
+        min_abs_delta_i=min_delta_i,
+        min_delta_p=min_delta_p,
+        top_n=top,
+    )
+    out["two_interval"] = two.to_dict() if two is not None else {
+        "window": {"kind": "empty"},
+        "leaderboard": [],
+        "delta_pool": 0.0,
+    }
     return _enrich_refresh_meta(out, snaps, **enrich_kw)
 
 

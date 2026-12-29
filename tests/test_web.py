@@ -116,6 +116,9 @@ def test_http_endpoints(tmp_path):
         assert "預設只畫此圖旁邊排名的前 6 匹" in html
         assert "排名表仍列出全場" in html
         assert "區間資金指數" in html
+        assert "兩段區間資金指數" in html
+        assert "interval-head-right" in html
+        assert "twoIntervalBoard" in html
         assert "綜合指數" in html
         assert "綜合號碼" not in html
         assert "最新區間排名" not in html
@@ -129,7 +132,7 @@ def test_http_endpoints(tmp_path):
         assert "consensusBoard" in html
         assert "histConsensusBoard" in html
         assert "所獲名次" in html
-        assert "排序保持上一輪" in html
+        assert "兩邊都保持上一輪" in html
         assert "保留約 15 個賽馬日" in html
         assert "密封" not in html
         assert "pageNav" in html
@@ -160,6 +163,10 @@ def test_http_endpoints(tmp_path):
         assert "/api/history" in html
         assert "/api/ops" in html
         assert "maybeJumpScene" in html
+        assert "sceneSwitching" in html
+        assert "loadedScene" in html
+        assert "currentSceneConfirmedSealed" in html
+        assert "beginSceneSwitch" in html
         assert "manualSealedHoldActive" in html
         assert "SEALED_HOLD_MS = 5 * 60 * 1000" in html
         assert "sealed_at" in html
@@ -185,6 +192,7 @@ def test_http_endpoints(tmp_path):
         assert "累計資金參考" in html
         assert "參考用" in html
         assert "最近一次有變動的相鄰幀" in html
+        assert "臨場最近兩段有變動的相鄰間隔" in html
         assert "封盤前最後一個有變動的間隔" in html
         assert "該區間" in html
         assert "晚窗起點到所選節點" in html
