@@ -160,6 +160,10 @@ def test_http_endpoints(tmp_path):
         assert "/api/history" in html
         assert "/api/ops" in html
         assert "maybeJumpScene" in html
+        assert "manualSealedHoldActive" in html
+        assert "SEALED_HOLD_MS = 5 * 60 * 1000" in html
+        assert "sealed_at" in html
+        assert "markSealedHold" in html
         assert "curveCanvas" in html
         assert "replayMode" in html
         assert "/api/curves" in html
