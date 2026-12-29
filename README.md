@@ -59,6 +59,7 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
 | `GET /api/results?scene=&date_id=` | Stored official finishing order for history boards (read only) |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
+| `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q share (reference only; freezes at 封盤) |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
 | `GET /api/index-boards?scene=&date_id=` | 賠率縮短 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
@@ -230,7 +231,7 @@ Non-money reference data (jockey, trainer, draw, weight, rating, form) is kept u
 
 ### 連贏 and 位置Q combination odds
 
-Each poll also writes the rank endpoint's `qin_list` and `qpl_list` to `data/combos/{date_id}_scene{n}.jsonl`, with the snapshot's `fetched_at` and the QIN and QPL pool totals. Race days past the retention window are gzipped and kept. These rows are not used for scoring.
+Each poll also writes the rank endpoint's `qin_list` and `qpl_list` to `data/combos/{date_id}_scene{n}.jsonl`, with the snapshot's `fetched_at` and the QIN and QPL pool totals. Race days past the retention window are gzipped and kept. These rows are not used for scoring. The live page's 綜合資金列表 shows each horse's share of these combinations and its change over the latest burst bucket.
 
 ```bash
 cashflow combos --store data/snapshots.jsonl --date-id 575 --scene 1 [--json]

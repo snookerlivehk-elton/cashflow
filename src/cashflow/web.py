@@ -75,6 +75,8 @@ from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .poller import Poller, PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
+from .combo_store import ComboStore, default_combo_dir
+from .money_list import build_money_list
 from .finalize import FINALIZE_INTERVAL_SEC, finalize_pending_days
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
@@ -356,6 +358,26 @@ PAGE_HTML = """<!DOCTYPE html>
   .overlap-table th, .overlap-table td { white-space: nowrap; padding: 0.4rem 0.5rem; }
   .overlap-table th:first-child, .overlap-table td:first-child { text-align: left; }
   .sort-toggle { font-size: 0.78rem; margin: 0 0 0.5rem; }
+  .money-list th, .money-list td { text-align: right; padding: 0.4rem 0.6rem; }
+  .money-list th:first-child, .money-list td.ml-horse { text-align: left; }
+  .ml-num { display: block; font-size: 1.1rem; font-weight: 700; }
+  .ml-main { display: block; }
+  .ml-sub { display: block; font-size: 0.74rem; color: var(--muted); }
+  .ml-mark { display: inline-block; margin-left: 0.3rem; padding: 0 0.3rem; border-radius: 4px; font-size: 0.68rem; font-weight: 700; }
+  .ml-burst { background: rgba(230, 170, 60, 0.2); color: var(--warn); }
+  .ml-large { background: var(--bad); color: #fff; }
+  td.ml-on-burst { background: rgba(230, 170, 60, 0.08); }
+  td.ml-on-large { background: rgba(220, 70, 70, 0.14); }
+  @media (max-width: 640px) {
+    .money-list thead { display: none; }
+    .money-list, .money-list tbody { display: block; }
+    .money-list tr { display: grid; grid-template-columns: 3.6rem 1fr 1fr; border-bottom: 1px solid var(--line); }
+    .money-list td { border-bottom: none; padding: 0.3rem 0.4rem; font-size: 0.82rem; }
+    .money-list td.ml-horse { grid-row: span 3; }
+    .money-list td.ml-total { grid-column: span 2; }
+    .money-list td.ml-total .ml-main, .money-list td.ml-total .ml-sub { display: inline; }
+    .money-list td.ml-cell::before { content: attr(data-label); display: block; font-size: 0.66rem; color: var(--muted); }
+  }
   .index-split { display: grid; gap: 1rem; }
   @media (min-width: 860px) {
     .index-split { grid-template-columns: 1fr 1fr; }
@@ -549,6 +571,12 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
+    <section class="panel" id="moneyListPanel">
+      <h2>綜合資金列表</h2>
+      <p class="hint">每匹馬一行，金額由彩池總額和賠率估算。流入按最新一個突發時間格計算。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。封盤後停在封盤時的數字。</p>
+      <div class="cp-meta" id="moneyListMeta"></div>
+      <div id="moneyListBoard"><p class="empty">載入中…</p></div>
+    </section>
     <section class="panel" id="intervalTopPanel">
       <h2>區間資金指數</h2>
       <p class="hint">按最近一次獨贏池、位置池或賠率有變動的相鄰幀排名。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。</p>
@@ -1648,6 +1676,8 @@ function clearLiveSceneView() {
   $('flags').innerHTML = '';
   if ($('countBoard')) $('countBoard').innerHTML = '<p class="empty">載入中…</p>';
   if ($('liveAnomalyBoard')) $('liveAnomalyBoard').innerHTML = '';
+  $('moneyListBoard').innerHTML = '<p class="empty">載入中…</p>';
+  $('moneyListMeta').textContent = '';
   if ($('rankPointsBoard')) $('rankPointsBoard').innerHTML = '<p class="empty">載入中…</p>';
   if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
   if ($('indexShortenBoard')) $('indexShortenBoard').innerHTML = '<p class="empty">載入中…</p>';
@@ -1855,6 +1885,75 @@ function renderRankPoints(boardId, metaId, data) {
       state.rankSortLate[boardId] = !byLate;
       renderRankPoints(boardId, metaId, data);
     };
+  }
+}
+
+function moneyMark(mark) {
+  if (mark === 'large') return '<span class="ml-mark ml-large">大額</span>';
+  if (mark === 'burst') return '<span class="ml-mark ml-burst">突發</span>';
+  return '';
+}
+function moneyFlow(n) {
+  if (n == null) return '—';
+  return (n > 0 ? '+' : '') + fmt(n);
+}
+function moneyCell(label, main, sub, cell, extra) {
+  const mark = cell && cell.mark;
+  return '<td class="ml-cell' + (mark ? ' ml-on-' + mark : '') + (extra ? ' ' + extra : '') + '" data-label="' + label + '">'
+    + '<span class="ml-main mono">' + main + '</span>'
+    + '<span class="ml-sub mono">' + sub + moneyMark(mark) + '</span></td>';
+}
+function comboCell(label, cell) {
+  if (!cell) return moneyCell(label, '—', '', null);
+  const pts = cell.change == null ? 0 : Math.round(cell.change * 1000) / 10;
+  const change = cell.change == null ? '—' : (pts > 0 ? '+' : '') + (pts || 0).toFixed(1) + ' 點';
+  const flow = cell.inflow == null ? '' : ' · ' + moneyFlow(cell.inflow);
+  return moneyCell(label, pct(cell.share), change + flow, cell);
+}
+function renderMoneyList(data) {
+  const box = $('moneyListBoard');
+  const meta = $('moneyListMeta');
+  if (!box) return;
+  const rows = (data && data.rows) || [];
+  const win = data && data.window;
+  meta.textContent = [
+    data && data.sealed ? '已封盤' : '',
+    win ? '區間 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2) : '',
+    data && data.threshold ? '突發門檻 ' + fmt(data.threshold) + ' · 大額超過 ' + fmt(data.large_threshold) : '',
+    win && !data.threshold ? '間隔過長，不標突發' : '',
+    rows.length && !data.has_combos ? '尚無連贏和位置Q 組合賠率' : '',
+  ].filter(Boolean).join(' · ');
+  if (!rows.length) {
+    box.innerHTML = '<p class="empty">' + ((data && data.empty_reason) || '尚無資金資料') + '</p>';
+    return;
+  }
+  const combos = !!data.has_combos;
+  let html = '<table class="money-list"><thead><tr><th>馬 · 賠率</th><th>獨贏</th><th>位置</th><th>合計流入</th>'
+    + (combos ? '<th>連贏占比</th><th>位置Q 占比</th>' : '') + '</tr></thead><tbody>';
+  rows.forEach((row) => {
+    html += '<tr><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
+      + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
+      + moneyCell('獨贏', fmt(row.win.money), moneyFlow(row.win.inflow), row.win)
+      + moneyCell('位置', fmt(row.pla.money), moneyFlow(row.pla.inflow), row.pla)
+      + moneyCell('合計流入', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
+      + (combos ? comboCell('連贏', row.qin) + comboCell('位置Q', row.qpl) : '')
+      + '</tr>';
+  });
+  box.innerHTML = html + '</tbody></table>';
+}
+async function loadMoneyList(seq, scene) {
+  seq = seq == null ? state.loadSeq : seq;
+  scene = scene == null ? state.scene : scene;
+  try {
+    const res = await fetch('/api/money-list?scene=' + encodeURIComponent(scene));
+    const data = await res.json();
+    if (!liveLoadCurrent(seq, scene)) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    renderMoneyList(data);
+  } catch (e) {
+    if (!liveLoadCurrent(seq, scene)) return;
+    $('moneyListBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+    $('moneyListMeta').textContent = '';
   }
 }
 
@@ -2578,6 +2677,7 @@ async function load(live, opts) {
     if (!liveLoadCurrent(seq, scene)) return;
     render(data);
     if (!opts.light) {
+      await loadMoneyList(seq, scene);
       await loadRankPoints(seq, scene);
       await loadIndexBoards(seq, scene);
       await loadAnomalies(seq, scene);
@@ -2588,6 +2688,7 @@ async function load(live, opts) {
     } else {
       // Keep checkpoint nodes on the latest live sample while the race is open.
       loadCheckpoints(seq, scene);
+      loadMoneyList(seq, scene);
       loadRankPoints(seq, scene);
       loadIndexBoards(seq, scene);
       if (Date.now() - (state.secondaryAt || 0) > 8000) {
@@ -3698,6 +3799,28 @@ def index_boards_payload(
     return payload
 
 
+def money_list_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+) -> dict[str, Any]:
+    """Combined per-horse money list for the live page."""
+    snaps = store.load_scene(scene, date_id=date_id)
+    if date_id is None and snaps and snaps[-1].date_id is not None:
+        date_id = snaps[-1].date_id
+        snaps = [s for s in snaps if s.date_id == date_id]
+    combo_store = ComboStore(default_combo_dir(store.path))
+    resolved = date_id
+    payload = build_money_list(
+        snaps,
+        (lambda since: combo_store.load_recent(resolved, scene, since)) if resolved is not None else None,
+    )
+    payload["scene_num"] = scene
+    payload["date_id"] = date_id
+    return payload
+
+
 def rank_points_payload(
     store: JsonlSnapshotStore,
     *,
@@ -4762,6 +4885,17 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
                 self._json(200, consensus_payload(state, scene=scene, date_id=date_id))
+                return
+            if path == "/api/money-list":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(200, money_list_payload(
+                    state.store, scene=scene, date_id=request_date_id(state, date_id)
+                ))
                 return
             if path == "/api/rank-points":
                 try:
