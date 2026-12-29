@@ -1893,9 +1893,20 @@ function moneyMark(mark) {
   if (mark === 'burst') return '<span class="ml-mark ml-burst">突發</span>';
   return '';
 }
+function moneyWan(n) {
+  if (n == null || Number.isNaN(n)) return '—';
+  const x = Number(n);
+  const abs = Math.abs(x);
+  if (abs < 100) {
+    const whole = Math.round(abs);
+    return (x < 0 && whole ? '-' : '') + whole;
+  }
+  const wan = Math.round(abs / 100) / 100;
+  return (x < 0 ? '-' : '') + wan.toLocaleString('en-HK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '萬';
+}
 function moneyFlow(n) {
   if (n == null) return '—';
-  return (n > 0 ? '+' : '') + fmt(n);
+  return (Math.round(n) > 0 ? '+' : '') + moneyWan(n);
 }
 function moneyCell(label, main, sub, cell, extra) {
   const mark = cell && cell.mark;
@@ -1919,7 +1930,7 @@ function renderMoneyList(data) {
   meta.textContent = [
     data && data.sealed ? '已封盤' : '',
     win ? '區間 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2) : '',
-    data && data.threshold ? '突發門檻 ' + fmt(data.threshold) + ' · 大額超過 ' + fmt(data.large_threshold) : '',
+    data && data.threshold ? '突發門檻 ' + moneyWan(data.threshold) + ' · 大額超過 ' + moneyWan(data.large_threshold) : '',
     win && !data.threshold ? '間隔過長，不標突發' : '',
     rows.length && !data.has_combos ? '尚無連贏和位置Q 組合賠率' : '',
   ].filter(Boolean).join(' · ');
@@ -1933,8 +1944,8 @@ function renderMoneyList(data) {
   rows.forEach((row) => {
     html += '<tr><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
       + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
-      + moneyCell('獨贏', fmt(row.win.money), moneyFlow(row.win.inflow), row.win)
-      + moneyCell('位置', fmt(row.pla.money), moneyFlow(row.pla.inflow), row.pla)
+      + moneyCell('獨贏', moneyWan(row.win.money), moneyFlow(row.win.inflow), row.win)
+      + moneyCell('位置', moneyWan(row.pla.money), moneyFlow(row.pla.inflow), row.pla)
       + moneyCell('合計流入', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
       + (combos ? comboCell('連贏', row.qin) + comboCell('位置Q', row.qpl) : '')
       + '</tr>';
