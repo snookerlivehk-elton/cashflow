@@ -218,6 +218,14 @@ Within the retention window, **raw odds/pool snapshots** are kept for all scenes
 cashflow retain --store data/snapshots.jsonl --keep-days 15
 ```
 
+### 連贏 and 位置Q combination odds
+
+Each poll also writes the rank endpoint's `qin_list` and `qpl_list` to `data/combos/{date_id}_scene{n}.jsonl`, with the snapshot's `fetched_at` and the QIN and QPL pool totals. Race days past the retention window are gzipped and kept. These rows are not used for scoring.
+
+```bash
+cashflow combos --store data/snapshots.jsonl --date-id 575 --scene 1 [--json]
+```
+
 ### Checkpoint interval ranking boards (T-N + 封盤)
 
 Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **封盤** (internal label `SEALED`; pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points.

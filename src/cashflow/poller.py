@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
+from .combo_store import ComboStore, combo_record, default_combo_dir
 from .client import J18Client
 from .lifecycle import (
     DEFAULT_STAGNANT_FRAMES,
@@ -92,6 +93,7 @@ class Poller:
     ) -> None:
         self.client = client
         self.store = store
+        self.combos = ComboStore(default_combo_dir(store.path))
         self.config = config or PollerConfig()
         self.sleep_fn = sleep_fn
         self.clock = clock
@@ -842,6 +844,7 @@ class Poller:
         rt = self.runtime[scene_num]
         self._restore_runtime(rt)
         was_at_post = rt.ever_at_post
+        rank_raw = None
         try:
             self._throttle()
             rank_raw = self.client.fetch_rank(scene_num)
@@ -998,6 +1001,7 @@ class Poller:
             )
         else:
             self.store.append(snap)
+            self._save_combos(rank_raw, snap)
             log.info(
                 "wrote snapshot scene=%s life=%s WIN=%.0f",
                 scene_num,
@@ -1005,6 +1009,14 @@ class Poller:
                 snap.pool_win,
             )
         return snap
+
+    def _save_combos(self, rank_raw: Any, snap: OddsSnapshot) -> None:
+        try:
+            row = combo_record(rank_raw, snap)
+            if row is not None:
+                self.combos.append(row)
+        except Exception as exc:  # noqa: BLE001 - combination odds must not stop polling
+            log.warning("combo odds save failed scene=%s: %s", snap.scene_num, exc)
 
     def run_forever(self) -> None:
         backoff = self.config.global_min_interval
