@@ -116,6 +116,9 @@ def test_http_endpoints(tmp_path):
         assert "預設只畫此圖旁邊排名的前 6 匹" in html
         assert "排名表仍列出全場" in html
         assert "區間資金指數" in html
+        assert "兩段區間資金指數" in html
+        assert "interval-head-right" in html
+        assert "twoIntervalBoard" in html
         assert "綜合指數" in html
         assert "綜合號碼" not in html
         assert "最新區間排名" not in html
@@ -129,7 +132,7 @@ def test_http_endpoints(tmp_path):
         assert "consensusBoard" in html
         assert "histConsensusBoard" in html
         assert "所獲名次" in html
-        assert "排序保持上一輪" in html
+        assert "兩邊都保持上一輪" in html
         assert "保留約 15 個賽馬日" in html
         assert "密封" not in html
         assert "pageNav" in html

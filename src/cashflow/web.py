@@ -50,6 +50,7 @@ from .curves import (
 )
 from .leaderboard import (
     build_live_leaderboard,
+    build_two_interval_leaderboard,
     looks_sealed,
     race_state_for,
 )
@@ -104,7 +105,7 @@ PAGE_HTML = """<!DOCTYPE html>
       var(--bg);
     color: var(--text);
   }
-  main { max-width: 960px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+  main { max-width: 1280px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
   .top {
     display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
     gap: 0.75rem 1rem; margin-bottom: 0.85rem;
@@ -224,6 +225,17 @@ PAGE_HTML = """<!DOCTYPE html>
     margin-top: 1.15rem; padding-top: 0.95rem; border-top: 1px solid var(--line);
   }
   .panel h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.3rem; }
+  .interval-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 0.75rem; margin: 0 0 0.3rem;
+  }
+  .interval-head h2 { margin: 0; }
+  .interval-head h2.interval-head-right { text-align: right; margin-left: auto; }
+  .interval-split { display: grid; gap: 1rem; }
+  .interval-split .board-scroll { overflow-x: auto; }
+  @media (min-width: 980px) {
+    .interval-split { grid-template-columns: 1fr 1fr; }
+  }
   .panel .hint { color: var(--muted); font-size: 0.78rem; margin: 0 0 0.7rem; }
   .curve-tools {
     display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center;
@@ -521,10 +533,21 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
     <section class="panel" id="intervalTopPanel">
-      <h2>區間資金指數</h2>
-      <p class="hint">按最近一次獨贏池、位置池或賠率有變動的相鄰幀排名。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。</p>
-      <div class="cp-meta" id="liveIntervalMeta"></div>
-      <div id="board"><p class="empty">載入中…</p></div>
+      <div class="interval-head">
+        <h2>區間資金指數</h2>
+        <h2 class="interval-head-right">兩段區間資金指數</h2>
+      </div>
+      <p class="hint">左邊按最近一次獨贏池、位置池或賠率有變動的相鄰幀排名。右邊臨場把最近兩段有變動的間隔加總後排名。新快照若池子和賠率都沒變，兩邊都保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後兩邊都只留封盤前最後一個有變動的間隔，不加總。</p>
+      <div class="interval-split">
+        <div>
+          <div class="cp-meta" id="liveIntervalMeta"></div>
+          <div class="board-scroll" id="board"><p class="empty">載入中…</p></div>
+        </div>
+        <div>
+          <div class="cp-meta" id="twoIntervalMeta"></div>
+          <div class="board-scroll" id="twoIntervalBoard"><p class="empty">載入中…</p></div>
+        </div>
+      </div>
     </section>
     <section class="panel" id="rankPointsPanel">
       <h2>累計名次指數</h2>
@@ -1509,6 +1532,8 @@ function liveLoadCurrent(seq, scene) {
 
 function clearLiveSceneView() {
   $('board').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('twoIntervalBoard')) $('twoIntervalBoard').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('twoIntervalMeta')) $('twoIntervalMeta').textContent = '';
   $('meta').innerHTML = '';
   $('flags').innerHTML = '';
   if ($('countBoard')) $('countBoard').innerHTML = '<p class="empty">載入中…</p>';
@@ -2377,12 +2402,18 @@ function render(data) {
     : '';
   $('disclaimer').textContent = data.disclaimer
     || 'estimated from WIN+PLA pool + odds; not official per-horse investment';
-  const boardBox = $('board');
-  const metaBox = $('liveIntervalMeta');
+  renderIntervalBoard($('board'), $('liveIntervalMeta'), data, rows, '相鄰幀 ');
+  const two = data.two_interval || {};
+  const twoRows = Array.isArray(two.leaderboard) ? two.leaderboard : [];
+  const twoPrefix = (two.window && two.window.kind === 'two_interval') ? '兩段 ' : '相鄰幀 ';
+  renderIntervalBoard($('twoIntervalBoard'), $('twoIntervalMeta'), two, twoRows, twoPrefix);
+}
+
+function renderIntervalBoard(boardBox, metaBox, data, rows, prefix) {
   const win = data.window || {};
   if (metaBox) {
     if (win.t1 && win.t2) {
-      metaBox.textContent = '相鄰幀 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2)
+      metaBox.textContent = prefix + shortTime(win.t1) + ' → ' + shortTime(win.t2)
         + ' · 區間ΔP ' + fmt(data.delta_pool);
     } else {
       metaBox.textContent = '';
@@ -2392,7 +2423,8 @@ function render(data) {
     if (boardBox) {
       if (state.meetingActive === false) {
         boardBox.innerHTML = '<p class="empty">休市中。切換至「歷史」可查看保留賽馬日曲線與數字。</p>';
-      } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED') {
+      } else if (data.race_state === 'sealed' || data.lifecycle === 'SEALED'
+          || state.lifecycle === 'SEALED') {
         boardBox.innerHTML = '<p class="empty">封盤前最後一個間隔尚無可用排名。</p>';
       } else {
         boardBox.innerHTML = '<p class="empty">尚無區間排名（需要 ≥2 幀快照）</p>';
@@ -3311,6 +3343,7 @@ def leaderboard_payload(
                 "pool": "WIN+PLA",
                 "delta_pool": 0.0,
                 "leaderboard": [],
+                "two_interval": {"window": {"kind": "insufficient"}, "leaderboard": [], "delta_pool": 0.0},
                 "flags": ["need_more_snapshots"],
                 "disclaimer": (
                     "estimated from WIN+PLA pool + odds; "
@@ -3349,6 +3382,7 @@ def leaderboard_payload(
                 "delta_pool_win": delta_pool_win,
                 "delta_pool_pla": delta_pool_pla,
                 "leaderboard": [],
+                "two_interval": {"window": {"kind": "empty"}, "leaderboard": [], "delta_pool": 0.0},
                 "flags": ["no_attributable_delta"],
                 "disclaimer": "estimated from pool + odds; not official per-horse investment",
                 "snapshot_count": len(snaps),
@@ -3359,6 +3393,17 @@ def leaderboard_payload(
 
     out = board.to_dict()
     out["snapshot_count"] = len(snaps)
+    two = build_two_interval_leaderboard(
+        snaps,
+        min_abs_delta_i=min_delta_i,
+        min_delta_p=min_delta_p,
+        top_n=top,
+    )
+    out["two_interval"] = two.to_dict() if two is not None else {
+        "window": {"kind": "empty"},
+        "leaderboard": [],
+        "delta_pool": 0.0,
+    }
     return _enrich_refresh_meta(out, snaps, **enrich_kw)
 
 
