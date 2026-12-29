@@ -58,6 +58,7 @@ Live boards stay on the page. Each has a short Traditional Chinese note for what
 | `GET /api/leaderboard?scene=&window=` | Live rank from the latest adjacent snapshot interval (`window` is ignored) |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
+| `GET /api/results?scene=&date_id=` | Stored official finishing order for history boards (read only) |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
 | `GET /api/index-boards?scene=&date_id=` | 賠率縮短 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
@@ -210,9 +211,9 @@ UI: enable **重播模式** after seal to scrub the time axis without auto-jumpi
 | `CURVE_MAX_POINTS` | `160` | Cap after density downsample |
 | `CURVE_TOP_N` | `6` | Horses drawn on chart |
 | `PRUNE_RAW_WHEN_SEALED` | `0` | `1` = drop raw JSONL for scene when curve seals (prefer off; retention keeps ~15 race days of raw) |
-| `RETENTION_RACE_DAYS` | `15` | Keep newest N `date_id` race days of snapshots + curves + checkpoints; prune older |
+| `RETENTION_RACE_DAYS` | `15` | Keep newest N `date_id` race days of snapshots + curves; archive and prune older |
 
-Within the retention window, **raw odds/pool snapshots** are kept for all scenes so T-30→封盤 curves can be rebuilt (not checkpoints-only). On `date_id` change the poller runs retention; web also runs it at startup. Manual:
+Within the retention window, **raw odds/pool snapshots** are kept for all scenes so T-30→封盤 curves can be rebuilt (not checkpoints-only). On `date_id` change the poller runs retention; web also runs it at startup. Older raw snapshots are compressed to `data/archive/snapshots/{date_id}.jsonl.gz` before removal; if archiving fails, the raw rows stay. Checkpoints, official results, 模擬投注 records and the compressed snapshots are kept long term. While the poller runs, a background pass every 15 minutes writes checkpoints, results and 模擬投注 for finished race days. Manual:
 
 ```bash
 cashflow retain --store data/snapshots.jsonl --keep-days 15
@@ -273,6 +274,8 @@ Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by defaul
 
 Independent history list. It is not drawn on the live ranking tables. Each row is one ranking board: 最新區間排名、累計分數參考、賠率縮短、位置錢追上來、突發流入次數. Picks use the ranking frozen at 封盤. Boards that only rank positive scores take only positive-score horses. WIN / PLACE bet the top two at $10 each. QUINELLA / QUINELLA PLACE bet every pair of the top three at $10 each. Short fields use the actual ticket count. Dividends are official HKJC WIN, PLACE, QUINELLA, and QUINELLA PLACE amounts for a $10 unit. A miss pays 0 and still counts its stake. Every settled race with tickets is included, hit or miss. A race with no dividend for that pool is skipped. Net = payout − cost and may be negative. Return rate = net / cost over all settled race costs. Snapshots have no finish or dividends; retained race days are filled from the public HKJC Results All page and stored under `data/results/`. After each race is settled, every board and every pool is written under `data/returns/`. The history list reads those stored records and can filter a race-date range. The main figures are the period cumulative return and cumulative return rate: total net divided by total cost, with miss stakes still deducted. Refreshing the page does not drop a race that already settled. Races that cannot be fetched stay 未結算.
 
+Each row also shows a hit rate, its sample count and the shortest-WIN-odds baseline over the same races. WIN counts races where one of the top two won; PLACE counts placed horses among the top three; QUINELLA and QUINELLA PLACE count races with a winning pair among the top three. Bets that include a withdrawn horse are refunded. Withdrawn horses and official final WIN odds come from the per-race HKJC results page, fetched by the background finalizer or `cashflow results`. Races whose 封盤 WIN odds differ from the official odds are marked 資料不完整 and can be excluded with `exclude_incomplete=1`.
+
 ```bash
 cashflow results --store data/snapshots.jsonl
 ```
@@ -293,7 +296,8 @@ src/cashflow/
   client.py            # j18 HTTP (urllib)
   poller.py            # lifecycle-aware cadence + retention on date_id change
   store.py             # JSONL snapshot store
-  retention.py         # ~15 race-day prune (snapshots + curves + checkpoints)
+  retention.py         # ~15 race-day prune (snapshots + curves), gzip archive
+  finalize.py          # background checkpoints, results and 模擬投注
   curves.py            # late-window cumulative ΔWIN/ΔPLA + downsample
   curve_store.py       # bounded curve JSON + optional raw prune
   checkpoints.py       # T-N + 封盤 ranking frames (nearest/interpolate)

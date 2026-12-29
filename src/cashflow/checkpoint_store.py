@@ -11,7 +11,7 @@ import logging
 import threading
 from pathlib import Path
 
-from .checkpoint_stats import attach_stat_boards, board_has_stat_boards
+from .checkpoint_stats import attach_stat_boards, board_has_stat_boards, drop_absent_horses
 from .checkpoints import (
     CHECKPOINT_OFFSETS_MIN,
     DEFAULT_MIN_ABS_DELTA_I,
@@ -94,6 +94,9 @@ class CheckpointBoardStore:
                 return existing
             seal = resolve_seal(snapshots)
             if seal.sealed and seal.anchor_at == existing.post_time:
+                if drop_absent_horses(existing):
+                    attach_stat_boards(existing, snapshots)
+                    self.save(existing)
                 return existing
         board = build_checkpoint_board(
             snapshots,
@@ -107,6 +110,15 @@ class CheckpointBoardStore:
         attach_stat_boards(board, snapshots)
         self.save(board)
         return board
+
+    def index(self) -> dict[int, list[int]]:
+        """Stored scenes per race day, read from file names."""
+        out: dict[int, list[int]] = {}
+        for path in self.directory.glob("*_scene*.json"):
+            did, _, scene = path.stem.partition("_scene")
+            if did.isdigit() and scene.isdigit():
+                out.setdefault(int(did), []).append(int(scene))
+        return {did: sorted(scenes) for did, scenes in out.items()}
 
     def list_scenes(self) -> list[tuple[int | None, int]]:
         out: list[tuple[int | None, int]] = []
@@ -132,7 +144,10 @@ def ensure_checkpoints_for_scene(
     """Rebuild checkpoint boards from snapshots; fall back to persisted JSON."""
     snaps = snap_store.load_scene(scene_num, date_id=date_id)
     if len(snaps) < 2:
-        return checkpoint_store.load(scene_num, date_id=date_id)
+        stored = checkpoint_store.load(scene_num, date_id=date_id)
+        if stored is not None and stored.scoring_version == SCORING_VERSION and drop_absent_horses(stored):
+            checkpoint_store.save(stored)
+        return stored
     # Interval ranking is full-field; ignore a leftover min threshold from
     # callers that still pass the live-board cutoff.
     min_abs_delta_i = 0.0

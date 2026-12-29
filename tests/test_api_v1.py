@@ -212,6 +212,7 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert consensus["weights"]["interval"] == 30
         assert isinstance(consensus["horses"], list)
         assert len(consensus["horses"]) <= 6
+        assert all("market_rank" in row for row in consensus["horses"])
 
         conn.request("GET", "/api/v1/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
@@ -243,6 +244,7 @@ def _overview_horses(stats: dict, board: str) -> list[int]:
         row
         for row in ((stats.get("boards") or {}).get(board) or {}).get("rows") or []
         if row.get("live_rank") is not None and 1 <= int(row["live_rank"]) <= 6
+        and (board != "odds_shorten" or float(row.get("live_score") or 0) > 0)
     ]
     rows.sort(key=lambda row: int(row["live_rank"]))
     return [int(row["horse"]) for row in rows[:6]]
@@ -439,6 +441,7 @@ def test_j18_docs_cover_anomaly_pull():
     assert "675000" in text
     assert "pool_threshold" in text
     assert "scoring_version" in text
+    assert "market_rank" in text
     assert "封盤" in text
     assert "密封" not in text
     assert "10000、2 分钟" not in text

@@ -237,7 +237,7 @@ def cmd_results(args: argparse.Namespace) -> int:
     rc = 0
     for date_id in date_ids:
         payload = settle_and_store_meeting(
-            store, results, returns, date_id, fetch=True, force_fetch=args.force
+            store, results, returns, date_id, fetch=True, force_fetch=args.force, runners=True
         )
         settled = sum(
             1
@@ -273,24 +273,12 @@ def cmd_results(args: argparse.Namespace) -> int:
 
 
 def cmd_retain(args: argparse.Namespace) -> int:
-    """Keep newest N race days of snapshots + curves/checkpoints; prune older."""
+    """Keep newest N race days of snapshots + curves; archive and prune older."""
     store = JsonlSnapshotStore(args.store)
     curve_dir = args.curve_dir or str(Path(args.store).resolve().parent / "curves")
-    cp_dir = args.checkpoint_dir or str(
-        Path(args.store).resolve().parent / "checkpoints"
-    )
-    results_dir = args.results_dir or str(
-        Path(args.store).resolve().parent / "results"
-    )
-    returns_dir = args.returns_dir or str(
-        Path(args.store).resolve().parent / "returns"
-    )
     report = apply_retention(
         store,
         curve_dir=curve_dir,
-        checkpoint_dir=cp_dir,
-        results_dir=results_dir,
-        returns_dir=returns_dir,
         keep_race_days=args.keep_days,
     )
     if args.json:
@@ -301,7 +289,8 @@ def cmd_retain(args: argparse.Namespace) -> int:
             f"kept={report.kept_date_ids} dropped={report.dropped_date_ids} "
             f"snapshots_removed={report.snapshots_removed} "
             f"curves_removed={report.curve_files_removed} "
-            f"checkpoints_removed={report.checkpoint_files_removed}"
+            f"archived={report.archived_date_ids}"
+            + (f" archive_errors={report.archive_errors}" if report.archive_errors else "")
         )
     return 0
 
@@ -499,13 +488,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     retain_p = sub.add_parser(
         "retain",
-        help="Keep newest N race days of snapshots/curves/checkpoints; prune older",
+        help="Keep newest N race days of snapshots/curves; archive and prune older",
     )
     retain_p.add_argument("--store", default="data/snapshots.jsonl")
     retain_p.add_argument("--curve-dir", default=None)
-    retain_p.add_argument("--checkpoint-dir", default=None)
-    retain_p.add_argument("--results-dir", default=None)
-    retain_p.add_argument("--returns-dir", default=None)
     retain_p.add_argument(
         "--keep-days",
         type=int,

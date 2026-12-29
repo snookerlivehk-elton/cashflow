@@ -234,7 +234,7 @@ def test_http_endpoints(tmp_path):
         assert "seq !== state.histReturnsSeq" in html
         assert "未中成本照扣" in html
         assert "開始日期" in html
-        assert "入圍率要有名次才能算" in html
+        assert "歷史命中率見" in html
         assert "赔率缩短" not in html
         assert "位置钱追上来" not in html
         assert "countPanel" in html
