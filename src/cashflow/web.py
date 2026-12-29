@@ -53,14 +53,12 @@ from .leaderboard import (
     looks_sealed,
     race_state_for,
 )
-from .models import OddsSnapshot, parse_fetched_at
-from .parse import HKT
+from .models import OddsSnapshot
+from .race_date import hkt_date
 from .hypothetical_returns import (
     POOLS,
     evaluate_hypothetical_returns,
-    meeting_race_date,
     normalize_checkpoint_label,
-    parse_race_date,
 )
 from .index_boards import build_index_boards
 from .consensus import consensus_from_boards
@@ -309,6 +307,13 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .day-nav button.active {
     background: var(--focus); color: #071018; border-color: transparent; font-weight: 700;
+  }
+  @media (max-width: 600px) {
+    .day-nav {
+      flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+      -webkit-overflow-scrolling: touch; padding-bottom: 0.3rem;
+    }
+    .day-nav button { flex: 0 0 auto; white-space: nowrap; min-height: 2.5rem; }
   }
   footer { margin-top: 1rem; font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
   .mono { font-variant-numeric: tabular-nums; }
@@ -881,18 +886,32 @@ const state = {
 };
 
 function rememberRaceDate(dateId, raceDate) {
-  if (dateId == null || !raceDate) return;
-  state.raceDates[String(dateId)] = raceDate;
+  if (dateId == null) return;
+  if (raceDate) state.raceDates[String(dateId)] = raceDate;
+  else delete state.raceDates[String(dateId)];
 }
 function rememberRaceDays(rows) {
   (rows || []).forEach((row) => {
     if (row) rememberRaceDate(row.date_id, row.race_date);
   });
 }
-function raceDayLabel(dateId, raceDate) {
+function raceDayLabel(dateId) {
   if (dateId == null || dateId === '') return '—';
-  const day = raceDate || state.raceDates[String(dateId)];
+  const day = state.raceDates[String(dateId)];
   return day ? dateId + ' · ' + day : String(dateId);
+}
+function rememberReturnsDates(data) {
+  Object.entries((data && data.race_dates) || {}).forEach(([id, day]) => rememberRaceDate(id, day));
+}
+function revealActiveDay(nav) {
+  if (!nav || !nav.querySelector || nav.scrollWidth <= nav.clientWidth) return;
+  const btn = nav.querySelector('button.active');
+  if (!btn) return;
+  const box = nav.getBoundingClientRect();
+  const item = btn.getBoundingClientRect();
+  if (item.left < box.left || item.right > box.right) {
+    nav.scrollLeft = Math.max(0, nav.scrollLeft + item.left - box.left - 8);
+  }
 }
 function rememberLiveDay(data) {
   if (!data || data.date_id == null) return;
@@ -2477,7 +2496,7 @@ function renderHypotheticalReturns(data) {
   }
   if (data.hint_zh && $('histReturnsHint')) $('histReturnsHint').textContent = data.hint_zh;
   const meetings = data.meetings || [];
-  rememberRaceDays(meetings);
+  rememberReturnsDates(data);
   const fromEl = $('histReturnsFrom');
   const toEl = $('histReturnsTo');
   const available = data.available_dates || [];
@@ -2495,7 +2514,7 @@ function renderHypotheticalReturns(data) {
   ];
   meetings.forEach((m) => {
     bits.push(
-      '<span>日 ' + raceDayLabel(m.date_id, m.race_date)
+      '<span>日 ' + raceDayLabel(m.date_id)
       + (m.venue_zh ? ' · ' + m.venue_zh : '')
       + ' · 已結算 ' + (m.settled_races || 0)
       + ' · 未結算 ' + (m.unsettled_races || 0)
@@ -2531,7 +2550,7 @@ function renderHypotheticalReturns(data) {
     return;
   }
   unsettledBox.innerHTML = '<p class="hint">未結算：'
-    + unsettled.map((u) => '日 ' + raceDayLabel(u.date_id, u.race_date) + ' 第 ' + u.scene_num + ' 場').join('、')
+    + unsettled.map((u) => '日 ' + raceDayLabel(u.date_id) + ' 第 ' + u.scene_num + ' 場').join('、')
     + '。取不到賽果或派彩的場次不編造。</p>';
 }
 
@@ -2592,8 +2611,9 @@ async function loadHistory() {
     $('dayNav').innerHTML = days.map((d) => {
       const active = d.date_id === state.histDateId ? ' active' : '';
       return '<button type="button" class="' + active.trim() + '" data-day="'
-        + d.date_id + '">日 ' + raceDayLabel(d.date_id, d.race_date) + ' · ' + d.scene_count + ' 場</button>';
+        + d.date_id + '">日 ' + raceDayLabel(d.date_id) + ' · ' + d.scene_count + ' 場</button>';
     }).join('');
+    revealActiveDay($('dayNav'));
     $('dayNav').onclick = (ev) => {
       const btn = ev.target.closest('button[data-day]');
       if (!btn) return;
@@ -2729,7 +2749,7 @@ async function loadOps() {
     rememberRaceDate(data.date_id, data.race_date);
     rememberRaceDays(data.gaps);
     const cards = [
-      ['賽日', raceDayLabel(data.date_id, data.race_date)],
+      ['賽日', raceDayLabel(data.date_id)],
       ['會議', data.off_day ? '休市' : (data.meeting_active ? '進行中' : '休市')],
       ['Poller', data.poller_running ? 'on' : 'off'],
       ['瀏覽器視窗', '相鄰幀'],
@@ -2750,7 +2770,7 @@ async function loadOps() {
     } else {
       let html = '<table><thead><tr><th>日</th><th>場</th><th>間隔</th><th>從</th><th>到</th><th>說明</th></tr></thead><tbody>';
       gaps.forEach((g) => {
-        html += '<tr><td>' + raceDayLabel(g.date_id, g.race_date) + '</td><td>' + g.scene_num
+        html += '<tr><td>' + raceDayLabel(g.date_id) + '</td><td>' + g.scene_num
           + '</td><td class="mono">' + g.gap_sec + 's</td><td>' + shortTime(g.from)
           + '</td><td>' + shortTime(g.to) + '</td><td>' + (g.message || '') + '</td></tr>';
       });
@@ -2998,7 +3018,7 @@ function renderStatsReturns(data) {
     return;
   }
   if (data.hint_zh && $('statsReturnsHint')) $('statsReturnsHint').textContent = data.hint_zh;
-  rememberRaceDays(data.meetings);
+  rememberReturnsDates(data);
   if (meta) {
     meta.innerHTML = '<span>檢查點 <strong>' + (data.checkpoint_zh || '封盤') + '</strong></span>'
       + '<span>彩池 <strong>' + (data.pool_zh || data.pool || '—') + '</strong></span>'
@@ -3032,7 +3052,7 @@ function renderStatsReturns(data) {
     return;
   }
   unsettledBox.innerHTML = '<p class="hint">未結算：'
-    + unsettled.map((u) => '日 ' + raceDayLabel(u.date_id, u.race_date) + ' 第 ' + u.scene_num + ' 場'
+    + unsettled.map((u) => '日 ' + raceDayLabel(u.date_id) + ' 第 ' + u.scene_num + ' 場'
       + (u.reason_zh ? '（' + u.reason_zh + '）' : '')).join('、')
     + '。</p>';
 }
@@ -3102,7 +3122,7 @@ async function loadStatsScene(refreshReturns) {
     state.statsPayload = data;
     rememberRaceDate(data.date_id, data.race_date);
     if ($('statsMeta')) {
-      $('statsMeta').innerHTML = '<span>賽日 <strong>' + raceDayLabel(data.date_id || dateId, data.race_date)
+      $('statsMeta').innerHTML = '<span>賽日 <strong>' + raceDayLabel(data.date_id || dateId)
         + '</strong></span><span>場次 <strong>' + scene + '</strong></span>'
         + '<span>狀態 <strong>' + (data.sealed ? '封盤' : '未封盤') + '</strong></span>';
     }
@@ -3139,6 +3159,7 @@ async function loadStatsPage() {
         const cls = Number(id) === Number(state.statsDateId) ? 'active' : '';
         return '<button type="button" data-date="' + id + '" class="' + cls + '">' + raceDayLabel(id) + '</button>';
       }).join('');
+      revealActiveDay($('statsDayNav'));
       $('statsDayNav').onclick = (ev) => {
         const btn = ev.target.closest('button[data-date]');
         if (!btn) return;
@@ -3832,7 +3853,7 @@ class AppState:
         self.checkpoint_returns = ReturnStore(
             checkpoint_returns_dir or (returns_root / "checkpoints")
         )
-        self._race_date_cache: dict[str, tuple[tuple[str, int, int], str | None]] = {}
+        self._race_date_cache: dict[str, tuple[tuple[str, int, int], str | None, bool]] = {}
         self.fetch_hkjc_results = bool(fetch_hkjc_results)
         self.scenes = scenes
         self.default_scene = default_scene
@@ -3885,66 +3906,63 @@ class AppState:
         self.last_retention = report.to_dict()
         return self.last_retention
 
-    def _stored_race_date(self, source: ResultStore, date_id: int) -> str | None:
+    def _stored_race_date(self, source: ResultStore, date_id: int) -> tuple[str | None, bool]:
+        """Stored race_date and whether that record holds settled results."""
         path = source.path_for(date_id)
         try:
             st = path.stat()
         except OSError:
-            return None
+            return None, False
         key = (str(path), st.st_mtime_ns, st.st_size)
         cached = self._race_date_cache.get(str(path))
         if cached is not None and cached[0] == key:
-            return cached[1]
-        day = parse_race_date((source.load(date_id) or {}).get("race_date"))
-        value = day.isoformat() if day is not None else None
-        self._race_date_cache[str(path)] = (key, value)
-        return value
+            return cached[1], cached[2]
+        data = source.load(date_id) or {}
+        value = hkt_date(data.get("race_date"))
+        nodes = data.get("checkpoints")
+        records = [data, *(nodes.values() if isinstance(nodes, dict) else ())]
+        settled = any(
+            isinstance(rec, dict)
+            and (rec.get("status") == "ok" or int(rec.get("settled_races") or 0) > 0)
+            for rec in records
+        )
+        self._race_date_cache[str(path)] = (key, value, settled)
+        return value, settled
 
     def race_date_for(self, date_id: int | None) -> str | None:
-        """Race date of one meeting from its stored records."""
+        """Race date of one meeting, or None when no reliable date is known."""
         if date_id is None:
             return None
         did = int(date_id)
-        stored = None
-        for source in (self.results, self.returns, self.checkpoint_returns):
-            stored = self._stored_race_date(source, did)
-            if stored:
-                break
         if self.poller.date_id == did:
-            live = self.poller.race_date
-            if live is None and self.poller.schedule:
-                live = min(self.poller.schedule.values()).date().isoformat()
-            # A record written before race day can carry the previous day.
-            if live and (stored is None or stored < live):
+            live = self.poller.meeting_race_date()
+            if live:
                 return live
-        if stored:
-            return stored
-        latest = self.store.latest_for_date(did)
-        if latest is not None:
-            day = meeting_race_date([latest])
-            if day is not None:
-                return day.isoformat()
-        stamps: list[str] = []
+        from_snaps = self.store.race_date_for(did)
+        if from_snaps:
+            return from_snaps
+        has_snaps = self.store.has_date(did)
+        for source in (self.results, self.returns, self.checkpoint_returns):
+            stored, settled = self._stored_race_date(source, did)
+            # An unsettled record written before race day can hold the day before.
+            if stored and (settled or not has_snaps):
+                return stored
+        if has_snaps:
+            return None
         for d, scene in self.checkpoints.list_scenes():
             if d == did:
                 board = self.checkpoints.load(scene, date_id=did)
-                if board is not None:
-                    stamps.append(board.post_time)
-                    break
-        if not stamps:
-            for d, scene in self.curves.list_scenes():
-                if d == did:
-                    series = self.curves.load(scene, date_id=did)
-                    if series is not None:
-                        stamps.append(series.window_end)
-                        break
-        for stamp in stamps:
-            try:
-                ts = parse_fetched_at(str(stamp))
-            except ValueError:
-                continue
-            ts = ts.replace(tzinfo=HKT) if ts.tzinfo is None else ts.astimezone(HKT)
-            return ts.date().isoformat()
+                if board is not None and (board.sealed or board.anchor in {"sealed", "provided"}):
+                    day = hkt_date(board.post_time)
+                    if day:
+                        return day
+        for d, scene in self.curves.list_scenes():
+            if d == did:
+                series = self.curves.load(scene, date_id=did)
+                if series is not None and series.sealed:
+                    day = hkt_date(series.window_end)
+                    if day:
+                        return day
         return None
 
     def history_payload(self) -> dict[str, Any]:
@@ -4489,23 +4507,30 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 if checkpoint and normalize_checkpoint_label(checkpoint) is None:
                     self._json(400, {"error": "invalid checkpoint"})
                     return
-                self._json(
-                    200,
-                    evaluate_hypothetical_returns(
-                        state.store,
-                        state.results,
-                        state.returns,
-                        pool=pool,
-                        date_id=date_id,
-                        date_from=date_from,
-                        date_to=date_to,
-                        fetch=fetch,
-                        force_fetch=force,
-                        checkpoint=checkpoint,
-                        checkpoint_returns=state.checkpoint_returns,
-                        checkpoints=state.checkpoints,
-                    ),
+                returns_payload = evaluate_hypothetical_returns(
+                    state.store,
+                    state.results,
+                    state.returns,
+                    pool=pool,
+                    date_id=date_id,
+                    date_from=date_from,
+                    date_to=date_to,
+                    fetch=fetch,
+                    force_fetch=force,
+                    checkpoint=checkpoint,
+                    checkpoint_returns=state.checkpoint_returns,
+                    checkpoints=state.checkpoints,
                 )
+                ids = {
+                    row.get("date_id")
+                    for key in ("meetings", "unsettled")
+                    for row in returns_payload.get(key) or []
+                    if row.get("date_id") is not None
+                }
+                returns_payload["race_dates"] = {
+                    str(did): state.race_date_for(did) for did in sorted(ids)
+                }
+                self._json(200, returns_payload)
                 return
             if path == "/api/stats":
                 try:

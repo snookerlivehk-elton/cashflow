@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Iterable, Iterator
 
 from .models import OddsSnapshot
+from .race_date import near_post_race_date, recorded_race_date
 
 
 def meeting_date_id(
@@ -27,7 +28,8 @@ class JsonlSnapshotStore:
         self._lock = threading.RLock()
         self._by_scene: dict[int, list[OddsSnapshot]] = defaultdict(list)
         self._date_ids: set[int] = set()
-        self._latest_by_date: dict[int, OddsSnapshot] = {}
+        self._recorded_dates: dict[int, str] = {}
+        self._near_post_dates: dict[int, tuple[str, str]] = {}
         self._offset = 0
         self._ino: int | None = None
         self._mtime_ns: int | None = None
@@ -80,11 +82,21 @@ class JsonlSnapshotStore:
                 return None
             return max(self._date_ids)
 
-    def latest_for_date(self, date_id: int) -> OddsSnapshot | None:
-        """Newest stored snapshot of one meeting."""
+    def race_date_for(self, date_id: int) -> str | None:
+        """Race date recorded on, or implied near post by, a meeting's snapshots."""
+        did = int(date_id)
         with self._lock:
             self._refresh_index()
-            return self._latest_by_date.get(int(date_id))
+            recorded = self._recorded_dates.get(did)
+            if recorded is not None:
+                return recorded
+            near = self._near_post_dates.get(did)
+            return near[1] if near is not None else None
+
+    def has_date(self, date_id: int) -> bool:
+        with self._lock:
+            self._refresh_index()
+            return int(date_id) in self._date_ids
 
     def count(self) -> int:
         with self._lock:
@@ -96,9 +108,16 @@ class JsonlSnapshotStore:
         if snap.date_id is not None:
             did = int(snap.date_id)
             self._date_ids.add(did)
-            prev = self._latest_by_date.get(did)
-            if prev is None or str(snap.fetched_at) >= str(prev.fetched_at):
-                self._latest_by_date[did] = snap
+            recorded = recorded_race_date(snap)
+            if recorded is not None:
+                self._recorded_dates[did] = recorded
+            elif did not in self._recorded_dates:
+                prev = self._near_post_dates.get(did)
+                stamp = str(snap.fetched_at)
+                if prev is None or stamp < prev[0]:
+                    near = near_post_race_date(snap)
+                    if near is not None:
+                        self._near_post_dates[did] = (stamp, near)
 
     def _remember_stat(self) -> None:
         if not self.path.exists():
@@ -114,7 +133,8 @@ class JsonlSnapshotStore:
     def _reset_index(self) -> None:
         self._by_scene = defaultdict(list)
         self._date_ids = set()
-        self._latest_by_date = {}
+        self._recorded_dates = {}
+        self._near_post_dates = {}
         self._offset = 0
 
     def _refresh_index(self) -> None:

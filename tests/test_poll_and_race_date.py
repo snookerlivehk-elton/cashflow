@@ -204,8 +204,71 @@ def test_race_date_comes_from_stored_meeting(tmp_path):
     assert (ops["date_id"], ops["race_date"]) == (575, "2026-12-29")
     assert {g["date_id"]: g["race_date"] for g in ops["gaps"]} == days
 
-    state.results.save(574, {"date_id": 574, "race_date": "2026-12-27", "races": {}})
-    assert state.race_date_for(574) == "2026-12-27"
+    state.results.save(576, {"date_id": 576, "race_date": "2027-01-01", "status": "ok", "races": {}})
+    assert state.race_date_for(576) == "2027-01-01"
+
+
+def _open_snap(stamp: str, **extra) -> OddsSnapshot:
+    fields = dict(
+        fetched_at=stamp,
+        date_id=575,
+        scene_num=1,
+        win={"1": 3.0},
+        pla={"1": 1.5},
+        pool={"WIN": 1000, "PLA": 500},
+        lifecycle="OPEN",
+        scene_status=0,
+        time_bar={"30": 0, "start": 0},
+    )
+    fields.update(extra)
+    return OddsSnapshot(**fields)
+
+
+def _empty_state(tmp_path) -> AppState:
+    return AppState(
+        store_path=str(tmp_path / "s.jsonl"),
+        scenes=[1],
+        default_scene=1,
+        window=0,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=2.0,
+        fetch_hkjc_results=False,
+    )
+
+
+def test_day_before_snapshots_do_not_become_the_race_date(tmp_path):
+    state = _empty_state(tmp_path)
+    state.store.append(_open_snap("2026-12-28T12:05:15+08:00"))
+    state.store.append(_open_snap("2026-12-28T12:10:15+08:00"))
+    assert state.history_payload()["days"][0]["race_date"] is None
+    assert scenes_status_payload(state)["race_date"] is None
+    assert state.ops_payload()["race_date"] is None
+
+    # Viewing returns before race day stores the previous day; ignore it.
+    state.returns.save(575, {"date_id": 575, "race_date": "2026-12-28", "status": "unsettled", "races": {}})
+    assert state.race_date_for(575) is None
+
+    state.store.append(_open_snap("2026-12-29T18:10:17+08:00", time_bar={"30": 1, "start": 1}))
+    assert state.race_date_for(575) == "2026-12-29"
+
+
+def test_poller_records_race_date_on_snapshots(tmp_path):
+    client = NineRaceClient()
+    poller = _poller(tmp_path, client, _Time(FIRST_POST - timedelta(hours=30)))
+    written = poller.poll_once()
+    assert written[0].raw_meta["race_date"] == "2026-12-29"
+    assert written[0].raw_meta["post_time"] == FIRST_POST.isoformat()
+    state = _empty_state(tmp_path)
+    assert state.race_date_for(575) == "2026-12-29"
+
+
+def test_recorded_post_time_dates_a_meeting(tmp_path):
+    state = _empty_state(tmp_path)
+    state.store.append(
+        _open_snap("2026-12-28T12:05:15+08:00", raw_meta={"post_time": FIRST_POST.isoformat()})
+    )
+    assert state.race_date_for(575) == "2026-12-29"
 
 
 def test_day_controls_show_day_number_and_race_date(tmp_path):
@@ -217,7 +280,8 @@ def test_day_controls_show_day_number_and_race_date(tmp_path):
         "/api/stats": stats_payload(state, scene=1, date_id=575),
         "/api/hypothetical-returns": {
             "date_id": 575,
-            "meetings": [{"date_id": 575, "race_date": "2026-12-29"}],
+            "meetings": [{"date_id": 575, "race_date": "2026-12-28"}],
+            "race_dates": {"575": "2026-12-29"},
             "unsettled": [{"date_id": 575, "scene_num": 1}],
             "rows": [],
         },
@@ -264,6 +328,8 @@ global.fetch = async (url) => {
     'statsDayNav', 'statsMeta', 'statsReturnsUnsettled', 'opsCards', 'opsGaps']) {
     out[id] = el(id).innerHTML;
   }
+  rememberRaceDate(580, null);
+  out.unknown = raceDayLabel(580);
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -280,6 +346,8 @@ global.fetch = async (url) => {
         )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     out = json.loads(proc.stdout)
+    assert out.pop("unknown") == "580"
+    assert "overflow-x: auto" in PAGE_HTML.split(".day-nav button.active", 1)[1][:400]
     for key, html in out.items():
         assert "575 · 2026-12-29" in html, (key, html)
     for key in ("dayNav", "statsDayNav", "opsGaps"):

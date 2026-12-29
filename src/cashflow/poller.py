@@ -273,6 +273,30 @@ class Poller:
             return
         self._rank_posts[scene_num] = post
 
+    def meeting_race_date(self) -> str | None:
+        """This meeting's race date from timely or its post times."""
+        if self.race_date:
+            return self.race_date
+        posts = list(self.schedule.values()) or list(self._rank_posts.values())
+        if posts:
+            return min(posts).astimezone(HKT).date().isoformat()
+        for stamp in (self.first_running_time, self.last_running_time):
+            if isinstance(stamp, int) and stamp > 0:
+                return datetime.fromtimestamp(stamp, tz=HKT).date().isoformat()
+        return None
+
+    def _snapshot_meeting_meta(self, snap: OddsSnapshot) -> dict[str, str]:
+        if snap.date_id is None or snap.date_id != self.date_id:
+            return {}
+        meta: dict[str, str] = {}
+        race_date = self.meeting_race_date()
+        if race_date:
+            meta["race_date"] = race_date
+        post = self._post_time(snap.scene_num)
+        if post is not None:
+            meta["post_time"] = post.isoformat()
+        return meta
+
     def _scene_idle(self, scene_num: int, rt: SceneRuntime, life: Lifecycle) -> bool:
         """A SKIP scene with no post time, or one already seen as SKIP."""
         if life != Lifecycle.SKIP:
@@ -777,7 +801,7 @@ class Poller:
             time_bar=snap.time_bar,
             lifecycle=snap.lifecycle,
             stagnant_win_frames=rt.stagnant_win_frames,
-            raw_meta=snap.raw_meta,
+            raw_meta={**snap.raw_meta, **self._snapshot_meeting_meta(snap)},
         )
         snap = annotate_snapshot_lifecycle(
             snap,
