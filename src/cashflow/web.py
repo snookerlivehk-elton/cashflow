@@ -54,6 +54,7 @@ from .leaderboard import (
     race_state_for,
 )
 from .models import OddsSnapshot
+from .race_date import hkt_date
 from .hypothetical_returns import (
     POOLS,
     evaluate_hypothetical_returns,
@@ -306,6 +307,13 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .day-nav button.active {
     background: var(--focus); color: #071018; border-color: transparent; font-weight: 700;
+  }
+  @media (max-width: 600px) {
+    .day-nav {
+      flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+      -webkit-overflow-scrolling: touch; padding-bottom: 0.3rem;
+    }
+    .day-nav button { flex: 0 0 auto; white-space: nowrap; min-height: 2.5rem; }
   }
   footer { margin-top: 1rem; font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
   .mono { font-variant-numeric: tabular-nums; }
@@ -873,7 +881,43 @@ const state = {
   statsSceneSeq: 0,
   statsPageSeq: 0,
   statsTimer: null,
+  liveDateId: null,
+  raceDates: {},
 };
+
+function rememberRaceDate(dateId, raceDate) {
+  if (dateId == null) return;
+  if (raceDate) state.raceDates[String(dateId)] = raceDate;
+  else delete state.raceDates[String(dateId)];
+}
+function rememberRaceDays(rows) {
+  (rows || []).forEach((row) => {
+    if (row) rememberRaceDate(row.date_id, row.race_date);
+  });
+}
+function raceDayLabel(dateId) {
+  if (dateId == null || dateId === '') return '—';
+  const day = state.raceDates[String(dateId)];
+  return day ? dateId + ' · ' + day : String(dateId);
+}
+function rememberReturnsDates(data) {
+  Object.entries((data && data.race_dates) || {}).forEach(([id, day]) => rememberRaceDate(id, day));
+}
+function revealActiveDay(nav) {
+  if (!nav || !nav.querySelector || nav.scrollWidth <= nav.clientWidth) return;
+  const btn = nav.querySelector('button.active');
+  if (!btn) return;
+  const box = nav.getBoundingClientRect();
+  const item = btn.getBoundingClientRect();
+  if (item.left < box.left || item.right > box.right) {
+    nav.scrollLeft = Math.max(0, nav.scrollLeft + item.left - box.left - 8);
+  }
+}
+function rememberLiveDay(data) {
+  if (!data || data.date_id == null) return;
+  state.liveDateId = data.date_id;
+  rememberRaceDate(data.date_id, data.race_date);
+}
 
 function qsParam(name) {
   return new URLSearchParams(location.search).get(name);
@@ -1006,6 +1050,8 @@ function paintLiveTune() {
   } else if (mode === 'auto') refreshLabel = '自動 ' + armed + 's';
   else refreshLabel = armed + 's';
   el.innerHTML =
+    (state.liveDateId != null
+      ? '<span>賽日 <strong>' + raceDayLabel(state.liveDateId) + '</strong></span>' : '') +
     '<span>視窗 <strong>' + winLabel + '</strong></span>' +
     '<span>刷新 <strong>' + refreshLabel + '</strong></span>';
 }
@@ -1178,7 +1224,9 @@ async function refreshSceneStatus() {
   try {
     const data = await (await fetch('/api/scenes')).json();
     state.scenesStatus = data.scenes || [];
+    rememberLiveDay(data);
     if (data.meeting_active != null) state.meetingActive = !!data.meeting_active;
+    paintLiveTune();
   } catch (e) {
     state.scenesStatus = [];
   }
@@ -1355,6 +1403,7 @@ async function pickNextActiveScene(current) {
   catch (e) { return null; }
   if (!data || !Array.isArray(data.scenes)) return null;
   state.scenesStatus = data.scenes;
+  rememberLiveDay(data);
   const isActive = (s) =>
     s.race_state === 'open' || ['OPEN', 'LATE', 'NEAR', 'AT_POST'].includes(s.lifecycle);
   const isDead = (s) =>
@@ -2447,6 +2496,7 @@ function renderHypotheticalReturns(data) {
   }
   if (data.hint_zh && $('histReturnsHint')) $('histReturnsHint').textContent = data.hint_zh;
   const meetings = data.meetings || [];
+  rememberReturnsDates(data);
   const fromEl = $('histReturnsFrom');
   const toEl = $('histReturnsTo');
   const available = data.available_dates || [];
@@ -2464,8 +2514,7 @@ function renderHypotheticalReturns(data) {
   ];
   meetings.forEach((m) => {
     bits.push(
-      '<span>日 ' + m.date_id
-      + (m.race_date ? ' · ' + m.race_date : '')
+      '<span>日 ' + raceDayLabel(m.date_id)
       + (m.venue_zh ? ' · ' + m.venue_zh : '')
       + ' · 已結算 ' + (m.settled_races || 0)
       + ' · 未結算 ' + (m.unsettled_races || 0)
@@ -2501,7 +2550,7 @@ function renderHypotheticalReturns(data) {
     return;
   }
   unsettledBox.innerHTML = '<p class="hint">未結算：'
-    + unsettled.map((u) => '日 ' + u.date_id + ' 第 ' + u.scene_num + ' 場').join('、')
+    + unsettled.map((u) => '日 ' + raceDayLabel(u.date_id) + ' 第 ' + u.scene_num + ' 場').join('、')
     + '。取不到賽果或派彩的場次不編造。</p>';
 }
 
@@ -2544,6 +2593,7 @@ async function loadHistory() {
   try {
     const data = await (await fetch('/api/history')).json();
     const days = data.days || [];
+    rememberRaceDays(days);
     $('histHint').textContent = '保留約 ' + (data.keep_race_days || 15)
       + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length + ' 日';
     if (!days.length) {
@@ -2561,8 +2611,9 @@ async function loadHistory() {
     $('dayNav').innerHTML = days.map((d) => {
       const active = d.date_id === state.histDateId ? ' active' : '';
       return '<button type="button" class="' + active.trim() + '" data-day="'
-        + d.date_id + '">日 ' + d.date_id + ' · ' + d.scene_count + ' 場</button>';
+        + d.date_id + '">日 ' + raceDayLabel(d.date_id) + ' · ' + d.scene_count + ' 場</button>';
     }).join('');
+    revealActiveDay($('dayNav'));
     $('dayNav').onclick = (ev) => {
       const btn = ev.target.closest('button[data-day]');
       if (!btn) return;
@@ -2603,7 +2654,7 @@ async function loadHistScene() {
   const scene = state.histScene;
   if (dateId == null || scene == null) return;
   syncSceneNavActive('histSceneNav', scene);
-  $('histMeta').innerHTML = '<span>賽馬日 <strong>' + dateId + '</strong></span>'
+  $('histMeta').innerHTML = '<span>賽馬日 <strong>' + raceDayLabel(dateId) + '</strong></span>'
     + '<span>場次 <strong>' + scene + '</strong></span>';
   try {
     const cres = await fetch(
@@ -2695,7 +2746,10 @@ async function loadOps() {
     const data = await (await fetch('/api/ops')).json();
     const sum = data.summary || {};
     const ret = data.retention || {};
+    rememberRaceDate(data.date_id, data.race_date);
+    rememberRaceDays(data.gaps);
     const cards = [
+      ['賽日', raceDayLabel(data.date_id)],
       ['會議', data.off_day ? '休市' : (data.meeting_active ? '進行中' : '休市')],
       ['Poller', data.poller_running ? 'on' : 'off'],
       ['瀏覽器視窗', '相鄰幀'],
@@ -2716,7 +2770,7 @@ async function loadOps() {
     } else {
       let html = '<table><thead><tr><th>日</th><th>場</th><th>間隔</th><th>從</th><th>到</th><th>說明</th></tr></thead><tbody>';
       gaps.forEach((g) => {
-        html += '<tr><td>' + (g.date_id ?? '—') + '</td><td>' + g.scene_num
+        html += '<tr><td>' + raceDayLabel(g.date_id) + '</td><td>' + g.scene_num
           + '</td><td class="mono">' + g.gap_sec + 's</td><td>' + shortTime(g.from)
           + '</td><td>' + shortTime(g.to) + '</td><td>' + (g.message || '') + '</td></tr>';
       });
@@ -2964,6 +3018,7 @@ function renderStatsReturns(data) {
     return;
   }
   if (data.hint_zh && $('statsReturnsHint')) $('statsReturnsHint').textContent = data.hint_zh;
+  rememberReturnsDates(data);
   if (meta) {
     meta.innerHTML = '<span>檢查點 <strong>' + (data.checkpoint_zh || '封盤') + '</strong></span>'
       + '<span>彩池 <strong>' + (data.pool_zh || data.pool || '—') + '</strong></span>'
@@ -2997,7 +3052,7 @@ function renderStatsReturns(data) {
     return;
   }
   unsettledBox.innerHTML = '<p class="hint">未結算：'
-    + unsettled.map((u) => '日 ' + u.date_id + ' 第 ' + u.scene_num + ' 場'
+    + unsettled.map((u) => '日 ' + raceDayLabel(u.date_id) + ' 第 ' + u.scene_num + ' 場'
       + (u.reason_zh ? '（' + u.reason_zh + '）' : '')).join('、')
     + '。</p>';
 }
@@ -3065,8 +3120,9 @@ async function loadStatsScene(refreshReturns) {
     if (data.date_id != null && dateId != null && Number(data.date_id) !== Number(dateId)) return;
     if (data.scene_num != null && Number(data.scene_num) !== Number(scene)) return;
     state.statsPayload = data;
+    rememberRaceDate(data.date_id, data.race_date);
     if ($('statsMeta')) {
-      $('statsMeta').innerHTML = '<span>賽日 <strong>' + (data.date_id || dateId || '—')
+      $('statsMeta').innerHTML = '<span>賽日 <strong>' + raceDayLabel(data.date_id || dateId)
         + '</strong></span><span>場次 <strong>' + scene + '</strong></span>'
         + '<span>狀態 <strong>' + (data.sealed ? '封盤' : '未封盤') + '</strong></span>';
     }
@@ -3093,6 +3149,7 @@ async function loadStatsPage() {
     const hist = await (await fetch('/api/history')).json();
     if (pageSeq !== state.statsPageSeq) return;
     const days = hist.days || [];
+    rememberRaceDays(days);
     const dateIds = hist.date_ids || days.map((d) => d.date_id);
     if (state.statsDateId == null && dateIds.length) {
       state.statsDateId = dateIds[0];
@@ -3100,8 +3157,9 @@ async function loadStatsPage() {
     if ($('statsDayNav')) {
       $('statsDayNav').innerHTML = dateIds.map((id) => {
         const cls = Number(id) === Number(state.statsDateId) ? 'active' : '';
-        return '<button type="button" data-date="' + id + '" class="' + cls + '">' + id + '</button>';
+        return '<button type="button" data-date="' + id + '" class="' + cls + '">' + raceDayLabel(id) + '</button>';
       }).join('');
+      revealActiveDay($('statsDayNav'));
       $('statsDayNav').onclick = (ev) => {
         const btn = ev.target.closest('button[data-date]');
         if (!btn) return;
@@ -3113,7 +3171,7 @@ async function loadStatsPage() {
         state.statsSceneSeq += 1;
         state.statsReturnsSeq += 1;
         if ($('statsMeta')) {
-          $('statsMeta').innerHTML = '<span>賽日 <strong>' + nextDate
+          $('statsMeta').innerHTML = '<span>賽日 <strong>' + raceDayLabel(nextDate)
             + '</strong></span><span>場次 <strong>—</strong></span>'
             + '<span>狀態 <strong>—</strong></span>';
         }
@@ -3137,6 +3195,7 @@ async function loadStatsPage() {
     try {
       const live = await (await fetch('/api/scenes')).json();
       if (pageSeq !== state.statsPageSeq) return;
+      rememberLiveDay(live);
       if (!state.statsDateId || Number(live.date_id) === Number(state.statsDateId)) {
         statusRows = live.scenes || [];
         if (!scenes.length) scenes = statusRows.map((s) => s.scene_num);
@@ -3565,6 +3624,7 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
         "meeting_active": state.poller.meeting_active,
         "running_status": state.poller.running_status,
         "date_id": date_id,
+        "race_date": state.race_date_for(date_id),
     }
 
 
@@ -3736,6 +3796,7 @@ def stats_payload(
     return {
         "scene_num": scene,
         "date_id": resolved,
+        "race_date": app.race_date_for(resolved),
         "sealed": sealed,
         "locked": bool(board and board.stat_boards_locked),
         "anchor": None if board is None else board.anchor,
@@ -3792,6 +3853,7 @@ class AppState:
         self.checkpoint_returns = ReturnStore(
             checkpoint_returns_dir or (returns_root / "checkpoints")
         )
+        self._race_date_cache: dict[str, tuple[tuple[str, int, int], str | None, bool]] = {}
         self.fetch_hkjc_results = bool(fetch_hkjc_results)
         self.scenes = scenes
         self.default_scene = default_scene
@@ -3844,16 +3906,78 @@ class AppState:
         self.last_retention = report.to_dict()
         return self.last_retention
 
+    def _stored_race_date(self, source: ResultStore, date_id: int) -> tuple[str | None, bool]:
+        """Stored race_date and whether that record holds settled results."""
+        path = source.path_for(date_id)
+        try:
+            st = path.stat()
+        except OSError:
+            return None, False
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        cached = self._race_date_cache.get(str(path))
+        if cached is not None and cached[0] == key:
+            return cached[1], cached[2]
+        data = source.load(date_id) or {}
+        value = hkt_date(data.get("race_date"))
+        nodes = data.get("checkpoints")
+        records = [data, *(nodes.values() if isinstance(nodes, dict) else ())]
+        settled = any(
+            isinstance(rec, dict)
+            and (rec.get("status") == "ok" or int(rec.get("settled_races") or 0) > 0)
+            for rec in records
+        )
+        self._race_date_cache[str(path)] = (key, value, settled)
+        return value, settled
+
+    def race_date_for(self, date_id: int | None) -> str | None:
+        """Race date of one meeting, or None when no reliable date is known."""
+        if date_id is None:
+            return None
+        did = int(date_id)
+        if self.poller.date_id == did:
+            live = self.poller.meeting_race_date()
+            if live:
+                return live
+        from_snaps = self.store.race_date_for(did)
+        if from_snaps:
+            return from_snaps
+        has_snaps = self.store.has_date(did)
+        for source in (self.results, self.returns, self.checkpoint_returns):
+            stored, settled = self._stored_race_date(source, did)
+            # An unsettled record written before race day can hold the day before.
+            if stored and (settled or not has_snaps):
+                return stored
+        if has_snaps:
+            return None
+        for d, scene in self.checkpoints.list_scenes():
+            if d == did:
+                board = self.checkpoints.load(scene, date_id=did)
+                if board is not None and (board.sealed or board.anchor in {"sealed", "provided"}):
+                    day = hkt_date(board.post_time)
+                    if day:
+                        return day
+        for d, scene in self.curves.list_scenes():
+            if d == did:
+                series = self.curves.load(scene, date_id=did)
+                if series is not None and series.sealed:
+                    day = hkt_date(series.window_end)
+                    if day:
+                        return day
+        return None
+
     def history_payload(self) -> dict[str, Any]:
-        return history_days_payload(
+        payload = history_days_payload(
             self.store,
             curve_index=self.curves.list_scenes(),
             checkpoint_index=self.checkpoints.list_scenes(),
             keep_race_days=self.retention_race_days,
         )
+        for day in payload["days"]:
+            day["race_date"] = self.race_date_for(day["date_id"])
+        return payload
 
     def ops_payload(self, *, date_id: int | None = None) -> dict[str, Any]:
-        return ops_status_payload(
+        payload = ops_status_payload(
             event_log=self.ops,
             store=self.store,
             meeting_active=self.poller.meeting_active,
@@ -3862,6 +3986,19 @@ class AppState:
             retention=self.last_retention,
             date_id=date_id,
         )
+        meeting = date_id if date_id is not None else live_meeting_date_id(self)
+        payload["date_id"] = meeting
+        payload["race_date"] = self.race_date_for(meeting)
+        dates: dict[int, str | None] = {}
+        for gap in payload["gaps"]:
+            did = gap.get("date_id")
+            if did is None:
+                gap["race_date"] = None
+                continue
+            if did not in dates:
+                dates[did] = self.race_date_for(did)
+            gap["race_date"] = dates[did]
+        return payload
 
     def curve_payload(
         self, scene: int, *, date_id: int | None = None
@@ -4370,23 +4507,30 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 if checkpoint and normalize_checkpoint_label(checkpoint) is None:
                     self._json(400, {"error": "invalid checkpoint"})
                     return
-                self._json(
-                    200,
-                    evaluate_hypothetical_returns(
-                        state.store,
-                        state.results,
-                        state.returns,
-                        pool=pool,
-                        date_id=date_id,
-                        date_from=date_from,
-                        date_to=date_to,
-                        fetch=fetch,
-                        force_fetch=force,
-                        checkpoint=checkpoint,
-                        checkpoint_returns=state.checkpoint_returns,
-                        checkpoints=state.checkpoints,
-                    ),
+                returns_payload = evaluate_hypothetical_returns(
+                    state.store,
+                    state.results,
+                    state.returns,
+                    pool=pool,
+                    date_id=date_id,
+                    date_from=date_from,
+                    date_to=date_to,
+                    fetch=fetch,
+                    force_fetch=force,
+                    checkpoint=checkpoint,
+                    checkpoint_returns=state.checkpoint_returns,
+                    checkpoints=state.checkpoints,
                 )
+                ids = {
+                    row.get("date_id")
+                    for key in ("meetings", "unsettled")
+                    for row in returns_payload.get(key) or []
+                    if row.get("date_id") is not None
+                }
+                returns_payload["race_dates"] = {
+                    str(did): state.race_date_for(did) for did in sorted(ids)
+                }
+                self._json(200, returns_payload)
                 return
             if path == "/api/stats":
                 try:
