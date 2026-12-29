@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from cashflow.checkpoint_stats import previous_live_snapshots, snapshots_up_to
+from conftest import seal_tail
+
+from cashflow.checkpoint_stats import attach_stat_boards, previous_live_snapshots, snapshots_up_to
 from cashflow.checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
-from cashflow.checkpoints import SEALED_LABEL, frame_by_label
+from cashflow.checkpoints import SEALED_LABEL, build_checkpoint_board, frame_by_label
+from cashflow.index_boards import build_index_boards
 from cashflow.hypothetical_returns import evaluate_hypothetical_returns
 from cashflow.models import OddsSnapshot
 from cashflow.result_store import ResultStore
@@ -58,9 +62,7 @@ def _series(*, sealed: bool) -> list[OddsSnapshot]:
             _snap(m, pool=pool, win={"1": round(o1, 2), "2": o2, "7": o7}, lifecycle=life)
         )
     if sealed:
-        snaps.append(
-            _snap(0.0, pool=pool, win={"1": round(o1, 2), "2": o2, "7": o7}, sealed=True)
-        )
+        snaps = seal_tail(snaps)
     return snaps
 
 
@@ -78,7 +80,7 @@ def test_previous_live_snapshots_uses_prior_scoring_frame():
     sealed_snaps = _series(sealed=True)
     prev_sealed = previous_live_snapshots(sealed_snaps)
     assert prev_sealed[-1].lifecycle != "SEALED"
-    assert prev_sealed[-1].fetched_at == sealed_snaps[-2].fetched_at
+    assert prev_sealed[-1].fetched_at == open_snaps[-2].fetched_at
 
 
 def test_checkpoint_nodes_store_board_scores_and_consensus(tmp_path):
@@ -118,7 +120,7 @@ def test_sealed_nodes_lock_and_do_not_rewrite(tmp_path):
     before = path.read_text(encoding="utf-8")
     # Extra sealed frames must not move locked node scores.
     store.append(
-        _snap(-1.0, pool=3_000_000, win={"1": 7.4, "2": 6.0, "7": 3.5}, sealed=True)
+        _snap(-2.0, pool=snaps[-1].pool_win, win={"1": 7.4, "2": 6.0, "7": 3.5}, sealed=True)
     )
     second = ensure_checkpoints_for_scene(store, checkpoints, 5, date_id=571)
     assert second is not None
@@ -204,6 +206,9 @@ def test_checkpoint_returns_do_not_overwrite_sealed_returns(tmp_path):
         checkpoints=checkpoints,
     )
     assert checkpoint["source"] == "stored_checkpoint_returns"
+    assert "模擬投注回報" in checkpoint["hint_zh"]
+    assert "假設投注" not in checkpoint["hint_zh"]
+    assert "封盤" in checkpoint["hint_zh"]
     assert {row["board_zh"] for row in checkpoint["rows"]} == {
         "區間資金指數",
         "累計名次指數",
@@ -385,6 +390,8 @@ def test_fast_checkpoint_scores_match_full_rescore():
     attach_stat_boards(board, snaps)
     for frame in board.frames:
         sliced = snapshots_up_to(snaps, frame.t) or snaps[:1]
+        if frame.label == SEALED_LABEL:
+            sliced = snaps
         old = score_boards_at_snapshots(
             sliced,
             interval_rows=_interval_rows(frame),
@@ -465,3 +472,32 @@ def test_page_html_has_stats_view_and_glow():
     day_click = PAGE_HTML.split("$('statsDayNav').onclick", 1)[1].split("const day = days.find", 1)[0]
     assert "loadStatsReturns()" in day_click
     assert "state.statsReturnsSeq += 1" in day_click
+
+
+def test_sealed_node_index_scores_match_index_boards():
+    early = _snap(40, pool=100_000, win={"1": 999.0, "2": 6.0, "7": 3.5}, lifecycle="OPEN")
+    snaps = [replace(s, raw_meta={"post_time": POST.isoformat()}) for s in [early, *_series(sealed=True)]]
+    board = attach_stat_boards(build_checkpoint_board(snaps), snaps)
+    stored = frame_by_label(board, SEALED_LABEL).stat_boards
+    live = build_index_boards(snaps)
+    assert live["first_at"] == _ts(35)
+    for key, live_key in (("odds_shorten", "shorten"), ("pla_catchup", "gap_widen")):
+        expected = [(r["horse"], r["rank"], r["score"]) for r in live[live_key]["leaderboard"]]
+        assert [(r["horse"], r["rank"], r["score"]) for r in stored[key]] == expected
+    assert stored["candidates"] == live["candidates"]
+    assert stored["candidates"]["odds_shorten_late"]
+
+
+def test_stale_sample_flag_when_snapshot_lags_90_seconds():
+    snaps = _series(sealed=True)
+    # Anchor is T-0.5, so the T-5 node sits at T-5.5.
+    snaps = [s for s in snaps if not (_ts(7.0) < s.fetched_at < _ts(5.0))]
+    snaps.append(_snap(7.0, pool=snaps[17].pool_win + 1_000, win=snaps[17].win))
+    board = attach_stat_boards(build_checkpoint_board(snaps), snaps)
+    t5 = frame_by_label(board, "T-5")
+    assert t5.offset_sec == 0.0
+    assert t5.lag_sec == 90.0
+    assert "stale_sample" in t5.flags
+    sealed = frame_by_label(board, SEALED_LABEL)
+    assert sealed.lag_sec == 0.0
+    assert "stale_sample" not in sealed.flags

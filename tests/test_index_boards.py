@@ -1,16 +1,20 @@
-"""賠率縮短指數 and 位置追趕指數 accumulate from the first frame."""
+"""賠率縮短指數 and 位置追趕指數 accumulate from the baseline frame."""
 
 from __future__ import annotations
 
 import json
 import threading
+from dataclasses import replace
 from http.client import HTTPConnection
+
+from conftest import seal_tail
 from http.server import ThreadingHTTPServer
 
 from cashflow.index_boards import (
     GAP_HINT_ZH,
     HIT_RATE_NOTE_ZH,
     SHORTEN_HINT_ZH,
+    baseline_snapshot,
     build_index_boards,
     gap_widen_scores,
     implied_shares,
@@ -52,6 +56,58 @@ def _snap(
     )
 
 
+def _late(snaps, post="2026-12-23T18:20:00+08:00"):
+    return [replace(s, raw_meta={"post_time": post}) for s in snaps]
+
+
+def test_baseline_skips_placeholder_odds_and_small_pools():
+    snaps = [
+        _snap("2026-12-23T12:00:00+08:00", win={"1": 999.0, "2": 999.0}, pool_win=1_000, pool_pla=500),
+        _snap("2026-12-23T12:10:00+08:00", win={"1": 4.0, "2": 6.0}, pool_win=250_000, pool_pla=150_000),
+        _snap("2026-12-23T12:20:00+08:00", win={"1": 4.0, "2": 999.0}, pool_win=260_000, pool_pla=210_000),
+        _snap("2026-12-23T12:30:00+08:00", win={"1": 5.0, "2": 6.0}, pool_win=270_000, pool_pla=220_000),
+        _snap("2026-12-23T12:40:00+08:00", win={"1": 4.0, "2": 6.0}, pool_win=300_000, pool_pla=240_000),
+    ]
+    assert baseline_snapshot(snaps).fetched_at == "2026-12-23T12:30:00+08:00"
+    payload = build_index_boards(snaps)
+    assert payload["baseline"] == "pool_threshold"
+    assert payload["baseline_fallback"] is False
+    assert payload["first_at"] == "2026-12-23T12:30:00+08:00"
+    row = next(r for r in payload["shorten"]["leaderboard"] if r["horse"] == "1")
+    assert row["first_odds_win"] == 5.0
+    assert abs(row["score"] - 0.2) < 1e-12
+
+
+def test_boards_stay_empty_below_pool_threshold():
+    snaps = [
+        _snap("2026-12-23T12:00:00+08:00", win={"1": 4.0, "2": 6.0}, pool_win=100_000, pool_pla=80_000),
+        _snap("2026-12-23T12:10:00+08:00", win={"1": 3.5, "2": 6.0}, pool_win=150_000, pool_pla=120_000),
+    ]
+    assert baseline_snapshot(snaps) is None
+    payload = build_index_boards(_late(snaps))
+    for key in ("shorten", "gap_widen"):
+        assert payload[key]["empty"] is True
+        assert payload[key]["leaderboard"] == []
+        assert payload[key]["empty_reason"] == "彩池未達 $20 萬，暫不計分"
+
+
+def test_baseline_falls_back_to_t30_frame():
+    snaps = _late([
+        _snap("2026-12-23T17:40:00+08:00", win={"1": 4.0, "2": 6.0}, pool_win=100_000, pool_pla=80_000),
+        _snap("2026-12-23T17:50:00+08:00", win={"1": 3.8, "2": 6.0}, pool_win=120_000, pool_pla=90_000),
+        _snap("2026-12-23T18:00:00+08:00", win={"1": 3.5, "2": 6.0}, pool_win=150_000, pool_pla=120_000),
+    ])
+    payload = build_index_boards(snaps)
+    assert payload["baseline_fallback"] is True
+    assert payload["first_at"] == "2026-12-23T17:50:00+08:00"
+    assert payload["candidates"]["odds_shorten_late"][0]["horse"] == "1"
+
+
+def test_placeholder_odds_are_invalid():
+    assert set(implied_shares({"1": 2.0, "2": 999.0})) == {"1"}
+    assert shorten_ratios({"1": 2.0}, {"1": 999.0}) == {}
+
+
 def test_implied_shares_skip_odds_at_or_below_one():
     shares = implied_shares({"1": 2.0, "2": 1.0, "3": 0.8, "4": 4.0})
     assert set(shares) == {"1", "4"}
@@ -66,7 +122,7 @@ def test_shorten_uses_first_frame_not_previous_or_25s_lookback():
         _snap("2026-12-23T18:00:40+08:00", win={"1": 7.0, "2": 9.0}),
     ]
     payload = build_index_boards(snaps)
-    assert payload["baseline"] == "first_frame"
+    assert payload["baseline"] == "pool_threshold"
     assert payload["first_at"] == "2026-12-23T18:00:00+08:00"
     horse1 = next(row for row in payload["shorten"]["leaderboard"] if row["horse"] == "1")
     horse2 = next(row for row in payload["shorten"]["leaderboard"] if row["horse"] == "2")
@@ -142,7 +198,9 @@ def test_stats_use_frozen_cumulative_scores_and_positive_top6_counts():
         _snap("2026-12-23T18:00:10+08:00", win={"1": 9.0, "2": 10.0, "3": 10.0}),
         _snap("2026-12-23T18:00:25+08:00", win={"1": 8.0, "2": 10.0, "3": 12.0}),
         _snap("2026-12-23T18:00:50+08:00", win={"1": 7.0, "2": 11.0, "3": 12.0}),
+        _snap("2026-12-23T18:01:00+08:00", win={"1": 7.0, "2": 11.0, "3": 12.0}),
     ]
+    snaps = _late(snaps)
     assert sample_indexes(snaps) == [0, 2, 3]
     payload = build_index_boards(snaps)
     stats = {row["horse"]: row for row in payload["shorten"]["stats"]}
@@ -158,7 +216,7 @@ def test_stats_use_frozen_cumulative_scores_and_positive_top6_counts():
     assert abs(stats["1"]["cum_score"] - 0.5) > 1e-6
 
 
-def test_pick_counts_skip_frames_closer_than_25_seconds():
+def test_pick_counts_use_one_frame_per_time_bucket():
     snaps = [
         _snap("2026-12-23T18:00:00+08:00", win={"1": 10.0, "2": 10.0, "3": 10.0}),
         _snap("2026-12-23T18:00:05+08:00", win={"1": 8.0, "2": 10.0, "3": 10.0}),
@@ -168,6 +226,7 @@ def test_pick_counts_skip_frames_closer_than_25_seconds():
         _snap("2026-12-23T18:00:25+08:00", win={"1": 8.0, "2": 10.0, "3": 10.0}),
         _snap("2026-12-23T18:00:30+08:00", win={"1": 8.0, "2": 10.0, "3": 10.0}),
     ]
+    snaps = _late(snaps)
     assert sample_indexes(snaps) == [0, 5]
     payload = build_index_boards(snaps)
     stats = {row["horse"]: row for row in payload["shorten"]["stats"]}
@@ -196,7 +255,7 @@ def test_zero_cum_score_stats_stay_unranked_at_bottom_even_with_prior_picks():
             pla={"1": 2.0, "2": 2.0, "3": 2.0},
         ),
     ]
-    payload = build_index_boards(snaps)
+    payload = build_index_boards(_late(snaps))
     rows = payload["gap_widen"]["stats"]
     assert payload["gap_widen"]["top6"] == []
     assert all(row["cum_score"] == 0 for row in rows)
@@ -218,12 +277,13 @@ def test_boards_freeze_at_first_seal_and_ignore_later_frames():
             scene_status=5,
         ),
     ]
+    base = seal_tail(base)
     before = build_index_boards(base)
     after = build_index_boards(
         base
         + [
             _snap(
-                "2026-12-23T18:02:00+08:00",
+                "2026-12-23T18:03:00+08:00",
                 win={"1": 20.0, "2": 2.0, "3": 3.0},
                 lifecycle="SEALED",
                 scene_status=5,
@@ -317,6 +377,7 @@ def test_index_boards_http_and_ui_copy(tmp_path):
             scene_status=5,
         )
     )
+    store.extend(seal_tail(store.load_scene(1))[-2:])
     state = AppState(
         store_path=str(store_path),
         scenes=[1],
@@ -341,7 +402,7 @@ def test_index_boards_http_and_ui_copy(tmp_path):
         assert "歷史賠率縮短指數" in html
         assert "歷史位置追趕指數" in html
         assert "不取代區間資金指數" in html
-        assert "第一幀" in html
+        assert "基準" in html
         assert "/api/index-boards" in html
         assert "密封" not in html
         assert "封盤" in html
@@ -358,7 +419,7 @@ def test_index_boards_http_and_ui_copy(tmp_path):
         payload = json.loads(conn.getresponse().read())
         assert payload["is_reference"] is True
         assert payload["frozen"] is True
-        assert payload["baseline"] == "first_frame"
+        assert payload["baseline"] == "pool_threshold"
         assert payload["shorten"]["leaderboard"]
         assert payload["shorten"]["leaderboard"][0]["score"] is not None
         assert payload["hit_rate_available"] is False
@@ -387,6 +448,6 @@ def test_page_html_uses_traditional_index_names():
     assert "位置钱追上来" not in PAGE_HTML
     assert "入圍率要有名次才能算" in PAGE_HTML
     assert "正分前6次數" in PAGE_HTML
-    assert "第一幀" in PAGE_HTML
+    assert "基準" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "比較幀是時間不晚於現在減 25 秒" not in PAGE_HTML

@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Iterable, Iterator
 
 from .models import OddsSnapshot
+from .race_date import near_post_race_date, recorded_race_date
+from .seal import is_legacy_tail, is_post_signal, mark_recording_ended, resolve_seal
 
 
 def meeting_date_id(
@@ -27,9 +29,13 @@ class JsonlSnapshotStore:
         self._lock = threading.RLock()
         self._by_scene: dict[int, list[OddsSnapshot]] = defaultdict(list)
         self._date_ids: set[int] = set()
+        self._recorded_dates: dict[int, str] = {}
+        self._near_post_dates: dict[int, tuple[str, str]] = {}
         self._offset = 0
         self._ino: int | None = None
         self._mtime_ns: int | None = None
+        self._first_post: dict[tuple[int, int], str] = {}
+        self._finished: dict[int, tuple[int, set[int]]] = {}
 
     def append(self, snapshot: OddsSnapshot) -> None:
         with self._lock:
@@ -69,7 +75,53 @@ class JsonlSnapshotStore:
         if date_id is not None:
             snaps = [s for s in snaps if s.date_id == date_id]
         snaps.sort(key=lambda s: s.fetched_at)
-        return snaps
+        return self.with_ended_recordings(snaps)
+
+    def with_ended_recordings(self, snaps: list[OddsSnapshot]) -> list[OddsSnapshot]:
+        """Confirm old recordings that stopped before 90 quiet seconds were stored."""
+        if not snaps or not is_legacy_tail(snaps[-1]):
+            return snaps
+        last = snaps[-1]
+        if last.date_id is None:
+            return snaps
+        did = int(last.date_id)
+        day = [s for s in snaps if s.date_id is not None and int(s.date_id) == did]
+        if resolve_seal(day).sealed or not self._recording_ended(did, last):
+            return snaps
+        return mark_recording_ended(snaps)
+
+    def _recording_ended(self, did: int, last: OddsSnapshot) -> bool:
+        scene = int(last.scene_num)
+        with self._lock:
+            self._refresh_index()
+            if any(d > did for d in self._date_ids):
+                return True
+            if any(
+                d == did and n > scene and at > last.fetched_at
+                for (d, n), at in self._first_post.items()
+            ):
+                return True
+        return scene in self._finished_scenes(did)
+
+    def _finished_scenes(self, did: int) -> set[int]:
+        path = self.path.parent / "results" / f"{did}.json"
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            return set()
+        cached = self._finished.get(did)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        try:
+            races = json.loads(path.read_text(encoding="utf-8")).get("races") or {}
+            done = {
+                int(k) for k, race in races.items()
+                if str(k).isdigit() and isinstance(race, dict) and race.get("finish")
+            }
+        except (OSError, ValueError, AttributeError):
+            done = set()
+        self._finished[did] = (stamp, done)
+        return done
 
     def latest_date_id(self) -> int | None:
         """Newest numeric date_id currently in the store."""
@@ -79,6 +131,22 @@ class JsonlSnapshotStore:
                 return None
             return max(self._date_ids)
 
+    def race_date_for(self, date_id: int) -> str | None:
+        """Race date recorded on, or implied near post by, a meeting's snapshots."""
+        did = int(date_id)
+        with self._lock:
+            self._refresh_index()
+            recorded = self._recorded_dates.get(did)
+            if recorded is not None:
+                return recorded
+            near = self._near_post_dates.get(did)
+            return near[1] if near is not None else None
+
+    def has_date(self, date_id: int) -> bool:
+        with self._lock:
+            self._refresh_index()
+            return int(date_id) in self._date_ids
+
     def count(self) -> int:
         with self._lock:
             self._refresh_index()
@@ -87,7 +155,21 @@ class JsonlSnapshotStore:
     def _ingest(self, snap: OddsSnapshot) -> None:
         self._by_scene[int(snap.scene_num)].append(snap)
         if snap.date_id is not None:
-            self._date_ids.add(int(snap.date_id))
+            did = int(snap.date_id)
+            self._date_ids.add(did)
+            key = (did, int(snap.scene_num))
+            if key not in self._first_post and is_post_signal(snap):
+                self._first_post[key] = snap.fetched_at
+            recorded = recorded_race_date(snap)
+            if recorded is not None:
+                self._recorded_dates[did] = recorded
+            elif did not in self._recorded_dates:
+                prev = self._near_post_dates.get(did)
+                stamp = str(snap.fetched_at)
+                if prev is None or stamp < prev[0]:
+                    near = near_post_race_date(snap)
+                    if near is not None:
+                        self._near_post_dates[did] = (stamp, near)
 
     def _remember_stat(self) -> None:
         if not self.path.exists():
@@ -103,6 +185,9 @@ class JsonlSnapshotStore:
     def _reset_index(self) -> None:
         self._by_scene = defaultdict(list)
         self._date_ids = set()
+        self._recorded_dates = {}
+        self._near_post_dates = {}
+        self._first_post = {}
         self._offset = 0
 
     def _refresh_index(self) -> None:

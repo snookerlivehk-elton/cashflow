@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timedelta, timezone
 
 from cashflow.curve_store import (
@@ -164,6 +165,67 @@ def test_curve_store_roundtrip_and_prune(tmp_path):
     again = ensure_curve_for_scene(store, curves, 5, date_id=571)
     assert again is not None
     assert len(again.points) >= 2
+
+
+def test_curve_store_survives_partial_json(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    for s in _series_snaps():
+        store.append(s)
+    curves = CurveSeriesStore(tmp_path / "curves")
+    series = ensure_curve_for_scene(
+        store, curves, 5, late_window_sec=3600, prune_raw_when_sealed=False
+    )
+    assert series is not None
+    path = tmp_path / "curves" / "571_scene5.json"
+    path.write_text("{", encoding="utf-8")
+    assert curves.load(5, date_id=571) is None
+    rebuilt = ensure_curve_for_scene(
+        store, curves, 5, date_id=571, late_window_sec=3600, prune_raw_when_sealed=False
+    )
+    assert rebuilt is not None
+    assert len(rebuilt.points) == len(series.points)
+    loaded = curves.load(5, date_id=571)
+    assert loaded is not None
+    assert len(loaded.points) == len(series.points)
+
+
+def test_curve_store_concurrent_read_write(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    for s in _series_snaps():
+        store.append(s)
+    curves = CurveSeriesStore(tmp_path / "curves")
+    series = ensure_curve_for_scene(
+        store, curves, 5, late_window_sec=3600, prune_raw_when_sealed=False
+    )
+    assert series is not None
+    errors: list[BaseException] = []
+
+    def writer() -> None:
+        try:
+            for _ in range(40):
+                curves.save(series)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    def reader() -> None:
+        try:
+            for _ in range(80):
+                loaded = curves.load(5, date_id=571)
+                assert loaded is not None
+                assert loaded.scene_num == 5
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer) for _ in range(3)]
+    threads += [threading.Thread(target=reader) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    loaded = curves.load(5, date_id=571)
+    assert loaded is not None
+    assert len(loaded.points) == len(series.points)
 
 
 def test_series_at_replay_index():
