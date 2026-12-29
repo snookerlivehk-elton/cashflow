@@ -106,6 +106,25 @@ def combine_rankings(boards: Mapping[str, Mapping[str, int]]) -> list[dict[str, 
     return rows
 
 
+def board_ranks(
+    *,
+    interval_rows: Iterable[Mapping[str, Any]] | None,
+    rank_point_rows: Iterable[Mapping[str, Any]] | None,
+    shorten_rows: Iterable[Mapping[str, Any]] | None,
+    gap_rows: Iterable[Mapping[str, Any]] | None,
+    cumulative_rows: Iterable[Mapping[str, Any]] | None,
+    sudden_rows: Iterable[Mapping[str, Any]] | None,
+) -> dict[str, dict[str, int]]:
+    return {
+        "interval": _ranks_from_rows(interval_rows),
+        "rank_points": _ranks_from_rows(rank_point_rows, score_key="points"),
+        "shorten": _ranks_from_rows(shorten_rows, score_key="score"),
+        "gap": _ranks_from_rows(gap_rows, score_key="score"),
+        "cumulative": _ranks_from_rows(cumulative_rows),
+        "sudden": _ranks_from_rows(sudden_rows),
+    }
+
+
 def consensus_from_boards(
     *,
     interval_rows: Iterable[Mapping[str, Any]] | None,
@@ -115,14 +134,14 @@ def consensus_from_boards(
     cumulative_rows: Iterable[Mapping[str, Any]] | None,
     sudden_rows: Iterable[Mapping[str, Any]] | None,
 ) -> dict[str, Any]:
-    boards = {
-        "interval": _ranks_from_rows(interval_rows),
-        "rank_points": _ranks_from_rows(rank_point_rows, score_key="points"),
-        "shorten": _ranks_from_rows(shorten_rows, score_key="score"),
-        "gap": _ranks_from_rows(gap_rows, score_key="score"),
-        "cumulative": _ranks_from_rows(cumulative_rows),
-        "sudden": _ranks_from_rows(sudden_rows),
-    }
+    boards = board_ranks(
+        interval_rows=interval_rows,
+        rank_point_rows=rank_point_rows,
+        shorten_rows=shorten_rows,
+        gap_rows=gap_rows,
+        cumulative_rows=cumulative_rows,
+        sudden_rows=sudden_rows,
+    )
     horses = combine_rankings(boards)
     return {
         "title": "綜合指數",
@@ -132,3 +151,32 @@ def consensus_from_boards(
         "horses": horses,
         "empty": not horses,
     }
+
+
+OVERLAP_TOP = 3
+
+
+def board_overlap(
+    boards: Mapping[str, Mapping[str, int]],
+    market: list[str],
+) -> dict[str, Any]:
+    """How many of each board's top 3 are shared with the others and the market."""
+    tops = {
+        method: [h for h, _ in sorted(ranks.items(), key=lambda kv: kv[1])[:OVERLAP_TOP]]
+        for method, ranks in boards.items()
+    }
+    market_top = list(market[:OVERLAP_TOP])
+    rows = []
+    for method in WEIGHTS:
+        own = tops.get(method) or []
+        rows.append({
+            "id": method,
+            "label_zh": METHOD_LABELS[method],
+            "horses": own,
+            "market": len(set(own) & set(market_top)),
+            "with": {
+                other: len(set(own) & set(tops.get(other) or []))
+                for other in WEIGHTS if other != method
+            },
+        })
+    return {"top": OVERLAP_TOP, "market": market_top, "rows": rows}

@@ -29,7 +29,7 @@ from .ranking import (
     present_horses,
 )
 
-from .sampling import SampleGrid, sample_grid
+from .sampling import LATE_FROM_MIN, SampleGrid, sample_grid, snapshot_time
 from .seal import effective_lifecycle, seal_index, sealed_view
 
 RANK_POINTS_TOP = 8
@@ -110,6 +110,16 @@ def bucket_rank_points(
     return out
 
 
+def late_cutoff(post_dt) -> float | None:
+    """Epoch of T-30, where the late reference column starts."""
+    return None if post_dt is None else post_dt.timestamp() - LATE_FROM_MIN * 60
+
+
+def is_late_bucket(snap: OddsSnapshot, cutoff: float | None) -> bool:
+    ts = snapshot_time(snap)
+    return cutoff is not None and ts is not None and ts.timestamp() > cutoff
+
+
 def build_interval_rank_points(
     snapshots: list[OddsSnapshot],
 ) -> dict[str, Any]:
@@ -125,13 +135,18 @@ def build_interval_rank_points(
     end_i = grid.end
 
     totals: dict[str, int] = {}
+    late: dict[str, int] = {}
+    cutoff = late_cutoff(grid.post_dt)
     usable = 0
     last_t2: str | None = None
     for idx, awarded in bucket_rank_points(snaps, grid):
         usable += 1
         last_t2 = snaps[idx].fetched_at
+        is_late = is_late_bucket(snaps[idx], cutoff)
         for horse, points in awarded.items():
             totals[horse] = totals.get(horse, 0) + points
+            if is_late:
+                late[horse] = late.get(horse, 0) + points
 
     field = field_horses_from_snapshots(snaps[: end_i + 1] if end_i >= 0 else snaps)
     for horse in field:
@@ -153,6 +168,7 @@ def build_interval_rank_points(
                 "rank": i,
                 "horse": horse,
                 "points": int(points),
+                "late_points": int(late.get(horse, 0)),
                 "odds_win": odds_win,
             }
         )

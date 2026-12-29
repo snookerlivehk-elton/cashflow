@@ -218,6 +218,16 @@ Within the retention window, **raw odds/pool snapshots** are kept for all scenes
 cashflow retain --store data/snapshots.jsonl --keep-days 15
 ```
 
+### Candidate indices and evaluation
+
+Each checkpoint also stores candidate indices under `stat_boards.candidates`: `interval_5m`, `consensus_5m`, `pla_catchup_v2`, `rank_points_late`, `odds_shorten_late` and `pla_catchup_late`. They do not enter the official indices, `/api/v1/picks` or 模擬投注. Compare them without writing data:
+
+```bash
+cashflow evaluate --store data/snapshots.jsonl [--date-id 572,573] [--checkpoint T-5,SEALED] [--json]
+```
+
+Non-money reference data (jockey, trainer, draw, weight, rating, form) is kept under `data/form/` and is never scored.
+
 ### 連贏 and 位置Q combination odds
 
 Each poll also writes the rank endpoint's `qin_list` and `qpl_list` to `data/combos/{date_id}_scene{n}.jsonl`, with the snapshot's `fetched_at` and the QIN and QPL pool totals. Race days past the retention window are gzipped and kept. These rows are not used for scoring.
