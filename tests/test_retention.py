@@ -1,4 +1,4 @@
-"""~15 race-day retention for snapshots + curve/checkpoint JSON."""
+"""~15 race-day retention for snapshots and curves; long-term records."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from cashflow.models import OddsSnapshot
 from cashflow.retention import (
     DEFAULT_RETENTION_RACE_DAYS,
     apply_retention,
+    archive_path,
+    load_archived_day,
     date_ids_to_keep,
     list_date_ids,
 )
@@ -62,7 +64,6 @@ def test_apply_retention_prunes_old_snapshots_and_json(tmp_path):
     report = apply_retention(
         store,
         curve_dir=curves.directory,
-        checkpoint_dir=cp_dir,
         keep_race_days=15,
     )
     assert report.kept_date_ids == list(range(565, 580))
@@ -72,5 +73,35 @@ def test_apply_retention_prunes_old_snapshots_and_json(tmp_path):
     assert len(store.load_scene(1, date_id=579)) == 1
     assert curves.load(1, date_id=560) is None
     assert curves.load(1, date_id=579) is not None
-    assert not (cp_dir / "560_scene1.json").exists()
+    assert (cp_dir / "560_scene1.json").exists()
+    assert report.archived_date_ids == list(range(560, 565))
+    assert sorted(load_archived_day(store.path, 560)) == [1, 2]
     assert (cp_dir / "579_scene1.json").exists()
+
+
+def test_failed_archive_keeps_raw_snapshots(tmp_path, monkeypatch):
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    for did in (1, 2):
+        store.append(_snap(did))
+
+    def boom(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("cashflow.retention.archive_snapshots", boom)
+    report = apply_retention(store, keep_race_days=1)
+    assert report.archive_errors == {1: "disk full"}
+    assert report.dropped_date_ids == []
+    assert len(store.load_scene(1, date_id=1)) == 1
+
+
+def test_prune_raw_snapshots_merges_into_archive(tmp_path):
+    from cashflow.curve_store import prune_raw_snapshots
+
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    store.append(_snap(7, scene=1))
+    store.append(_snap(7, scene=2))
+    store.append(_snap(8))
+    assert prune_raw_snapshots(store, drop_scenes=[1], date_id=7) == 1
+    apply_retention(store, keep_race_days=1)
+    assert archive_path(store.path, 7).is_file()
+    assert sorted(load_archived_day(store.path, 7)) == [1, 2]

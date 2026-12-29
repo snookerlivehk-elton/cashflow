@@ -132,6 +132,12 @@ def field_horses_from_snapshots(snapshots: Iterable[OddsSnapshot]) -> list[str]:
     return sorted(found, key=horse_sort_key)
 
 
+def present_horses(snap: OddsSnapshot | None) -> set[str] | None:
+    """Horses still quoted on this frame, or None when the frame has no WIN odds."""
+    horses = horses_with_usable_odds(snap.win) if snap is not None else []
+    return set(horses) if horses else None
+
+
 def ranking_sort_key(
     horse: str, amount: float | None
 ) -> tuple[int, float, tuple[int, str]]:

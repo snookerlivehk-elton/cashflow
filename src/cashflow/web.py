@@ -59,6 +59,7 @@ from .race_date import hkt_date
 from .hypothetical_returns import (
     POOLS,
     evaluate_hypothetical_returns,
+    seal_win_odds,
     normalize_checkpoint_label,
 )
 from .index_boards import build_index_boards
@@ -73,6 +74,8 @@ from .return_store import (
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .poller import Poller, PollerConfig
+from .hit_rate import incomplete_odds, odds_baseline_ranks
+from .finalize import FINALIZE_INTERVAL_SEC, finalize_pending_days
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
 
@@ -215,9 +218,10 @@ PAGE_HTML = """<!DOCTYPE html>
   th:nth-child(2), td:nth-child(2) { text-align: center; }
   th { font-size: 0.72rem; color: var(--muted); font-weight: 600; background: #141b23; }
   tr:last-child td { border-bottom: none; }
-  .conf-ok, .conf-high { color: var(--accent); }
-  .conf-caution, .conf-drift { color: var(--warn); }
-  .conf-low, .conf-stale { color: var(--bad); }
+  .move-short { color: var(--accent); }
+  .move-flat { color: var(--muted); }
+  .move-long { color: var(--warn); }
+  td.finish-hit, .finish-hit { color: var(--accent); font-weight: 700; }
   .empty, .err { color: var(--muted); padding: 1.25rem 0; }
   .err { color: var(--bad); }
   .short { color: var(--accent); font-size: 0.75rem; }
@@ -369,6 +373,8 @@ PAGE_HTML = """<!DOCTYPE html>
   .returns-tools select { min-width: 8rem; }
   .returns-tools label.returns-check { flex-direction: row; align-items: center; gap: 0.35rem; align-self: center; }
   .returns-tools .returns-check input { width: auto; margin: 0; }
+  tr.returns-baseline td { border-top: 2px solid var(--line, #888); font-weight: 600; }
+  .hint.incomplete-note, .incomplete-note { color: var(--warn); }
   .returns-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
@@ -562,7 +568,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="indexShortenPanel">
       <h2>賠率縮短指數（參考）</h2>
-      <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。比值＝現在獨贏／基準獨贏。只留兩幀獨贏都大於 1 且小於 999 的馬。分數＝1－比值。現在獨贏低於基準才得正分，縮得越多分越高。等於基準得 0 分，不入正分榜，可列在表底，不給名次。高於基準按幅度扣分，分數為負。中間某一段賠率回升，只要現在仍低於基準，累計仍算縮短。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。入圍率要有名次才能算。快照沒有賽果名次，頁面也沒有賽果來源，所以這裡只統計累計分數和入選正分前 6 的次數。</p>
+      <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。比值＝現在獨贏／基準獨贏。只留兩幀獨贏都大於 1 且小於 999 的馬。分數＝1－比值。現在獨贏低於基準才得正分，縮得越多分越高。等於基準得 0 分，不入正分榜，可列在表底，不給名次。高於基準按幅度扣分，分數為負。中間某一段賠率回升，只要現在仍低於基準，累計仍算縮短。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。歷史命中率見歷史頁和統計頁的模擬投注。</p>
       <div class="cp-meta" id="indexShortenMeta"></div>
       <div class="index-split">
         <div id="indexShortenBoard"><p class="empty">載入中…</p></div>
@@ -571,7 +577,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="indexGapPanel">
       <h2>位置追趕指數（參考）</h2>
-      <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 或達到 999 的不進占比。累計差距＝位置占比－獨贏占比。分數只在累計差距比基準擴大時給出，等於擴大的幅度。不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。入圍率要有名次才能算。快照沒有賽果名次，頁面也沒有賽果來源，所以這裡只統計累計分數和入選正分前 6 的次數。</p>
+      <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 或達到 999 的不進占比。累計差距＝位置占比－獨贏占比。分數只在累計差距比基準擴大時給出，等於擴大的幅度。不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。歷史命中率見歷史頁和統計頁的模擬投注。</p>
       <div class="cp-meta" id="indexGapMeta"></div>
       <div class="index-split">
         <div id="indexGapBoard"><p class="empty">載入中…</p></div>
@@ -595,7 +601,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="checkpointPanel">
       <h2>檢查點區間資金／排名</h2>
-      <p class="hint help">T-30…T-1／封盤。每個分頁只排<strong>該區間</strong>：例如 T-10 是 T-15 到 T-10 這一截，封盤是 T-1 到封盤。每列區間合計是該馬這一截的 ΔWIN＋ΔPLA；區間ΔP 是同期彩池增量。可用來比較開跑前 30 分鐘、最後幾分鐘與封盤前，資金在哪一段湧向哪幾匹馬。累計金額只作參考，不是排序依據。</p>
+      <p class="hint help">封盤前，T-N 表示距最新快照 N 分鐘，會隨時間移動；封盤後固定為封盤前 N 分鐘。每個分頁只排<strong>該區間</strong>：例如 T-10 是 T-15 到 T-10 這一截，封盤是 T-1 到封盤。每列區間合計是該馬這一截的 ΔWIN＋ΔPLA；區間ΔP 是同期彩池增量。可用來比較較早的區間、最後幾分鐘與封盤前，資金在哪一段湧向哪幾匹馬。累計金額只作參考，不是排序依據。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>
@@ -623,7 +629,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="countPanel">
       <h2>突發流入指數（參考）</h2>
-      <p class="hint">參考用。次數按固定時間格內的 ΔWIN+ΔPLA 金額門檻計算，門檻隨格子長度縮放。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
+      <p class="hint">參考用。次數按固定時間格內的 ΔWIN+ΔPLA 金額門檻計算。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
@@ -633,7 +639,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="consensusPanel">
       <h2>綜合指數</h2>
-      <p class="hint">六種排序按名次換分後加權：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。每種第 1 名 6 分，直到第 6 名 1 分。只列綜合分最高的 6 匹，跟著刷新更新。</p>
+      <p class="hint">六種排序按名次換分後加權：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。每種第 1 名 6 分，直到第 6 名 1 分。只列綜合分最高的 6 匹，跟著刷新更新。賠率排名是該馬按當時獨贏賠率由短到長的名次。</p>
       <div id="consensusBoard"><p class="empty">載入中…</p></div>
     </section>
   </section>
@@ -654,7 +660,7 @@ PAGE_HTML = """<!DOCTYPE html>
         </label>
         <label>檢查點
           <select id="histReturnsCheckpoint">
-            <option value="" selected>封盤</option>
+            <option value="" selected>封盤（最後一幀）</option>
             <option value="T-30">T-30</option>
             <option value="T-15">T-15</option>
             <option value="T-10">T-10</option>
@@ -663,7 +669,7 @@ PAGE_HTML = """<!DOCTYPE html>
             <option value="T-3">T-3</option>
             <option value="T-2">T-2</option>
             <option value="T-1">T-1</option>
-            <option value="SEALED">封盤節點</option>
+            <option value="SEALED">封盤（前1分鐘）</option>
           </select>
         </label>
         <label>開始日期
@@ -673,6 +679,7 @@ PAGE_HTML = """<!DOCTYPE html>
           <input type="date" id="histReturnsTo"/>
         </label>
         <label class="returns-check"><input type="checkbox" id="histReturnsCurrentOnly"/> 只看目前計分版本</label>
+        <label class="returns-check"><input type="checkbox" id="histReturnsExcludeIncomplete"/> 排除資料不完整</label>
       </div>
       <div class="meta" id="histReturnsMeta"></div>
       <div id="histReturnsBoard"><p class="empty">載入模擬投注回報…</p></div>
@@ -704,7 +711,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histIndexShortenPanel">
       <h2>歷史賠率縮短指數（參考）</h2>
-      <p class="hint">參考用，不是歷史主排名。公式與臨場賠率縮短指數相同：對基準累計，沒變 0 分不入正分榜，上升扣分，封盤後凍結。入圍率要有名次才能算。</p>
+      <p class="hint">參考用，不是歷史主排名。公式與臨場賠率縮短指數相同：對基準累計，沒變 0 分不入正分榜，上升扣分，封盤後凍結。歷史命中率見模擬投注回報。</p>
       <div class="cp-meta" id="histIndexShortenMeta"></div>
       <div class="index-split">
         <div id="histIndexShortenBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -713,7 +720,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histIndexGapPanel">
       <h2>歷史位置追趕指數（參考）</h2>
-      <p class="hint">參考用，不是歷史主排名。公式與臨場位置追趕指數相同：對基準累計，差距擴大才得分，不變或縮小都是 0 分不扣分，封盤後凍結。入圍率要有名次才能算。</p>
+      <p class="hint">參考用，不是歷史主排名。公式與臨場位置追趕指數相同：對基準累計，差距擴大才得分，不變或縮小都是 0 分不扣分，封盤後凍結。歷史命中率見模擬投注回報。</p>
       <div class="cp-meta" id="histIndexGapMeta"></div>
       <div class="index-split">
         <div id="histIndexGapBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -722,7 +729,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史檢查點區間資金／排名</h2>
-      <p class="hint help">每個分頁只排該區間的 ΔWIN＋ΔPLA。可回看封盤前哪一段、哪幾匹馬突然吸金。累計只作參考，不是排序依據。</p>
+      <p class="hint help">T-N 表示封盤前 N 分鐘。每個分頁只排該區間的 ΔWIN＋ΔPLA。可回看封盤前哪一段、哪幾匹馬突然吸金。累計只作參考，不是排序依據。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -741,12 +748,12 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史突發流入指數（參考）</h2>
-      <p class="hint">參考用，不是主排名。次數與大額都按該段金額門檻計算。有大額流入時顯示該筆金額。</p>
+      <p class="hint">參考用，不是主排名。次數與大額都按該段金額門檻計算。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。有大額流入時顯示該筆金額。</p>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel" id="histConsensusPanel">
       <h2>綜合指數</h2>
-      <p class="hint">與臨場相同的加權算法：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。按目前選中的賽馬日與場次計算。只列綜合分最高的 6 匹。</p>
+      <p class="hint">與臨場相同的加權算法：區間資金指數 30、累計名次指數 15、賠率縮短指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。按目前選中的賽馬日與場次計算。只列綜合分最高的 6 匹。賠率排名是該馬按當時獨贏賠率由短到長的名次。</p>
       <div id="histConsensusBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
   </section>
@@ -759,19 +766,19 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="stats-tabs" id="statsBoardTabs"></div>
     <section class="panel" id="statsOverviewPanel">
       <h2>指數總覽</h2>
-      <p class="hint">每個指數一列。左邊是指數名稱，右邊由左到右是臨場前 6 名馬號。旁邊的小字是即時名次變動，上升為正。點名稱可看該指數的詳細數字。</p>
+      <p class="hint">每個指數一列。左邊是指數名稱，右邊由左到右是臨場前 6 名馬號。賠率縮短指數只列正分馬。旁邊的小字是即時名次變動，上升為正。點名稱可看該指數的詳細數字。</p>
       <div class="cp-meta" id="statsOverviewMeta"></div>
       <div id="statsOverview"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="statsBoardPanel" hidden>
       <h2 id="statsBoardTitle">累計名次指數</h2>
-      <p class="hint" id="statsBoardHint">臨場顯示最新值。檢查點用該節點時間之前的快照重算並保存。變動是相對上一檢查點：名次上升為正。</p>
+      <p class="hint" id="statsBoardHint">臨場顯示最新值。封盤前 T-N 距最新快照 N 分鐘，封盤後固定為封盤前 N 分鐘。檢查點用該節點時間之前的快照重算並保存。變動是相對上一檢查點：名次上升為正。</p>
       <div class="cp-meta" id="statsBoardMeta"></div>
       <div id="statsBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="statsReturnsPanel">
       <h2>模擬投注回報</h2>
-      <p class="hint" id="statsReturnsHint">可選每個檢查點。封盤回報仍用原本的封盤凍結排名，另外保存。未封盤或節點尚未固定的場次不結算。正分榜只取正分馬。綜合指數也列入可選回報。</p>
+      <p class="hint" id="statsReturnsHint">可選每個檢查點。封盤（最後一幀）用封盤前最後一對有變動的快照，封盤（前1分鐘）用 T-1 至封盤的區間。未封盤或節點尚未固定的場次不結算。正分榜只取正分馬。綜合指數也列入可選回報。</p>
       <div class="returns-tools">
         <label>彩池
           <select id="statsReturnsPool">
@@ -783,7 +790,7 @@ PAGE_HTML = """<!DOCTYPE html>
         </label>
         <label>檢查點
           <select id="statsReturnsCheckpoint">
-            <option value="" selected>封盤</option>
+            <option value="" selected>封盤（最後一幀）</option>
             <option value="T-30">T-30</option>
             <option value="T-15">T-15</option>
             <option value="T-10">T-10</option>
@@ -792,10 +799,11 @@ PAGE_HTML = """<!DOCTYPE html>
             <option value="T-3">T-3</option>
             <option value="T-2">T-2</option>
             <option value="T-1">T-1</option>
-            <option value="SEALED">封盤節點</option>
+            <option value="SEALED">封盤（前1分鐘）</option>
           </select>
         </label>
         <label class="returns-check"><input type="checkbox" id="statsReturnsCurrentOnly"/> 只看目前計分版本</label>
+        <label class="returns-check"><input type="checkbox" id="statsReturnsExcludeIncomplete"/> 排除資料不完整</label>
       </div>
       <div class="meta" id="statsReturnsMeta"></div>
       <div id="statsReturnsBoard"><p class="empty">載入模擬投注回報…</p></div>
@@ -1205,8 +1213,14 @@ async function boot() {
   if ($('statsReturnsCheckpoint')) {
     $('statsReturnsCheckpoint').addEventListener('change', () => loadStatsReturns());
   }
+  if ($('histReturnsExcludeIncomplete')) {
+    $('histReturnsExcludeIncomplete').addEventListener('change', () => loadHypotheticalReturns());
+  }
   if ($('histReturnsCurrentOnly')) {
     $('histReturnsCurrentOnly').addEventListener('change', () => loadHypotheticalReturns());
+  }
+  if ($('statsReturnsExcludeIncomplete')) {
+    $('statsReturnsExcludeIncomplete').addEventListener('change', () => loadStatsReturns());
   }
   if ($('statsReturnsCurrentOnly')) {
     $('statsReturnsCurrentOnly').addEventListener('change', () => loadStatsReturns());
@@ -1718,13 +1732,55 @@ async function scrubReplay(index) {
   }
 }
 
+function histFinish(boardId) {
+  return boardId && boardId.indexOf('hist') === 0 && state.histFinish ? state.histFinish : null;
+}
+function finishHead(fin) { return fin ? '<th>賽果</th>' : ''; }
+function finishText(fin, horse) {
+  const place = fin.byHorse[String(horse)];
+  if (place == null) return '—';
+  if (fin.withdrawn.has(String(horse))) return '退出';
+  return place;
+}
+function finishHit(fin, horse) {
+  const n = parseInt(fin.byHorse[String(horse)], 10);
+  return n >= 1 && n <= 3;
+}
+function finishCell(fin, horse) {
+  if (!fin) return '';
+  return '<td' + (finishHit(fin, horse) ? ' class="finish-hit"' : '') + '>' + finishText(fin, horse) + '</td>';
+}
+async function loadHistFinish(dateId, scene) {
+  state.histFinish = null;
+  try {
+    const res = await fetch('/api/results?scene=' + encodeURIComponent(scene)
+      + '&date_id=' + encodeURIComponent(dateId));
+    const data = await res.json();
+    if (state.histDateId !== dateId || state.histScene !== scene) return;
+    const rows = data.finish || [];
+    if (!res.ok || !rows.length) {
+      $('histMeta').innerHTML += '<span>官方賽果 <strong>尚未取得</strong></span>';
+      return;
+    }
+    const byHorse = {};
+    rows.forEach((row) => { byHorse[String(row.horse)] = row.place_zh; });
+    state.histFinish = { byHorse, withdrawn: new Set((data.withdrawn || []).map(String)) };
+    const top = rows.slice(0, 4).map((row) => '第' + row.place_zh + '名 ' + row.horse + '號').join('、');
+    $('histMeta').innerHTML += '<span>官方賽果 <strong>' + top + '</strong></span>'
+      + (data.incomplete ? '<span class="incomplete-note">資料不完整：封盤賠率與官方最終賠率不符</span>' : '');
+  } catch (e) {
+    state.histFinish = null;
+  }
+}
+
 function renderCountBoard(targetId, rows) {
   const box = $(targetId);
   if (!rows || !rows.length) {
     box.innerHTML = '<p class="empty">尚無突發流入指數（需要較短間隔的連續快照）</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>次數</th><th>大額</th><th>大額金額</th><th>獨贏賠率</th><th>位置賠率</th></tr></thead><tbody>';
+  const fin = histFinish(targetId);
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>次數</th><th>大額</th><th>大額金額</th><th>獨贏賠率</th><th>位置賠率</th></tr></thead><tbody>';
   rows.forEach((e) => {
     const largeCount = e.large_count != null ? e.large_count : 0;
     let largeAmt = '—';
@@ -1735,7 +1791,7 @@ function renderCountBoard(targetId, rows) {
         largeAmt += '（最大 ' + fmt(e.max_large_amount) + '）';
       }
     }
-    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
+    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td class="mono">'
       + e.event_count + '</td><td class="mono">' + largeCount
       + '</td><td class="mono">' + largeAmt
       + '</td><td>' + (e.odds_win != null ? e.odds_win : '—')
@@ -1780,9 +1836,10 @@ function renderRankPoints(boardId, metaId, data) {
     box.innerHTML = '<p class="empty">尚無累計分數（需要可用間隔）</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>累計分數</th><th>獨贏</th></tr></thead><tbody>';
+  const fin = histFinish(boardId);
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計分數</th><th>獨贏</th></tr></thead><tbody>';
   rows.forEach((e) => {
-    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
+    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td class="mono">'
       + (e.points != null ? e.points : '—') + '</td><td>'
       + fmtOdds(e.odds_win) + '</td></tr>';
   });
@@ -1822,13 +1879,14 @@ function renderIndexRank(boardId, rows, showRatio) {
     box.innerHTML = '<p class="empty">尚無累計分數</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>分數</th>'
+  const fin = histFinish(boardId);
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>分數</th>'
     + (showRatio ? '<th>比值</th>' : '')
     + '<th>前6</th><th>獨贏</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr class="' + (e.in_top6 ? 'top6' : '') + '"><td>'
       + (e.rank == null ? '—' : e.rank) + '</td><td>' + e.horse
-      + '</td><td class="mono">' + fmtScore(e.score) + '</td>'
+      + '</td>' + finishCell(fin, e.horse) + '<td class="mono">' + fmtScore(e.score) + '</td>'
       + (showRatio ? ('<td class="mono">' + fmtRatio(e.ratio) + '</td>') : '')
       + '<td>' + (e.in_top6 ? '<span class="top6-tag">前6</span>' : '')
       + '</td><td>' + fmtOdds(e.odds_win) + '</td></tr>';
@@ -1844,10 +1902,11 @@ function renderIndexStats(statsId, rows) {
     box.innerHTML = '<p class="empty">尚無累計分數</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>累計分數</th><th>正分前6次數</th></tr></thead><tbody>';
+  const fin = histFinish(statsId);
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計分數</th><th>正分前6次數</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + (e.rank == null ? '—' : e.rank) + '</td><td>' + e.horse
-      + '</td><td class="mono">' + fmtScore(e.cum_score) + '</td><td class="mono">'
+      + '</td>' + finishCell(fin, e.horse) + '<td class="mono">' + fmtScore(e.cum_score) + '</td><td class="mono">'
       + (e.pick_count != null ? e.pick_count : '—') + '</td></tr>';
   });
   html += '</tbody></table>';
@@ -1868,7 +1927,7 @@ function renderIndexBoard(metaId, boardId, statsId, block, data, valueKey, value
       meta.textContent = '參考 · ' + nowAt + firstAt
         + ' · 抽幀 ' + (block.sampled_frames || 0) + '/' + (block.scoring_snapshot_count || data.scoring_snapshot_count || 0)
         + '（固定時間格）'
-        + frozen + ' · 入圍率要有名次才能算';
+        + frozen;
     }
   }
   if (!block || block.empty) {
@@ -1933,6 +1992,7 @@ function renderConsensus(boardId, data) {
     ['cumulative', '累計金'],
     ['sudden', '突發'],
   ];
+  const fin = histFinish(boardId);
   box.innerHTML = '<div class="consensus-nums">' + rows.map((row) => {
     const ranks = row.ranks || {};
     const rankText = rankLabels.map((pair) => {
@@ -1942,7 +2002,11 @@ function renderConsensus(boardId, data) {
     return '<div class="consensus-num"><span class="ord">#' + row.rank
       + '</span><span class="horse">' + row.horse + '</span>'
       + '<span class="odds">獨贏 ' + fmtOdds(row.odds_win)
-      + '<br>位置 ' + fmtOdds(row.odds_pla) + '</span>'
+      + '<br>位置 ' + fmtOdds(row.odds_pla)
+      + '<br>賠率排名 ' + (row.market_rank == null ? '—' : '第 ' + row.market_rank)
+      + (fin ? '<br><span' + (finishHit(fin, row.horse) ? ' class="finish-hit"' : '') + '>賽果 '
+        + finishText(fin, row.horse) + '</span>' : '')
+      + '</span>'
       + '<span class="ranks">所獲名次<br>' + rankText + '</span></div>';
   }).join('') + '</div>';
 }
@@ -1998,6 +2062,13 @@ async function loadAnomalies(seq, scene) {
   }
 }
 
+function checkpointTimingZh(board) {
+  if (!board) return '';
+  if (board.sealed || board.anchor === 'sealed') return 'T-N＝封盤前 N 分鐘';
+  if (board.anchor === 'provided') return 'T-N＝指定時間前 N 分鐘';
+  return 'T-N＝距最新快照 N 分鐘（未固定）';
+}
+
 function labelZh(label) {
   return label === 'SEALED' ? '封盤' : label;
 }
@@ -2008,13 +2079,13 @@ function intervalFromZh(frame) {
   return labelZh(from);
 }
 
-function renderIntervalTable(rows, emptyText) {
+function renderIntervalTable(rows, emptyText, fin) {
   if (!rows || !rows.length) {
     return '<p class="empty">' + (emptyText || '此區間尚無可用賠率馬匹') + '</p>';
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔區間ΔP</th><th>累計參考</th><th>賠率</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔區間ΔP</th><th>累計參考</th><th>賠率</th></tr></thead><tbody>';
   rows.forEach((e) => {
-    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">'
+    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td class="mono">'
       + fmt(e.delta_investment_est) + '</td><td class="mono">' + fmt(e.delta_win)
       + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>' + pct(e.share_of_delta_pool)
       + '</td><td class="mono">' + fmt(e.cum_combined) + '</td><td>'
@@ -2263,7 +2334,7 @@ function applyNodeReplay(history) {
       + ' → ' + labelZh(frame.label);
   }
   if ($(boardId)) {
-    $(boardId).innerHTML = renderIntervalTable(frame.leaderboard || []);
+    $(boardId).innerHTML = renderIntervalTable(frame.leaderboard || [], null, histFinish(boardId));
   }
 }
 
@@ -2317,7 +2388,47 @@ function staleSampleZh(frame) {
   return '快照落後 ' + Math.round(Number(frame.lag_sec)) + ' 秒';
 }
 
+function returnsTableHtml(data) {
+  const metric = data.hit_metric || {};
+  const unit = metric.unit_zh || '場';
+  const diff = (v) => v == null ? '—' : ((v > 0 ? '+' : '') + (v * 100).toFixed(1) + ' 點');
+  const line = (row, base) => '<tr' + (base ? ' class="returns-baseline"' : '') + '><td>'
+    + (row.board_zh || row.board) + '</td>'
+    + '<td class="mono">' + fmtRate(row.hit_rate) + '</td>'
+    + '<td class="mono">' + (row.hit_sample ? row.hit_count + '/' + row.hit_sample + ' ' + unit : '—') + '</td>'
+    + '<td class="mono">' + (base ? '—' : fmtRate(row.baseline_hit_rate)) + '</td>'
+    + '<td class="mono">' + (base ? '—' : diff(row.vs_baseline)) + '</td>'
+    + '<td class="mono">' + fmtMoney(row.net) + '</td>'
+    + '<td class="mono">' + fmtRate(row.return_rate) + '</td>'
+    + '<td class="mono">' + (row.n_races ?? '—') + '</td>'
+    + '<td class="mono">' + fmtMoney(row.cost) + '</td>'
+    + '<td class="mono">' + fmtMoney(row.payout) + '</td>'
+    + '<td class="mono">' + (row.hits ?? '—') + '</td>'
+    + '<td class="mono">' + (row.refunds || 0) + '</td>'
+    + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
+  let html = '<table><thead><tr><th>榜</th><th>' + (metric.label_zh || '命中率') + '</th>'
+    + '<th>樣本</th><th>同場基準</th><th>較基準</th>'
+    + '<th>累計回報</th><th>累計回報率</th><th>場次</th><th>成本</th><th>派彩</th>'
+    + '<th>中獎注數</th><th>退回注數</th><th>有效場次</th></tr></thead><tbody>';
+  (data.rows || []).forEach((row) => { html += line(row, false); });
+  if (data.baseline) html += line(data.baseline, true);
+  return html + '</tbody></table>';
+}
+
+function incompleteHtml(data) {
+  const rows = data.incomplete || [];
+  if (!rows.length) return '';
+  const list = rows.map((r) => '日 ' + raceDayLabel(r.date_id) + ' 第 ' + r.scene_num + ' 場（'
+    + r.mismatched + '/' + r.checked + ' 匹賠率不符）').join('、');
+  return '<p class="hint incomplete-note">' + (data.exclude_incomplete ? '已排除資料不完整：' : '資料不完整：')
+    + list + '。封盤獨贏賠率與官方最終賠率不符。</p>';
+}
+
 function legacyScoringHtml(data) {
+  return incompleteHtml(data) + legacyOnlyHtml(data);
+}
+
+function legacyOnlyHtml(data) {
   const rows = data.legacy_scoring || [];
   if (!rows.length) return '';
   if (data.current_only) {
@@ -2349,6 +2460,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     ? ('偏移 ' + (frame.offset_sec >= 0 ? '+' : '') + Number(frame.offset_sec).toFixed(0) + 's')
     : '';
   meta.textContent = [
+    checkpointTimingZh(board),
     '區間 ' + intervalFromZh(frame) + ' → ' + labelZh(frame.label),
     '實際時間 ' + shortTime(checkpointSampleTime(frame)),
     off,
@@ -2357,7 +2469,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     '區間ΔP ' + fmt(frame.delta_pool),
     '累計ΔP參考 ' + fmt(frame.cum_delta_pool),
   ].filter(Boolean).join(' · ');
-  box.innerHTML = renderIntervalTable(frame.leaderboard || []);
+  box.innerHTML = renderIntervalTable(frame.leaderboard || [], null, histFinish(boardId));
 }
 
 function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLabel) {
@@ -2377,15 +2489,16 @@ function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLab
       + f.label + '">' + labelZh(f.label) + '</button>';
   }).join('');
   const frame = board.frames.find((f) => f.label === selectedLabel) || board.frames[board.frames.length - 1];
-  meta.textContent = '累計參考 · ' + labelZh(frame.label) + ' · 累計ΔP ' + fmt(frame.cum_delta_pool);
+  meta.textContent = '累計參考 · ' + checkpointTimingZh(board) + ' · ' + labelZh(frame.label) + ' · 累計ΔP ' + fmt(frame.cum_delta_pool);
   const rows = frame.cumulative_leaderboard || [];
   if (!rows.length) {
     box.innerHTML = '<p class="empty">尚無累計參考</p>';
     return;
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th><th>累計合計</th><th>ΔWIN</th><th>ΔPLA</th></tr></thead><tbody>';
+  const fin = histFinish(boardId);
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計合計</th><th>ΔWIN</th><th>ΔPLA</th></tr></thead><tbody>';
   rows.forEach((e) => {
-    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
+    html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td>'
       + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
       + '</td><td>' + fmt(e.delta_pla) + '</td></tr>';
   });
@@ -2488,6 +2601,14 @@ async function load(live, opts) {
   }
 }
 
+function oddsMove(t1, t2) {
+  const a = Number(t1), b = Number(t2);
+  if (!(a > 0) || !(b > 0)) return { zh: '—', cls: 'move-flat' };
+  if (b < a) return { zh: '縮短', cls: 'move-short' };
+  if (b > a) return { zh: '拉長', cls: 'move-long' };
+  return { zh: '持平', cls: 'move-flat' };
+}
+
 function render(data) {
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
   if (data.scene_num != null) state.loadedScene = Number(data.scene_num);
@@ -2550,12 +2671,12 @@ function render(data) {
     return;
   }
   let html = '<table><thead><tr>'
-    + '<th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>信心</th>'
+    + '<th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>賠率動向</th>'
     + '</tr></thead><tbody>';
   rows.forEach((e) => {
     const odds = (e.odds_t1 != null && e.odds_t2 != null)
       ? (e.odds_t1 + '→' + e.odds_t2) : '—';
-    const conf = e.confidence || 'ok';
+    const move = oddsMove(e.odds_t1, e.odds_t2);
     const rate = (e.rate_per_sec != null) ? fmt(e.rate_per_sec) : '—';
     const mark = e.shortened ? ' <span class="short">縮</span>' : '';
     html += '<tr>'
@@ -2567,7 +2688,7 @@ function render(data) {
       + '<td class="mono">' + rate + '</td>'
       + '<td>' + pct(e.share_of_delta_pool) + '</td>'
       + '<td>' + odds + '</td>'
-      + '<td class="conf-' + conf + '">' + conf + '</td>'
+      + '<td class="' + move.cls + '">' + move.zh + '</td>'
       + '</tr>';
   });
   html += '</tbody></table>';
@@ -2627,22 +2748,7 @@ function renderHypotheticalReturns(data) {
   if (!rows.length) {
     board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
   } else {
-    let html = '<table><thead><tr>'
-      + '<th>榜</th><th>累計回報</th><th>累計回報率</th>'
-      + '<th>場次</th><th>成本</th><th>派彩</th>'
-      + '<th>中獎注數</th><th>有效場次</th></tr></thead><tbody>';
-    rows.forEach((row) => {
-      html += '<tr><td>' + (row.board_zh || row.board) + '</td>'
-        + '<td class="mono">' + fmtMoney(row.net) + '</td>'
-        + '<td class="mono">' + fmtRate(row.return_rate) + '</td>'
-        + '<td class="mono">' + (row.n_races ?? '—') + '</td>'
-        + '<td class="mono">' + fmtMoney(row.cost) + '</td>'
-        + '<td class="mono">' + fmtMoney(row.payout) + '</td>'
-        + '<td class="mono">' + (row.hits ?? '—') + '</td>'
-        + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
-    });
-    html += '</tbody></table>';
-    board.innerHTML = '<div class="returns-scroll">' + html + '</div>';
+    board.innerHTML = '<div class="returns-scroll">' + returnsTableHtml(data) + '</div>';
   }
   const unsettled = data.unsettled || [];
   if (!unsettledBox) return;
@@ -2672,6 +2778,7 @@ async function loadHypotheticalReturns() {
     url += '&checkpoint=' + encodeURIComponent(state.histReturnsCheckpoint);
   }
   if ($('histReturnsCurrentOnly') && $('histReturnsCurrentOnly').checked) url += '&current_only=1';
+  if ($('histReturnsExcludeIncomplete') && $('histReturnsExcludeIncomplete').checked) url += '&exclude_incomplete=1';
   if ($('histReturnsBoard')) {
     $('histReturnsBoard').innerHTML = '<p class="empty">載入模擬投注回報…</p>';
   }
@@ -2697,7 +2804,8 @@ async function loadHistory() {
     const days = data.days || [];
     rememberRaceDays(days);
     $('histHint').textContent = '保留約 ' + (data.keep_race_days || 15)
-      + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length + ' 日';
+      + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length
+      + ' 日 · 更早的賽日可在模擬投注回報查看';
     if (!days.length) {
       $('dayNav').innerHTML = '';
       $('histSceneNav').innerHTML = '';
@@ -2746,6 +2854,7 @@ async function loadHistory() {
     })));
     await loadHistScene();
     await loadHypotheticalReturns();
+    if (!state.histFinish) await loadHistScene();
   } catch (e) {
     $('histHint').textContent = '歷史載入失敗：' + (e.message || e);
   }
@@ -2758,6 +2867,7 @@ async function loadHistScene() {
   syncSceneNavActive('histSceneNav', scene);
   $('histMeta').innerHTML = '<span>賽馬日 <strong>' + raceDayLabel(dateId) + '</strong></span>'
     + '<span>場次 <strong>' + scene + '</strong></span>';
+  await loadHistFinish(dateId, scene);
   try {
     const cres = await fetch(
       '/api/curves?scene=' + encodeURIComponent(scene)
@@ -2962,8 +3072,10 @@ function renderStatsTabs() {
 }
 
 function top6LiveRows(board) {
+  const positiveOnly = board && board.id === 'odds_shorten';
   return ((board && board.rows) || [])
     .filter((row) => row.live_rank != null && Number(row.live_rank) >= 1 && Number(row.live_rank) <= 6)
+    .filter((row) => !positiveOnly || Number(row.live_score) > 0)
     .sort((a, b) => Number(a.live_rank) - Number(b.live_rank))
     .slice(0, 6);
 }
@@ -3021,7 +3133,7 @@ function renderStatsOverview() {
   }
   if ($('statsOverviewMeta')) {
     const lock = data.locked ? '已封盤，節點已鎖定' : '未封盤，節點尚未固定';
-    $('statsOverviewMeta').textContent = lock
+    $('statsOverviewMeta').textContent = lock + (data.anchor ? ' · ' + checkpointTimingZh(data) : '')
       + (data.sealed ? ' · 封盤' : '')
       + ((data.nodes || []).length ? ' · 節點 ' + data.nodes.length : '')
       + statsLagText(data);
@@ -3082,7 +3194,7 @@ function renderStatsBoard() {
   if ($('statsBoardMeta')) {
     const lock = data.locked ? '已封盤，節點已鎖定' : '未封盤，節點尚未固定';
     $('statsBoardMeta').textContent = lock
-      + (data.anchor ? ' · 軸心 ' + (data.anchor === 'SEALED' ? '封盤' : data.anchor) : '')
+      + (data.anchor ? ' · ' + checkpointTimingZh(data) : '')
       + (nodes.length ? ' · 節點 ' + nodes.length : '')
       + statsLagText(data);
   }
@@ -3133,7 +3245,7 @@ function renderStatsReturns(data) {
   if (data.hint_zh && $('statsReturnsHint')) $('statsReturnsHint').textContent = data.hint_zh;
   rememberReturnsDates(data);
   if (meta) {
-    meta.innerHTML = '<span>檢查點 <strong>' + (data.checkpoint_zh || '封盤') + '</strong></span>'
+    meta.innerHTML = '<span>檢查點 <strong>' + (data.checkpoint_zh || '封盤（最後一幀）') + '</strong></span>'
       + '<span>彩池 <strong>' + (data.pool_zh || data.pool || '—') + '</strong></span>'
       + '<span>未結算場次 <strong>' + (data.n_unsettled || 0) + '</strong></span>'
       + (data.n_legacy_scoring && !data.current_only
@@ -3143,22 +3255,7 @@ function renderStatsReturns(data) {
   if (!rows.length) {
     board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
   } else {
-    let html = '<table><thead><tr>'
-      + '<th>榜</th><th>累計回報</th><th>累計回報率</th>'
-      + '<th>場次</th><th>成本</th><th>派彩</th>'
-      + '<th>中獎注數</th><th>有效場次</th></tr></thead><tbody>';
-    rows.forEach((row) => {
-      html += '<tr><td>' + (row.board_zh || row.board) + '</td>'
-        + '<td class="mono">' + fmtMoney(row.net) + '</td>'
-        + '<td class="mono">' + fmtRate(row.return_rate) + '</td>'
-        + '<td class="mono">' + (row.n_races ?? '—') + '</td>'
-        + '<td class="mono">' + fmtMoney(row.cost) + '</td>'
-        + '<td class="mono">' + fmtMoney(row.payout) + '</td>'
-        + '<td class="mono">' + (row.hits ?? '—') + '</td>'
-        + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
-    });
-    html += '</tbody></table>';
-    board.innerHTML = '<div class="returns-scroll">' + html + '</div>';
+    board.innerHTML = '<div class="returns-scroll">' + returnsTableHtml(data) + '</div>';
   }
   const unsettled = data.unsettled || [];
   if (!unsettledBox) return;
@@ -3195,6 +3292,7 @@ async function loadStatsReturns() {
     url += '&checkpoint=' + encodeURIComponent(checkpoint);
   }
   if ($('statsReturnsCurrentOnly') && $('statsReturnsCurrentOnly').checked) url += '&current_only=1';
+  if ($('statsReturnsExcludeIncomplete') && $('statsReturnsExcludeIncomplete').checked) url += '&exclude_incomplete=1';
   if ($('statsReturnsBoard')) {
     $('statsReturnsBoard').innerHTML = '<p class="empty">載入模擬投注回報…</p>';
   }
@@ -3655,6 +3753,10 @@ def consensus_payload(
     if resolved is None and snaps and snaps[-1].date_id is not None:
         latest_date = snaps[-1].date_id
         snaps = [snap for snap in snaps if snap.date_id == latest_date]
+    market = {
+        horse: i
+        for i, horse in enumerate(odds_baseline_ranks(seal_win_odds(snaps) if snaps else {}), start=1)
+    }
     for row in payload["horses"]:
         horse = str(row["horse"])
         odds_win = None
@@ -3668,6 +3770,7 @@ def consensus_payload(
                 break
         row["odds_win"] = odds_win
         row["odds_pla"] = odds_pla
+        row["market_rank"] = market.get(horse)
     return payload
 
 
@@ -3933,7 +4036,7 @@ def stats_payload(
         "weights": dict((consensus.get("weights") or {})),
         "hint_zh": (
             "總覽列出綜合指數、區間資金指數、賠率縮短指數、位置追趕指數、累計名次指數、突發流入指數的臨場前 6 名馬號和即時名次變動。"
-            "臨場顯示最新值。檢查點分數和名次由該節點時間之前的快照重算後保存。"
+            "臨場顯示最新值。封盤前 T-N 距最新快照 N 分鐘，封盤後固定為封盤前 N 分鐘。檢查點分數和名次由該節點時間之前的快照重算後保存。"
             "檢查點變動相對上一檢查點。即時名次變動相對上一幀計分。"
             "封盤後節點鎖定。綜合指數的檢查點用該節點已存的區間排名和累計資金名次。"
         ),
@@ -4004,7 +4107,6 @@ class AppState:
                 store_path=store_path,
                 global_min_interval=min_interval,
                 curve_dir=str(self.curves.directory),
-                checkpoint_dir=str(self.checkpoints.directory),
                 retention_race_days=retention_race_days,
             ),
             ops=self.ops,
@@ -4012,6 +4114,9 @@ class AppState:
         self.poller_thread: threading.Thread | None = None
         self.poller_running = False
         self._stop = threading.Event()
+        self.finalize_thread: threading.Thread | None = None
+        self._finalized_days: set[int] = set()
+        self._finalize_started = False
         self.last_retention: dict[str, Any] = self.run_retention()
         if enable_poller:
             self.start_poller()
@@ -4020,14 +4125,10 @@ class AppState:
         report = apply_retention(
             self.store,
             curve_dir=self.curves.directory,
-            checkpoint_dir=self.checkpoints.directory,
-            results_dir=self.results.directory,
-            returns_dir=self.returns.directory,
             keep_race_days=self.retention_race_days,
         )
-        drop = report.dropped_date_ids
-        if drop:
-            self.checkpoint_returns.prune(drop)
+        for did, error in report.archive_errors.items():
+            self.ops.record("archive_fail", error, date_id=did)
         self.last_retention = report.to_dict()
         return self.last_retention
 
@@ -4160,6 +4261,30 @@ class AppState:
             "scene_num": scene,
             "date_id": series.date_id if date_id is None else date_id,
             "series": series.to_dict(),
+        }
+
+    def results_payload(self, scene: int, *, date_id: int | None = None) -> dict[str, Any]:
+        """Stored official finishing order of one race. Reads only."""
+        date_id = request_date_id(self, date_id)
+        meeting = (self.results.load(date_id) if date_id is not None else None) or {}
+        race = (meeting.get("races") or {}).get(str(scene)) or {}
+        runners = race.get("runners") or []
+        finish = [
+            {"horse": str(r.get("horse")), "place_zh": str(r.get("place_zh") or "")}
+            for r in runners
+        ] or [
+            {"horse": str(f.get("horse")), "place_zh": str(f.get("place_zh") or f.get("place") or "")}
+            for f in race.get("finish") or []
+        ]
+        snaps = self.store.load_scene(scene, date_id=date_id) if runners else []
+        check = incomplete_odds(seal_win_odds(snaps), race) if snaps and resolve_seal(snaps).sealed else None
+        return {
+            "date_id": date_id,
+            "scene_num": scene,
+            "finish": finish,
+            "complete": bool(runners),
+            "withdrawn": list(race.get("withdrawn") or []),
+            "incomplete": bool(check and check["incomplete"]),
         }
 
     def checkpoint_payload(
@@ -4300,6 +4425,38 @@ class AppState:
 
         self.poller_thread = threading.Thread(target=_run, name="cashflow-poller", daemon=True)
         self.poller_thread.start()
+        if self.finalize_thread is None or not self.finalize_thread.is_alive():
+            self.finalize_thread = threading.Thread(
+                target=self._run_finalizer, name="cashflow-finalize", daemon=True
+            )
+            self.finalize_thread.start()
+
+    def finalize_days(self) -> list[int]:
+        """Finalize finished race days; the live meeting waits until it ends."""
+        live = self.poller.date_id if self.poller.meeting_active else None
+        if self.poller.meeting_active and live is None:
+            live = self.store.latest_date_id()
+        return finalize_pending_days(
+            self.store,
+            self.checkpoints,
+            self.results,
+            self.returns,
+            self.checkpoint_returns,
+            skip_date_id=live,
+            done=self._finalized_days,
+            fetch=self.fetch_hkjc_results,
+            late_window_sec=self.late_window_sec,
+            on_error=lambda did, exc: self.ops.record("finalize_fail", str(exc), date_id=did),
+        )
+
+    def _run_finalizer(self) -> None:
+        while not self._stop.wait(60.0 if not self._finalize_started else FINALIZE_INTERVAL_SEC):
+            self._finalize_started = True
+            try:
+                self.finalize_days()
+            except Exception as exc:  # noqa: BLE001
+                log.exception("background finalize failed")
+                self.ops.record("finalize_fail", str(exc))
 
     def stop_poller(self) -> None:
         self._stop.set()
@@ -4518,6 +4675,15 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 self._json(200, state.curve_payload(scene, date_id=date_id))
                 return
+            if path == "/api/results":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(200, state.results_payload(scene, date_id=date_id))
+                return
             if path == "/api/checkpoints":
                 try:
                     scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -4647,10 +4813,12 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     checkpoints=state.checkpoints,
                     current_only=str((qs.get("current_only") or ["0"])[0]).strip().lower()
                     in {"1", "true", "yes", "on"},
+                    exclude_incomplete=str((qs.get("exclude_incomplete") or ["0"])[0]).strip().lower()
+                    in {"1", "true", "yes", "on"},
                 )
                 ids = {
                     row.get("date_id")
-                    for key in ("meetings", "unsettled")
+                    for key in ("meetings", "unsettled", "incomplete")
                     for row in returns_payload.get(key) or []
                     if row.get("date_id") is not None
                 }

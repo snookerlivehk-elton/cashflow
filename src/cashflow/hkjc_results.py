@@ -230,3 +230,80 @@ def fetch_and_parse_meeting(race_date: date | str) -> dict[str, Any]:
         else:
             parsed["race_date"] = str(race_date).replace("/", "-")
     return parsed
+
+
+LOCAL_RESULTS_URL = (
+    "https://racing.hkjc.com/zh-hk/local/information/localresults"
+    "?racedate={race_date}&Racecourse={course}&RaceNo={scene}"
+)
+COURSE_CODES = {"沙田": "ST", "跑馬地": "HV"}
+WITHDRAWN_CODES = frozenset({"WV", "WV-A", "WX", "WX-A", "WXNR"})
+_TABLE_RE = re.compile(r"<table[^>]*>(.*?)</table>", re.S)
+
+
+def local_results_url(race_date: date | str, venue_zh: str | None, scene: int) -> str | None:
+    course = COURSE_CODES.get(venue_zh or "")
+    if course is None:
+        return None
+    stamp = race_date.strftime("%Y/%m/%d") if isinstance(race_date, date) else str(race_date).replace("-", "/")
+    return LOCAL_RESULTS_URL.format(race_date=stamp, course=course, scene=int(scene))
+
+
+def parse_local_results(html: str) -> list[dict[str, Any]]:
+    """Runners of one race page: finish text, official WIN odds and form fields."""
+    for table in _TABLE_RE.findall(html):
+        rows = _ROW_RE.findall(table)
+        if not rows:
+            continue
+        header = [re.sub(r"\s+", "", _text(c)) for c in _CELL_RE.findall(rows[0])]
+        if "名次" not in header or "馬號" not in header or "獨贏賠率" not in header:
+            continue
+        col = {name: i for i, name in enumerate(header)}
+        runners: list[dict[str, Any]] = []
+        for row in rows[1:]:
+            cells = [re.sub(r"\s+", " ", _text(c)) for c in _CELL_RE.findall(row)]
+            if len(cells) < len(header):
+                continue
+
+            def cell(name: str) -> str:
+                i = col.get(name)
+                return "" if i is None else cells[i]
+
+            horse = _HORSE_RE.match(cell("馬號"))
+            if not horse:
+                continue
+            runners.append(
+                {
+                    "horse": horse.group(1),
+                    "place_zh": cell("名次"),
+                    "odds_win": _parse_amount(cell("獨贏賠率")),
+                    "jockey": cell("騎師"),
+                    "trainer": cell("練馬師"),
+                    "draw": cell("檔位"),
+                    "weight": cell("實際負磅"),
+                }
+            )
+        return runners
+    return []
+
+
+def withdrawn_horses(runners: list[dict[str, Any]]) -> list[str]:
+    return [
+        str(r["horse"])
+        for r in runners
+        if str(r.get("place_zh") or "").strip().upper() in WITHDRAWN_CODES
+    ]
+
+
+def fetch_race_runners(race_date: date | str, venue_zh: str | None, scene: int) -> list[dict[str, Any]]:
+    url = local_results_url(race_date, venue_zh, scene)
+    if url is None:
+        return []
+    req = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
+    try:
+        with urlopen(req, timeout=FETCH_TIMEOUT_SEC) as resp:
+            raw = resp.read()
+            charset = resp.headers.get_content_charset() or "utf-8"
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        raise RuntimeError(f"HKJC race results fetch failed for {url}: {exc}") from exc
+    return parse_local_results(raw.decode(charset, errors="replace"))

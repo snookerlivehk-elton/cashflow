@@ -34,7 +34,7 @@ from .index_boards import (
     shorten_scores,
 )
 from .models import OddsSnapshot, parse_fetched_at
-from .ranking import field_horses_from_snapshots, horse_sort_key
+from .ranking import field_horses_from_snapshots, horse_sort_key, present_horses
 from .rank_points import (
     bucket_rank_points,
     build_interval_rank_points,
@@ -71,8 +71,11 @@ def label_zh(label: str) -> str:
 
 
 def checkpoint_return_zh(label: str) -> str:
-    """Returns selector label. 封盤 stays the original frozen-rank settlement."""
-    return "封盤節點" if label == SEALED_LABEL else label
+    """Returns selector label. The 封盤 node uses the T-1 to 封盤 interval."""
+    return "封盤（前1分鐘）" if label == SEALED_LABEL else label
+
+
+FROZEN_RETURN_ZH = "封盤（最後一幀）"
 
 
 def normalize_checkpoint_label(raw: str | None) -> str | None:
@@ -236,8 +239,9 @@ def _rank_point_rows_from_totals(
     merged = dict(totals)
     for horse in field:
         merged.setdefault(horse, 0)
+    present = present_horses(odds_snap)
     ranked = sorted(
-        merged.items(),
+        (item for item in merged.items() if present is None or item[0] in present),
         key=lambda item: (-int(item[1]), horse_sort_key(item[0])),
     )
     rows = []
@@ -290,8 +294,9 @@ def _burst_rows_from_events(
     last: OddsSnapshot | None,
 ) -> list[dict[str, Any]]:
     ranked = []
+    present = present_horses(last)
     for horse, evs in events.items():
-        if not evs:
+        if not evs or (present is not None and horse not in present):
             continue
         large_evs = [e for e in evs if e["large_inflow"]]
         ranked.append(
@@ -685,10 +690,13 @@ def overview_pick_horses(
 ) -> list[int | str]:
     """Horses shown on the stats overview row, left to right by live rank."""
     ranked: list[tuple[int, str]] = []
+    positive_only = (board or {}).get("id") == "odds_shorten"
     for row in (board or {}).get("rows") or []:
         rank = row.get("live_rank")
         horse = row.get("horse")
         if rank is None or horse is None:
+            continue
+        if positive_only and (_numeric(row.get("live_score")) or 0.0) <= 0:
             continue
         try:
             rank_n = int(rank)
@@ -732,3 +740,47 @@ def pick_list_from_stat_boards(
                 continue
         out.append(horse)
     return out
+
+
+def drop_absent_horses(board: CheckpointBoard) -> bool:
+    """Remove horses without odds from stored 累計名次 and 突發流入 nodes."""
+    changed = False
+    for frame in board.frames:
+        stats = frame.stat_boards
+        if not isinstance(stats, dict):
+            continue
+        rows = stats.get("rank_points") or []
+        if not any(row.get("odds_win") for row in rows):
+            continue
+        present = {str(row.get("horse")) for row in rows if row.get("odds_win")}
+        touched = False
+        for board_id in ("rank_points", "burst_count"):
+            current = stats.get(board_id) or []
+            kept = [row for row in current if str(row.get("horse")) in present]
+            if len(kept) == len(current):
+                continue
+            stats[board_id] = [dict(row, rank=i) for i, row in enumerate(kept, start=1)]
+            touched = True
+        if not touched:
+            continue
+        changed = True
+        old = {str(h.get("horse")): h for h in (stats.get("consensus") or {}).get("horses") or []}
+        consensus = consensus_from_boards(
+            interval_rows=_interval_rows(frame),
+            rank_point_rows=stats.get("rank_points") or [],
+            shorten_rows=stats.get("odds_shorten") or [],
+            gap_rows=stats.get("pla_catchup") or [],
+            cumulative_rows=_cumulative_rows(frame),
+            sudden_rows=stats.get("burst_count") or [],
+        )
+        odds = {str(row.get("horse")): row.get("odds_win") for row in rows}
+        for horse in consensus["horses"]:
+            prev = old.get(str(horse["horse"])) or {}
+            horse["odds_win"] = prev.get("odds_win", odds.get(str(horse["horse"])))
+            horse["odds_pla"] = prev.get("odds_pla")
+        stats["consensus"] = {
+            "horses": list(consensus["horses"]),
+            "weights": dict(consensus["weights"]),
+            "empty": bool(consensus["empty"]),
+        }
+    return changed

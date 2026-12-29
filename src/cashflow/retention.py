@@ -1,8 +1,10 @@
-"""Retain ~N race days of snapshots + derived curve/checkpoint JSON.
+"""Retain ~N race days of raw snapshots and curve JSON.
 
 Product default: keep the newest ``DEFAULT_RETENTION_RACE_DAYS`` distinct
-``date_id`` values (race meetings). Older raw JSONL rows and matching
-``{date_id}_scene*.json`` files under curves/checkpoints are pruned.
+``date_id`` values (race meetings). Older raw JSONL rows are compressed into
+``archive/snapshots/{date_id}.jsonl.gz`` before they are removed, and the
+matching curve files are pruned. Checkpoints, official results and 模擬投注
+records are kept long term.
 
 Within the retention window, raw odds/pool snapshots stay so T-30→封盤
 curves can be rebuilt — not checkpoints-only.
@@ -10,6 +12,7 @@ curves can be rebuilt — not checkpoints-only.
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import re
@@ -17,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from .models import OddsSnapshot
 from .store import JsonlSnapshotStore
 
 log = logging.getLogger(__name__)
@@ -33,7 +37,8 @@ class RetentionReport:
     dropped_date_ids: list[int] = field(default_factory=list)
     snapshots_removed: int = 0
     curve_files_removed: int = 0
-    checkpoint_files_removed: int = 0
+    archived_date_ids: list[int] = field(default_factory=list)
+    archive_errors: dict[int, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -42,7 +47,8 @@ class RetentionReport:
             "dropped_date_ids": list(self.dropped_date_ids),
             "snapshots_removed": self.snapshots_removed,
             "curve_files_removed": self.curve_files_removed,
-            "checkpoint_files_removed": self.checkpoint_files_removed,
+            "archived_date_ids": list(self.archived_date_ids),
+            "archive_errors": {str(k): v for k, v in self.archive_errors.items()},
         }
 
 
@@ -135,66 +141,101 @@ def prune_dated_json_dir(
     return removed
 
 
+def default_archive_dir(store_path: str | Path) -> Path:
+    return Path(store_path).resolve().parent / "archive" / "snapshots"
+
+
+def archive_path(store_path: str | Path, date_id: int) -> Path:
+    return default_archive_dir(store_path) / f"{int(date_id)}.jsonl.gz"
+
+
+def load_archived_day(store_path: str | Path, date_id: int) -> dict[int, list[OddsSnapshot]]:
+    """Compressed snapshots of one race day, keyed by scene."""
+    path = archive_path(store_path, date_id)
+    scenes: dict[int, list[OddsSnapshot]] = {}
+    if not path.is_file():
+        return scenes
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                snap = OddsSnapshot.from_dict(json.loads(line))
+                scenes.setdefault(int(snap.scene_num), []).append(snap)
+    for snaps in scenes.values():
+        snaps.sort(key=lambda s: s.fetched_at)
+    return scenes
+
+
+def archive_snapshots(store_path: str | Path, date_id: int, snaps: Iterable[OddsSnapshot]) -> Path:
+    """Merge snapshots into the day's compressed archive and verify the file."""
+    path = archive_path(store_path, date_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    merged: dict[tuple[int, str], OddsSnapshot] = {}
+    for rows in load_archived_day(store_path, date_id).values():
+        for snap in rows:
+            merged[(int(snap.scene_num), snap.fetched_at)] = snap
+    for snap in snaps:
+        merged[(int(snap.scene_num), snap.fetched_at)] = snap
+    ordered = sorted(merged.values(), key=lambda s: (s.fetched_at, int(s.scene_num)))
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+            for snap in ordered:
+                fh.write(json.dumps(snap.to_dict(), ensure_ascii=False) + "\n")
+        with gzip.open(tmp, "rt", encoding="utf-8") as fh:
+            written = sum(1 for _ in fh)
+        if written != len(ordered):
+            raise OSError(f"archive {path} holds {written} of {len(ordered)} snapshots")
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return path
+
+
 def apply_retention(
     store: JsonlSnapshotStore,
     *,
     curve_dir: str | Path | None = None,
-    checkpoint_dir: str | Path | None = None,
-    results_dir: str | Path | None = None,
-    returns_dir: str | Path | None = None,
     keep_race_days: int = DEFAULT_RETENTION_RACE_DAYS,
 ) -> RetentionReport:
-    """Keep newest ``keep_race_days`` race meetings; prune older data."""
+    """Keep newest ``keep_race_days`` race meetings of raw snapshots and curves."""
     all_ids = list_date_ids(store)
-    # Also consider date_ids that only exist as curve/checkpoint files
-    for directory in (curve_dir, checkpoint_dir):
-        if not directory:
-            continue
-        root = Path(directory)
-        if not root.is_dir():
-            continue
-        for path in root.glob("*_scene*.json"):
+    if curve_dir and Path(curve_dir).is_dir():
+        for path in Path(curve_dir).glob("*_scene*.json"):
             m = _SCENE_FILE_RE.match(path.name)
             if m and m.group("date_id") != "na":
                 all_ids.append(int(m.group("date_id")))
-    for directory in (results_dir, returns_dir):
-        if not directory:
-            continue
-        root = Path(directory)
-        if not root.is_dir():
-            continue
-        for path in root.glob("*.json"):
-            try:
-                all_ids.append(int(path.stem))
-            except ValueError:
-                continue
     all_ids = sorted(set(all_ids))
 
     kept = date_ids_to_keep(all_ids, keep_race_days=keep_race_days)
     drop = [d for d in all_ids if d not in set(kept)]
-    report = RetentionReport(
-        keep_race_days=keep_race_days,
-        kept_date_ids=kept,
-        dropped_date_ids=drop,
-    )
+    report = RetentionReport(keep_race_days=keep_race_days, kept_date_ids=kept)
     if not drop:
         return report
 
+    by_day: dict[int, list[OddsSnapshot]] = {d: [] for d in drop}
+    for snap in store.iter_all():
+        if snap.date_id is not None and int(snap.date_id) in by_day:
+            by_day[int(snap.date_id)].append(snap)
+    for did in drop:
+        if not by_day[did]:
+            continue
+        try:
+            archive_snapshots(store.path, did, by_day[did])
+        except Exception as exc:  # noqa: BLE001 - keep raw rows on any archive failure
+            log.warning("archive failed for date_id=%s: %s", did, exc)
+            report.archive_errors[did] = str(exc)
+            continue
+        report.archived_date_ids.append(did)
+
+    drop = [d for d in drop if d not in report.archive_errors]
+    report.dropped_date_ids = drop
+    if not drop:
+        return report
     report.snapshots_removed = prune_snapshots_by_date_ids(store, drop_date_ids=drop)
     if curve_dir:
         report.curve_files_removed = prune_dated_json_dir(
             curve_dir, drop_date_ids=drop
         )
-    if checkpoint_dir:
-        report.checkpoint_files_removed = prune_dated_json_dir(
-            checkpoint_dir, drop_date_ids=drop
-        )
-    if results_dir:
-        from .result_store import ResultStore
-
-        ResultStore(results_dir).prune(drop)
-    if returns_dir:
-        from .return_store import ReturnStore
-
-        ReturnStore(returns_dir).prune(drop)
     return report

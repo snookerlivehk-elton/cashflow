@@ -113,16 +113,23 @@ def prune_raw_snapshots(
     if not drop or not store.path.exists():
         return 0
 
+    from .retention import archive_snapshots
+
     kept: list[OddsSnapshot] = []
+    dropped: dict[int, list[OddsSnapshot]] = {}
     removed = 0
     for snap in store.iter_all():
         if snap.scene_num in drop and (date_id is None or snap.date_id == date_id):
             removed += 1
+            if snap.date_id is not None:
+                dropped.setdefault(int(snap.date_id), []).append(snap)
             continue
         kept.append(snap)
 
     if removed == 0:
         return 0
+    for did, rows in dropped.items():
+        archive_snapshots(store.path, did, rows)
 
     tmp = store.path.with_suffix(store.path.suffix + ".tmp")
     with tmp.open("w", encoding="utf-8") as fh:

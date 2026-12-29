@@ -25,6 +25,7 @@ from .hypothetical_returns import (
     build_settled_race_record,
     checkpoint_board_ranks,
     checkpoint_return_zh,
+    frame_win_odds,
     race_is_stored_settled,
     race_result_ready,
 )
@@ -243,6 +244,8 @@ def rebuild_day(
                         frame_t=frame.t,
                         ranks=_checkpoint_ranks(board, label),
                         race=race,
+                        odds=frame_win_odds(frame),
+                        seal_odds=frame_win_odds(frame_by_label(board, SEALED_LABEL)),
                     ),
                 )
             elif race_is_stored_settled(prev):
