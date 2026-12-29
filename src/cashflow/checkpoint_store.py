@@ -108,6 +108,15 @@ class CheckpointBoardStore:
         self.save(board)
         return board
 
+    def index(self) -> dict[int, list[int]]:
+        """Stored scenes per race day, read from file names."""
+        out: dict[int, list[int]] = {}
+        for path in self.directory.glob("*_scene*.json"):
+            did, _, scene = path.stem.partition("_scene")
+            if did.isdigit() and scene.isdigit():
+                out.setdefault(int(did), []).append(int(scene))
+        return {did: sorted(scenes) for did, scenes in out.items()}
+
     def list_scenes(self) -> list[tuple[int | None, int]]:
         out: list[tuple[int | None, int]] = []
         for path in sorted(self.directory.glob("*_scene*.json")):

@@ -1,0 +1,139 @@
+"""Background finalizing of finished race days.
+
+Checkpoints, official results and 模擬投注 records are otherwise written only
+when someone opens a page. This pass writes them for every finished day that
+still has raw snapshots, so the records outlive the retention window.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from .checkpoint_stats import CHECKPOINT_LABELS
+from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
+from .curves import DEFAULT_LATE_WINDOW_SEC
+from .hypothetical_returns import (
+    ensure_meeting_results,
+    race_is_stored_settled,
+    race_result_ready,
+    settle_and_store_checkpoint_meeting,
+    settle_and_store_meeting,
+)
+from .result_store import ResultStore
+from .return_store import ReturnStore
+from .seal import resolve_seal
+from .store import JsonlSnapshotStore
+
+log = logging.getLogger(__name__)
+
+FINALIZE_INTERVAL_SEC = 15 * 60
+
+
+def _all_settled(races: Any, scenes: list[int]) -> bool:
+    races = races if isinstance(races, dict) else {}
+    return all(race_is_stored_settled(races.get(str(scene))) for scene in scenes)
+
+
+def day_is_finalized(
+    results: ResultStore,
+    returns: ReturnStore,
+    checkpoint_returns: ReturnStore,
+    date_id: int,
+    scenes: list[int],
+) -> bool:
+    official = (results.load(date_id) or {}).get("races") or {}
+    if not all(race_result_ready(official.get(str(scene))) for scene in scenes):
+        return False
+    if not _all_settled((returns.load(date_id) or {}).get("races"), scenes):
+        return False
+    nodes = (checkpoint_returns.load(date_id) or {}).get("checkpoints") or {}
+    return all(
+        _all_settled((nodes.get(label) or {}).get("races"), scenes)
+        for label in CHECKPOINT_LABELS
+    )
+
+
+def finalize_day(
+    store: JsonlSnapshotStore,
+    checkpoints: CheckpointBoardStore,
+    results: ResultStore,
+    returns: ReturnStore,
+    checkpoint_returns: ReturnStore,
+    date_id: int,
+    *,
+    fetch: bool = True,
+    late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
+) -> bool:
+    """Write checkpoints, results and 模擬投注 for one day. True when complete."""
+    def sealed_scenes() -> list[int]:
+        return [
+            scene
+            for scene in store.scenes_for(date_id)
+            if resolve_seal(store.load_scene(scene, date_id=date_id)).sealed
+        ]
+
+    scenes = sealed_scenes()
+    if not scenes:
+        return False
+    every = len(store.scenes_for(date_id))
+    if day_is_finalized(results, returns, checkpoint_returns, date_id, scenes):
+        return len(scenes) == every
+    meeting = ensure_meeting_results(store, results, date_id, fetch=fetch)
+    # Stored results can confirm an older recording that stopped early.
+    scenes = sealed_scenes()
+    for scene in scenes:
+        ensure_checkpoints_for_scene(
+            store, checkpoints, scene, date_id=date_id, late_window_sec=late_window_sec
+        )
+    official = meeting.get("races") or {}
+    if any(race_result_ready(official.get(str(scene))) for scene in scenes):
+        settle_and_store_meeting(store, results, returns, date_id, fetch=False)
+        for label in CHECKPOINT_LABELS:
+            settle_and_store_checkpoint_meeting(
+                store, results, checkpoint_returns, checkpoints, date_id, label, fetch=False
+            )
+    return len(scenes) == every and day_is_finalized(
+        results, returns, checkpoint_returns, date_id, scenes
+    )
+
+
+def finalize_pending_days(
+    store: JsonlSnapshotStore,
+    checkpoints: CheckpointBoardStore,
+    results: ResultStore,
+    returns: ReturnStore,
+    checkpoint_returns: ReturnStore,
+    *,
+    skip_date_id: int | None = None,
+    done: set[int] | None = None,
+    fetch: bool = True,
+    late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
+    on_error=None,
+) -> list[int]:
+    """Finalize every stored day except ``skip_date_id``. Returns completed days."""
+    finished: list[int] = []
+    done = set() if done is None else done
+    for date_id in reversed(store.date_ids()):
+        if date_id in done or date_id == skip_date_id:
+            continue
+        try:
+            ok = finalize_day(
+                store,
+                checkpoints,
+                results,
+                returns,
+                checkpoint_returns,
+                date_id,
+                fetch=fetch,
+                late_window_sec=late_window_sec,
+            )
+        except Exception as exc:  # noqa: BLE001 - one bad day must not stop the rest
+            log.exception("finalize failed date_id=%s", date_id)
+            if on_error is not None:
+                on_error(date_id, exc)
+            continue
+        if ok:
+            done.add(date_id)
+            finished.append(date_id)
+    return finished
