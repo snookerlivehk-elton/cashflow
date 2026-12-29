@@ -40,7 +40,7 @@ from .checkpoint_stats import (
     PICK_BOARD_IDS,
 )
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
-from .checkpoints import SEALED_LABEL
+from .checkpoints import SEALED_LABEL, first_sealed_snapshot
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene
 from .curves import (
     DEFAULT_LATE_WINDOW_SEC,
@@ -837,6 +837,9 @@ const state = {
   windowSec: 0,
   refreshMode: 'auto',
   lastJumpedFrom: null,
+  sealedHoldScene: null,
+  sealedHoldReturnedAt: 0,
+  sealedHoldTimer: null,
   curve: null,
   replayIndex: null,
   checkpoints: null,
@@ -1157,7 +1160,11 @@ async function boot() {
   const page = qsParam('page') || 'live';
   if (page === 'history' || page === 'ops' || page === 'stats') setPage(page);
   else {
-    refreshSceneStatus();
+    await refreshSceneStatus();
+    if (qsParam('scene') != null && qsParam('scene') !== '') {
+      const landed = sceneStatusRow(state.scene);
+      if (sceneIsSettled(landed)) markSealedHold(state.scene);
+    }
     await load(false);
     armTimer();
   }
@@ -1179,9 +1186,12 @@ async function refreshSceneStatus() {
     state.scene = scenes[0];
     setQs({ scene: state.scene });
   }
-  renderSceneNav('sceneNav', scenes, state.scene, (n) => {
+  renderSceneNav('sceneNav', scenes, state.scene, async (n) => {
     state.scene = n;
     state.lastJumpedFrom = null;
+    await refreshSceneStatus();
+    if (sceneIsSettled(sceneStatusRow(n))) markSealedHold(n);
+    else clearSealedHold();
     state.rankCurveHorses = null;
     state.loadSeq += 1;
     setQs({ scene: n });
@@ -1189,6 +1199,71 @@ async function refreshSceneStatus() {
     showBanner(null);
     load(false).then(armTimer);
   }, state.scenesStatus);
+}
+
+const SEALED_HOLD_MS = 5 * 60 * 1000;
+
+function sceneStatusRow(n) {
+  return (state.scenesStatus || []).find((s) => Number(s.scene_num) === Number(n)) || null;
+}
+
+function sceneIsSettled(st) {
+  if (!st) return false;
+  return !!st.sealed || st.race_state === 'sealed' || st.race_state === 'finished'
+    || st.lifecycle === 'SEALED' || st.lifecycle === 'CLOSED';
+}
+
+function clearSealedHoldTimer() {
+  if (state.sealedHoldTimer) {
+    clearTimeout(state.sealedHoldTimer);
+    state.sealedHoldTimer = null;
+  }
+}
+
+function markSealedHold(scene) {
+  state.sealedHoldScene = Number(scene);
+  state.sealedHoldReturnedAt = Date.now();
+  clearSealedHoldTimer();
+}
+
+function clearSealedHold() {
+  state.sealedHoldScene = null;
+  state.sealedHoldReturnedAt = 0;
+  clearSealedHoldTimer();
+}
+
+function sealedHoldDeadline(scene) {
+  const st = sceneStatusRow(scene);
+  const stamp = st && st.sealed_at;
+  const t = stamp ? Date.parse(stamp) : NaN;
+  if (!Number.isFinite(t)) return null;
+  return t + SEALED_HOLD_MS;
+}
+
+function manualSealedHoldActive(scene) {
+  if (Number(state.sealedHoldScene) !== Number(scene)) return false;
+  const deadline = sealedHoldDeadline(scene);
+  // No seal time yet: stay, so a manual return does not bounce away.
+  if (deadline == null) return true;
+  // Returned after the 5-minute window: stay, do not jump on open.
+  if (state.sealedHoldReturnedAt >= deadline) return true;
+  return Date.now() < deadline;
+}
+
+function scheduleSealedHoldJump(scene) {
+  clearSealedHoldTimer();
+  if (Number(state.sealedHoldScene) !== Number(scene)) return;
+  const deadline = sealedHoldDeadline(scene);
+  if (deadline == null) return;
+  if (state.sealedHoldReturnedAt >= deadline) return;
+  const wait = deadline - Date.now();
+  if (wait <= 0) return;
+  state.sealedHoldTimer = setTimeout(() => {
+    state.sealedHoldTimer = null;
+    if (state.page !== 'live') return;
+    if (Number(state.scene) !== Number(scene)) return;
+    maybeJumpScene();
+  }, wait);
 }
 
 function effectiveIntervalSec() {
@@ -1276,8 +1351,17 @@ async function maybeJumpScene() {
   if ($('nodeReplayMode') && $('nodeReplayMode').checked) return;
   const cur = state.scene;
   if (state.lastJumpedFrom === cur) return;
+  if (Number(state.sealedHoldScene) === Number(cur)) {
+    const held = sceneStatusRow(cur);
+    if (!held || !held.sealed_at) await refreshSceneStatus();
+  }
+  if (manualSealedHoldActive(cur)) {
+    scheduleSealedHoldJump(cur);
+    return;
+  }
   const next = await pickNextActiveScene(cur);
   if (next == null || Number(next) === Number(cur)) return;
+  clearSealedHold();
   state.lastJumpedFrom = cur;
   state.scene = next;
   state.rankCurveHorses = null;
@@ -3379,6 +3463,7 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
                     "race_state": "unknown",
                     "sealed": False,
                     "sealed_zh": None,
+                    "sealed_at": None,
                     "snapshot_count": 0,
                     "date_id": date_id,
                 }
@@ -3392,6 +3477,10 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
         if rs == "open" and life in {None, "SKIP"} and len(snaps) < 2:
             rs = "unknown"
         sealed = rs == "sealed" or life == "SEALED"
+        sealed_at = None
+        if sealed or life == "CLOSED" or rs == "finished":
+            mark = first_sealed_snapshot(snaps)
+            sealed_at = mark.fetched_at if mark is not None else snaps[-1].fetched_at
         rows.append(
             {
                 "scene_num": n,
@@ -3399,6 +3488,7 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
                 "race_state": rs,
                 "sealed": sealed,
                 "sealed_zh": "封盤" if sealed else None,
+                "sealed_at": sealed_at,
                 "snapshot_count": len(snaps),
                 "scene_status": snaps[-1].scene_status,
                 "date_id": date_id if date_id is not None else snaps[-1].date_id,
