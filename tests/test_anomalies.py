@@ -322,6 +322,7 @@ def test_counts_continue_through_seal_and_use_raw_snaps(tmp_path):
     assert "突發次數" in payload["count_hint_zh"]
     assert "大額" in payload["count_hint_zh"]
     assert "馬號" in payload["live_hint_zh"]
+    assert "落飛" in payload["live_hint_zh"]
     assert "密封" not in (payload.get("live_hint_zh") or "")
     assert "基準幀" in payload["count_hint_zh"]
 

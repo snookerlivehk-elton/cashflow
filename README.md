@@ -49,7 +49,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Checkpoint files:** checkpoint and curve JSON are written to a temporary file and then replaced, so a concurrent stats refresh does not read a half-written file. A failed stats refresh keeps the previous overview on screen.  
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.  
-Live boards stay on the page. Each has a short Traditional Chinese note for what it shows, the time window, and the ranking rule: **區間資金指數** sorts ΔWIN+ΔPLA on the latest adjacent interval whose pools or odds changed; **累計名次指數** sums time-bucket rank points from the baseline frame through 封盤; **賠率縮短指數** and **位置追趕指數** score cumulative moves from the baseline frame and freeze at 封盤; **檢查點區間資金／排名** sorts that checkpoint interval; **區間排名曲線** plots interval rank by node and draws the top 6 horses by default; **累計資金參考** and **臨場累積流入曲線** keep cumulative amounts as reference; **突發流入指數** ranks burst count over fixed time buckets from the baseline frame through 封盤 using a bucket-scaled money threshold; **即時流入異常** lists horses whose latest bucket reached that threshold; **綜合指數** weights the six boards and lists the top 6.
+Live boards stay on the page. Each has a short Traditional Chinese note for what it shows, the time window, and the ranking rule: **綜合資金列表** lists each horse's estimated WIN and PLACE money with inflow over the latest burst bucket, sorted by total inflow; **區間資金指數** sorts ΔWIN+ΔPLA on the latest adjacent interval whose pools or odds changed; **累計名次指數** sums time-bucket rank points from the baseline frame through 封盤; **落飛指數** and **位置追趕指數** score cumulative moves from the baseline frame and freeze at 封盤; **檢查點區間資金／排名** sorts that checkpoint interval; **區間排名曲線** plots interval rank by node and draws the top 6 horses by default; **累計資金參考** and **臨場累積流入曲線** keep cumulative amounts as reference; **突發流入指數** ranks burst count over fixed time buckets from the baseline frame through 封盤 using a bucket-scaled money threshold; **即時流入異常** lists horses whose latest bucket reached that threshold; **綜合指數** weights the six boards and lists the top 6.
 
 | Route | Purpose |
 | --- | --- |
@@ -60,8 +60,9 @@ Live boards stay on the page. Each has a short Traditional Chinese note for what
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
 | `GET /api/results?scene=&date_id=` | Stored official finishing order for history boards (read only) |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
+| `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q share (reference only; freezes at 封盤) |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
-| `GET /api/index-boards?scene=&date_id=` | 賠率縮短 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
+| `GET /api/index-boards?scene=&date_id=` | 落飛 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
 | `GET /api/history` | Retained ~15 race days + per-scene curve/checkpoint flags |
@@ -231,7 +232,7 @@ Non-money reference data (jockey, trainer, draw, weight, rating, form) is kept u
 
 ### 連贏 and 位置Q combination odds
 
-Each poll also writes the rank endpoint's `qin_list` and `qpl_list` to `data/combos/{date_id}_scene{n}.jsonl`, with the snapshot's `fetched_at` and the QIN and QPL pool totals. Race days past the retention window are gzipped and kept. These rows are not used for scoring.
+Each poll also writes the rank endpoint's `qin_list` and `qpl_list` to `data/combos/{date_id}_scene{n}.jsonl`, with the snapshot's `fetched_at` and the QIN and QPL pool totals. Race days past the retention window are gzipped and kept. These rows are not used for scoring. The live page's 綜合資金列表 shows each horse's share of these combinations and its change over the latest burst bucket.
 
 ```bash
 cashflow combos --store data/snapshots.jsonl --date-id 575 --scene 1 [--json]
@@ -270,11 +271,11 @@ Reference board only. It does not replace 區間資金指數, and it does not ch
 
 From the baseline frame (see below), each fixed, clock-aligned time bucket is ranked by ΔWIN+ΔPLA: 5 minutes before T-120, 2 minutes from T-120 to T-30, and 30 seconds from T-30 to 封盤. Each bucket uses its last frame, and only finished buckets count; 封盤 adds the final partial bucket. Rank 1 gets 8 points, rank 2 gets 7, … rank 8 gets 1, rank 9 and after get 0. Equal amounts rank the smaller horse number first. Unchanged buckets are skipped.
 
-### 賠率縮短指數 / 位置追趕指數
+### 落飛指數 / 位置追趕指數
 
 Reference boards only. Both accumulate from the baseline frame to now, then freeze at the 封盤 anchor. The baseline is the first frame where WIN and PLA pools are both ≥ $200,000 and no odds are 999. Before that the boards are empty (「彩池未達 $20 萬，暫不計分」). If the threshold is still unmet at T-30, the T-30 frame is used and `baseline_fallback` is set.
 
-- **賠率縮短指數:** `ratio = now WIN / baseline WIN`. Keep horses whose WIN odds on both frames are `> 1` and `< 999`. Board score = `1 - ratio`. Only a lower WIN than the baseline earns a positive score. Equal scores 0 and is not ranked; higher keeps a negative score.
+- **落飛指數:** `ratio = now WIN / baseline WIN`. Keep horses whose WIN odds on both frames are `> 1` and `< 999`. Board score = `1 - ratio`. Only a lower WIN than the baseline earns a positive score. Equal scores 0 and is not ranked; higher keeps a negative score.
 - **位置追趕指數:** each frame normalizes `1/odds` into WIN share and PLA share. Gap = PLA share − WIN share. Score only when the gap from the baseline to now has widened. Unchanged or narrowed scores 0.
 
 Stats count positive-score top 6 entries on the same fixed time buckets. Checkpoints also store T-30-based `odds_shorten_late` and `pla_catchup_late` under `stat_boards.candidates`.
@@ -290,7 +291,7 @@ Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by defaul
 
 ### 模擬投注回報
 
-Independent history list. It is not drawn on the live ranking tables. Each row is one ranking board: 最新區間排名、累計分數參考、賠率縮短、位置錢追上來、突發流入次數. Picks use the ranking frozen at 封盤. Boards that only rank positive scores take only positive-score horses. WIN / PLACE bet the top two at $10 each. QUINELLA / QUINELLA PLACE bet every pair of the top three at $10 each. Short fields use the actual ticket count. Dividends are official HKJC WIN, PLACE, QUINELLA, and QUINELLA PLACE amounts for a $10 unit. A miss pays 0 and still counts its stake. Every settled race with tickets is included, hit or miss. A race with no dividend for that pool is skipped. Net = payout − cost and may be negative. Return rate = net / cost over all settled race costs. Snapshots have no finish or dividends; retained race days are filled from the public HKJC Results All page and stored under `data/results/`. After each race is settled, every board and every pool is written under `data/returns/`. The history list reads those stored records and can filter a race-date range. The main figures are the period cumulative return and cumulative return rate: total net divided by total cost, with miss stakes still deducted. Refreshing the page does not drop a race that already settled. Races that cannot be fetched stay 未結算.
+Independent history list. It is not drawn on the live ranking tables. Each row is one ranking board: 最新區間排名、累計分數參考、落飛、位置錢追上來、突發流入次數. Picks use the ranking frozen at 封盤. Boards that only rank positive scores take only positive-score horses. WIN / PLACE bet the top two at $10 each. QUINELLA / QUINELLA PLACE bet every pair of the top three at $10 each. Short fields use the actual ticket count. Dividends are official HKJC WIN, PLACE, QUINELLA, and QUINELLA PLACE amounts for a $10 unit. A miss pays 0 and still counts its stake. Every settled race with tickets is included, hit or miss. A race with no dividend for that pool is skipped. Net = payout − cost and may be negative. Return rate = net / cost over all settled race costs. Snapshots have no finish or dividends; retained race days are filled from the public HKJC Results All page and stored under `data/results/`. After each race is settled, every board and every pool is written under `data/returns/`. The history list reads those stored records and can filter a race-date range. The main figures are the period cumulative return and cumulative return rate: total net divided by total cost, with miss stakes still deducted. Refreshing the page does not drop a race that already settled. Races that cannot be fetched stay 未結算.
 
 Each row also shows a hit rate, its sample count and the shortest-WIN-odds baseline over the same races. WIN counts races where one of the top two won; PLACE counts placed horses among the top three; QUINELLA and QUINELLA PLACE count races with a winning pair among the top three. Bets that include a withdrawn horse are refunded. Withdrawn horses and official final WIN odds come from the per-race HKJC results page, fetched by the background finalizer or `cashflow results`. Races whose 封盤 WIN odds differ from the official odds are marked 資料不完整 and can be excluded with `exclude_incomplete=1`.
 
@@ -333,7 +334,7 @@ src/cashflow/
   return_store.py      # stored per-race hypothetical returns
   hypothetical_returns.py  # 封盤-frozen $10 hypothetical returns
   rank_points.py       # time-bucket rank points (reference board)
-  index_boards.py      # baseline 賠率縮短指數 / 位置追趕指數 (reference boards)
+  index_boards.py      # baseline 落飛指數 / 位置追趕指數 (reference boards)
   leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1

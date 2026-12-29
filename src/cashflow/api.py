@@ -315,6 +315,17 @@ def wrap_index_boards(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def wrap_money_list(payload: dict[str, Any]) -> dict[str, Any]:
+    sealed = payload.get("sealed") is True or payload.get("race_state") == "sealed"
+    return {
+        "api_version": API_VERSION,
+        "ranking": ranking_meta(),
+        **payload,
+        "sealed": sealed,
+        "sealed_zh": payload.get("sealed_zh") or (SEALED_ZH if sealed else None),
+    }
+
+
 def wrap_consensus(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "api_version": API_VERSION,

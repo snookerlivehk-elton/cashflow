@@ -26,7 +26,7 @@ WEIGHTS: dict[str, int] = {
 METHOD_LABELS: dict[str, str] = {
     "interval": "區間資金指數",
     "rank_points": "累計名次指數",
-    "shorten": "賠率縮短指數",
+    "shorten": "落飛指數",
     "gap": "位置追趕指數",
     "cumulative": "累計資金參考",
     "sudden": "突發流入指數",

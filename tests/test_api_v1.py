@@ -181,6 +181,23 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert "密封" not in (anomalies.get("count_hint_zh") or "")
         assert "密封" not in (anomalies.get("live_hint_zh") or "")
 
+        conn.request("GET", "/api/v1/money-list?scene=5")
+        res = conn.getresponse()
+        money = json.loads(res.read())
+        assert res.status == 200
+        assert money["api_version"] == "v1"
+        assert money["scene_num"] == 5
+        assert {row["horse"] for row in money["rows"]} == {"1", "2", "7"}
+        assert all({"win", "pla", "total", "qin", "qpl"} <= set(row) for row in money["rows"])
+        assert isinstance(money["sealed"], bool)
+        assert "has_combos" in money
+        assert "封盤" in money["hint_zh"]
+        assert "合計流入" in money["hint_zh"]
+        conn.request("GET", "/api/v1/money-list?scene=x")
+        res = conn.getresponse()
+        res.read()
+        assert res.status == 400
+
         conn.request("GET", "/api/v1/rank-points?scene=5")
         points = json.loads(conn.getresponse().read())
         assert points["api_version"] == "v1"
@@ -427,6 +444,9 @@ def test_j18_docs_cover_anomaly_pull():
     )
     assert "/api/v1/anomalies" in text
     assert "/api/v1/rank-points" in text
+    assert "/api/v1/money-list" in text
+    assert "综合资金列表" in text
+    assert "赔率缩短" not in text
     assert "/api/v1/index-boards" in text
     assert "/api/v1/consensus" in text
     assert "/api/v1/picks" in text
@@ -436,7 +456,7 @@ def test_j18_docs_cover_anomaly_pull():
     assert "突发流入指数" in text
     assert "即时流入异常" in text
     assert "累计名次指数" in text
-    assert "赔率缩短指数" in text
+    assert "落飞指数" in text
     assert "位置追赶指数" in text
     assert "综合指数" in text
     assert "100000" in text

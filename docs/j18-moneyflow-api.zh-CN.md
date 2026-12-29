@@ -4,7 +4,7 @@ cashflow 对外稳定 JSON 接口，供 J18（或其它轮询方）读取临场�
 
 **得分：** 临场合计金额 = **ΔWIN + ΔPLA**（`pla_weight=1.0`）。每匹马另返回 `delta_win` / `delta_pla`。  
 **封盘：** `lifecycle=SEALED`，`race_state=sealed`，`sealed=true`，`sealed_zh="封盤"`（字段值保持繁体产品文案）。开跑后独赢池和位置池连续 90 秒不变即判定封盘，封盘锚点是最后一次彩池变化（忽略末尾不足最终 WIN+PLA 彩池 0.5% 的小调整）。  
-**基准帧与时间格：** 累计名次指数、赔率缩短指数、位置追赶指数、突发流入指数都从基准帧开始。基准帧是独赢池和位置池都达到 200000、且没有 999 赔率的第一帧；未达到前暂不计分，到 T-30 仍未达到则改用 T-30 那一帧。固定时间格按时钟对齐：T-120 前每 5 分钟，T-120 至 T-30 每 2 分钟，T-30 至封盘每 30 秒；只计已结束的格子，封盘时补上最后一格。
+**基准帧与时间格：** 累计名次指数、落飞指数、位置追赶指数、突发流入指数都从基准帧开始。基准帧是独赢池和位置池都达到 200000、且没有 999 赔率的第一帧；未达到前暂不计分，到 T-30 仍未达到则改用 T-30 那一帧。固定时间格按时钟对齐：T-120 前每 5 分钟，T-120 至 T-30 每 2 分钟，T-30 至封盘每 30 秒；只计已结束的格子，封盘时补上最后一格。
 
 浏览器用的 UI 路由仍在 `/api/*`（无 `/v1`），行为不变、默认开放。
 
@@ -44,8 +44,9 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
 | GET | `/api/v1/replay?scene=&label=&date_id=` | 按检查点节点回放该区间排名（`label=T-5` 或 `SEALED`，界面显示「封盤」） |
 | GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入指数 + 大额流入 + 即时流入异常（从基准帧起按固定时间格计算；按每格 ΔWIN+ΔPLA 金额门槛，门槛随格子长度缩放；超过该门槛 4 倍另记大额。不是累计金额，也不是该马自身基数的比例） |
+| GET | `/api/v1/money-list?scene=&date_id=` | 综合资金列表：每匹马的独赢、位置估算金额和最新突发时间格的流入，以及连赢、位置Q 占比。封盘后停在封盘时的数字。历史可带 `date_id` |
 | GET | `/api/v1/rank-points?scene=&date_id=` | 累计名次指数：从基准帧到封盘，每个固定时间格按 ΔWIN+ΔPLA 排名给分后加总。只作参考，不取代区间资金指数。封盘后冻结在封盘时的累计。历史可带 `date_id` |
-| GET | `/api/v1/index-boards?scene=&date_id=` | 赔率缩短指数 + 位置追赶指数。都从基准帧累计到当下，封盘后冻结在封盘节点。不是区间资金指数。历史可带 `date_id` |
+| GET | `/api/v1/index-boards?scene=&date_id=` | 落飞指数 + 位置追赶指数。都从基准帧累计到当下，封盘后冻结在封盘节点。不是区间资金指数。历史可带 `date_id` |
 | GET | `/api/v1/consensus?scene=&date_id=` | 综合指数：六种排序按名次换分后加总，只返回综合分最高的 6 匹。历史可带 `date_id` |
 | GET | `/api/v1/picks?board=&scene=` | 统计总览中某一指数的临场前 6 名马号，按名次排列。只取当前赛马日 |
 
@@ -141,6 +142,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 - `leaderboard`：列出该场有可用赔率的全部马匹（含合计为 0 或负数）；按这一段相邻快照的 ΔWIN+ΔPLA 由大到小。没有金额的马排在后面，对应金额字段为 `null`
 - `delta_investment_est` / `score`：这一段相邻间隔的合计增量（ΔWIN+ΔPLA），不是 60 秒加总，也不是累计金额
 - `delta_win` / `delta_pla`：同一间隔的分池增量
+- `shortened`：该间隔独赢赔率是否落飞（下跌）
 - `window.kind`：`adjacent`。`t1`/`t2` 是最近一次池子或赔率有变化的相邻两帧；封盘后停在封盘前最后一个有变化的间隔
 - `suggested_refresh_sec`：建议轮询间隔（秒）
 
@@ -198,7 +200,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 同一接口同时返回两张榜，均由原始快照按固定时间格计算，不读曲线或检查点。历史场次可带 `date_id`。`count_hint_zh` / `live_hint_zh` 为繁体产品文案。
 
 - `count_board`：**突发流入指数**。时间窗为基准帧到现在，直至封盘。按 `event_count` 从高到低；次数相同则 `large_count` 较多者在前，再比最近一次。`rank_basis=sudden_inflow_event_count`，`cumulative_amount_ranked=false`。最新计分帧已没有独赢赔率的马不列出。
-- `live_board`：**即时流入异常**。只看最新一个时间格；该格 ΔWIN+ΔPLA 达到金额门槛的马列入。按马号排列，不是金额排名。最新一格不再达标则该马下榜（可为空数组）。
+- `live_board`：**即时流入异常**。只看最新一个时间格；该格 ΔWIN+ΔPLA 达到金额门槛的马列入。按马号排列，不是金额排名。最新一格不再达标则该马下榜（可为空数组）。`win_odds_shortened` 表示该格独赢赔率是否落飞。
 - `large_board`：大额流入次数榜。同一格金额超过门槛 4 倍记一次大额。`count_board` 另含 `last_large_amount` / `max_large_amount`。
 - 突发判定：一个固定时间格内该马 ΔWIN+ΔPLA 达到绝对金额门槛。名义门槛为 5 分钟 100000、2 分钟 100000、15 秒 20000、10 秒 25000、5 秒 30000、2 秒 45000，按格子秒数／名义秒数缩放。各阶段实际门槛：T-120 前 100000、T-120 至 T-30 100000、T-30 至 T-15 40000、T-15 至 T-5 40000、T-5 至 T-3 60000、T-3 至封盘 675000。其中 T-15 至 T-3 使用固定值，见 `late_bucket_thresholds`。不是该马自身基数的比例。间隔过长不算突发。
 - `latest_interval`：最新一个时间格的起止时间、是否为短间隔，以及该格门槛。
@@ -248,6 +250,39 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 }
 ```
 
+### `GET /api/v1/money-list?scene=5`（节选）
+
+综合资金列表，仅供参考，不进入任何指数。`rows` 每匹马一行，按 `total.inflow` 从大到小，相同则独赢赔率较低者在前。`win.money` / `pla.money` 由彩池总额和赔率估算；`inflow` 是 `window` 所示最新一个突发时间格内的流入。`mark` 为 `burst`（达到 `threshold`）、`large`（超过 `large_threshold`，即门槛 4 倍）或 `null`；间隔过长时 `threshold` 为 `null`，不标记。`qin` / `qpl` 是含该马的连赢、位置Q 组合占比合计，全场合计为 2，`change` 是占比变化；没有组合赔率时为 `null`，`has_combos=false`。未达基准帧时 `rows` 为空，`empty_reason` 给出原因。封盘后停在封盘时的数字。
+
+```json
+{
+  "api_version": "v1",
+  "scene_num": 5,
+  "date_id": 571,
+  "race_state": "open",
+  "sealed": false,
+  "sealed_zh": null,
+  "window": {"t1": "2026-12-16T20:34:30+08:00", "t2": "2026-12-16T20:35:00+08:00", "bucket_sec": 30},
+  "threshold": 40000.0,
+  "large_threshold": 160000.0,
+  "has_combos": true,
+  "empty_reason": null,
+  "rows": [
+    {
+      "horse": "3",
+      "odds_win": 4.2,
+      "odds_pla": 1.8,
+      "win": {"money": 820000.0, "inflow": 45000.0, "mark": "burst"},
+      "pla": {"money": 410000.0, "inflow": 12000.0, "mark": null},
+      "total": {"inflow": 57000.0, "mark": "burst"},
+      "qin": {"share": 0.31, "change": 0.012, "inflow": 30000.0, "mark": null},
+      "qpl": {"share": 0.28, "change": 0.008, "inflow": 18000.0, "mark": null}
+    }
+  ],
+  "hint_zh": "顯示每匹馬的獨贏和位置金額、流入，以及連贏和位置Q 占比…"
+}
+```
+
 ### `GET /api/v1/rank-points?scene=5`（节选）
 
 参考榜，不读检查点插值。`leaderboard` 按累计 `points` 从高到低；分数相同则马号小的在前。`points_by_rank` 给出第 1 名到第 8 名的分值。按固定时间格计分，只计独赢池、位置池、独赢赔率或位置赔率有变的格子。`usable_intervals` 是计分的格子数，`window.t1` 是基准帧时间。`late_points` 只计预定开跑前 30 分钟之后的分数，仅供参考，名次仍按 `points`。最新计分帧已没有独赢赔率的马不列出。`hint_zh` 为繁体产品文案。
@@ -277,7 +312,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 ### `GET /api/v1/index-boards?scene=5`（节选）
 
-参考榜。`baseline=pool_threshold`，`baseline_min_pool=200000`，`first_at` 是基准帧时间；改用 T-30 那一帧时 `baseline_fallback=true`。`candidates` 另含从 T-30 起算的 `odds_shorten_late` 和 `pla_catchup_late`。`shorten.leaderboard` 按独赢缩短分数从高到低；`gap_widen.leaderboard` 按位置钱差距扩大分数从高到低。0 分不给名次。`top6` 只含正分马。`hint_zh` 为繁体产品文案。本接口不提供命中率，`hit_rate_available=false`。
+参考榜。`baseline=pool_threshold`，`baseline_min_pool=200000`，`first_at` 是基准帧时间；改用 T-30 那一帧时 `baseline_fallback=true`。`candidates` 另含从 T-30 起算的 `odds_shorten_late` 和 `pla_catchup_late`。`shorten.leaderboard` 按落飞分数从高到低；`gap_widen.leaderboard` 按位置钱差距扩大分数从高到低。0 分不给名次。`top6` 只含正分马。`hint_zh` 为繁体产品文案。本接口不提供命中率，`hit_rate_available=false`。
 
 ```json
 {
@@ -316,7 +351,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 ### `GET /api/v1/consensus?scene=5`（节选）
 
-综合指数。`weights` 为区间资金指数 30、累计名次指数 15、赔率缩短指数 20、位置追赶指数 20、累计资金参考 10、突发流入指数 5。`horses` 只含综合分最高的 6 匹。`ranks` 是各指数上的名次，没有名次则为 null。`market_rank` 是市场热门名次，按当时独赢赔率由热到冷排列。`overlap` 列出各指数前 3 名与其他指数及市场热门前 3 名的重叠匹数。
+综合指数。`weights` 为区间资金指数 30、累计名次指数 15、落飞指数 20、位置追赶指数 20、累计资金参考 10、突发流入指数 5。`horses` 只含综合分最高的 6 匹。`ranks` 是各指数上的名次，没有名次则为 null。`market_rank` 是市场热门名次，按当时独赢赔率由热到冷排列。`overlap` 列出各指数前 3 名与其他指数及市场热门前 3 名的重叠匹数。
 
 ```json
 {
@@ -340,7 +375,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 ### `GET /api/v1/picks?board=consensus&scene=5`
 
-返回统计页总览里该指数一行的前 6 名马号，顺序与页面从左到右一致。`odds_shorten` 只返回正分马。`board` 必填，可选：`consensus`（综合指数）、`latest_interval`（区间资金指数）、`odds_shorten`（赔率缩短指数）、`pla_catchup`（位置追赶指数）、`rank_points`（累计名次指数）、`burst_count`（突发流入指数）。`board` 无效返回 400。只取当前赛马日，不支持 `date_id`。
+返回统计页总览里该指数一行的前 6 名马号，顺序与页面从左到右一致。`odds_shorten` 只返回正分马。`board` 必填，可选：`consensus`（综合指数）、`latest_interval`（区间资金指数）、`odds_shorten`（落飞指数）、`pla_catchup`（位置追赶指数）、`rank_points`（累计名次指数）、`burst_count`（突发流入指数）。`board` 无效返回 400。只取当前赛马日，不支持 `date_id`。
 
 ```json
 {
@@ -360,10 +395,11 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 3. 需要图表或 T-N 区间榜时再拉 `curves` / `checkpoints`。`checkpoints` 仍保留 T-30 到封盘的节点区间，主排序是该节点区间的 ΔWIN+ΔPLA，不是累计金额；每帧返回全场马匹。按节点回放用 `replay?label=`。
 4. 需要突发次数或最新跳升名单时拉 `GET /api/v1/anomalies?scene=N`（`count_board` / `live_board`）。
 5. 需要累计名次指数时拉 `GET /api/v1/rank-points?scene=N`。这不是区间资金指数：每个固定时间格第 1 名 8 分直到第 8 名 1 分，再加总；封盘后 `frozen=true`，榜面停在封盘时的累计。
-6. 需要赔率缩短指数或位置追赶指数时拉 `GET /api/v1/index-boards?scene=N`。`shorten` 是相对基准帧的独赢缩短；`gap_widen` 是位置占比减独赢占比的差距是否比基准帧扩大。封盘后 `frozen=true`。
+6. 需要落飞指数或位置追赶指数时拉 `GET /api/v1/index-boards?scene=N`。`shorten` 是相对基准帧的独赢落飞；`gap_widen` 是位置占比减独赢占比的差距是否比基准帧扩大。封盘后 `frozen=true`。
 7. 需要综合指数时拉 `GET /api/v1/consensus?scene=N`。六种排序各自第 1 名 6 分到第 6 名 1 分，再按权重加总，只返回最高的 6 匹。
 8. 只要某个指数的前 6 名马号时拉 `GET /api/v1/picks?board=consensus&scene=N`。
-9. 当 `sealed=true` 时冻结该场，再从 `/meeting` 切到下一开放场次。
+9. 需要每匹马的独赢、位置金额及连赢、位置Q 占比时拉 `GET /api/v1/money-list?scene=N`。
+10. 当 `sealed=true` 时冻结该场，再从 `/meeting` 切到下一开放场次。
 
 ## 部署说明
 

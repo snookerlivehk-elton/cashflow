@@ -1,11 +1,11 @@
-"""Reference boards: 賠率縮短指數 and 位置追趕指數.
+"""Reference boards: 落飛指數 and 位置追趕指數.
 
 Both boards accumulate from the scene's baseline frame to now, then freeze
 at the 封盤 anchor. The baseline is the first frame where both WIN and PLA
 pools reach $200,000 and no odds are the 999 placeholder.
 
 Scoring:
-- 賠率縮短指數: ratio = now WIN / baseline WIN. Board score = 1 - ratio.
+- 落飛指數: ratio = now WIN / baseline WIN. Board score = 1 - ratio.
   Only a lower WIN than the baseline earns a positive score. Equal to
   the baseline scores 0 and is not ranked. Higher than the baseline
   keeps a negative score. An intermediate rebound still counts as shortened
@@ -53,10 +53,10 @@ SHORTEN_HINT_ZH = (
     + BASELINE_HINT_ZH
     + "從基準累計到當下，封盤後凍結在封盤節點。"
     "比值＝現在獨贏／基準獨贏。只留兩幀獨贏都大於 1 且小於 999 的馬。"
-    "分數＝1－比值。現在獨贏低於基準才得正分，縮得越多分越高。"
+    "分數＝1－比值。現在獨贏低於基準（落飛）才得正分，落飛越多分越高。"
     "等於基準得 0 分，不入正分榜，可列在表底，不給名次。"
-    "高於基準按幅度扣分，分數為負。"
-    "中間某一段賠率回升，只要現在仍低於基準，累計仍算縮短。"
+    "高於基準（回飛）按幅度扣分，分數為負。"
+    "中間某一段回飛，只要現在仍低於基準，累計仍算落飛。"
     "排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。"
     "統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。"
     "正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。"

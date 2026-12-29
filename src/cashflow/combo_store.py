@@ -127,6 +127,36 @@ class ComboStore:
                     rows[str(row.get("fetched_at"))] = row
         return [rows[k] for k in sorted(rows)]
 
+    def load_recent(self, date_id: int, scene_num: int, since: str) -> list[dict[str, Any]]:
+        """Rows from the one at or before ``since`` onwards, read from the file end."""
+        path = self.path_for(date_id, scene_num)
+        if not path.is_file():
+            return self.load_scene(date_id, scene_num)
+        rows: dict[str, dict[str, Any]] = {}
+        with path.open("rb") as fh:
+            pos = fh.seek(0, 2)
+            rest = b""
+            while pos > 0:
+                step = min(pos, 256_000)
+                pos -= step
+                fh.seek(pos)
+                lines = (fh.read(step) + rest).split(b"\n")
+                rest = lines.pop(0) if pos > 0 else b""
+                for line in reversed(lines):
+                    if not line.strip():
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    at = str(row.get("fetched_at"))
+                    rows.setdefault(at, row)
+                    if at <= since:
+                        return [rows[k] for k in sorted(rows)]
+        if path.with_name(path.name + ".gz").is_file():
+            return self.load_scene(date_id, scene_num)
+        return [rows[k] for k in sorted(rows)]
+
     def list_scenes(self) -> list[tuple[int, int]]:
         found: set[tuple[int, int]] = set()
         if self.directory.is_dir():
