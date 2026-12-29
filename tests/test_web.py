@@ -188,6 +188,8 @@ def test_http_endpoints(tmp_path):
         assert "臨場累積流入曲線" in html
         assert "檢查點區間資金／排名" in html
         assert "累計資金參考" in html
+        assert 'id="cumBoard"' not in html
+        assert 'id="cumCpBoard"' in html
         assert "參考用" in html
         assert "最近一次有變動的相鄰幀" in html
         assert "封盤前最後一個有變動的間隔" in html

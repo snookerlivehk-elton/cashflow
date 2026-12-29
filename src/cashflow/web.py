@@ -601,7 +601,6 @@ PAGE_HTML = """<!DOCTYPE html>
     <section class="panel" id="cumRefPanel">
       <h2>累計資金參考</h2>
       <p class="hint help">顯示由晚窗起點累積到所選檢查點的累計 ΔWIN＋ΔPLA，只作參考，不是臨場主排名。時間窗是晚窗起點到所選節點（T-30…T-1／封盤）；尚未封盤時錨點是目前最後一幀。排名規則：按累計合計由大到小，列出全場有可用賠率的馬。</p>
-      <div id="cumBoard"><p class="empty">載入中…</p></div>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
       <div id="cumCpBoard"></div>
