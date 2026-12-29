@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import timedelta
+
 from cashflow.anomalies import (
     LARGE_INFLOW_MULTIPLE,
     build_anomaly_boards,
     scaled_threshold,
 )
 from cashflow.attribution import attribute_pla_delta, attribute_win_delta
-from cashflow.models import OddsSnapshot
+from cashflow.models import OddsSnapshot, parse_fetched_at
 from cashflow.ranking import combined_amount
 from cashflow.store import JsonlSnapshotStore
 from cashflow.web import anomalies_payload
@@ -160,6 +163,16 @@ def _marked_series(*, tied_favorites: bool = False) -> list[OddsSnapshot]:
     return out
 
 
+def _closed_bucket(snaps, *, post=None, wait=300):
+    """Close the last bucket with an unchanged follow-up frame."""
+    rows = list(snaps)
+    if post is not None:
+        rows = [replace(s, raw_meta={"post_time": post}) for s in rows]
+    last = rows[-1]
+    later = parse_fetched_at(last.fetched_at) + timedelta(seconds=wait)
+    return rows + [replace(last, fetched_at=later.isoformat())]
+
+
 def test_scaled_threshold_follows_actual_gap():
     assert scaled_threshold(300.0, 300.0) == 100_000.0
     assert scaled_threshold(120.0, 120.0) == 100_000.0
@@ -185,7 +198,7 @@ def test_five_minute_threshold_counts_absolute_amount_not_ratio():
     )
     small_amt = _amount(small[0], small[1], "9")
     assert 0 < small_amt < 100_000
-    boards = build_anomaly_boards(small)
+    boards = build_anomaly_boards(_closed_bucket(small))
     assert boards["count_board"] == []
     assert boards["threshold_basis"] == "absolute_delta_win_plus_delta_pla"
 
@@ -200,7 +213,7 @@ def test_five_minute_threshold_counts_absolute_amount_not_ratio():
     )
     fav_amt = _amount(big[0], big[1], "1")
     assert fav_amt >= 100_000
-    boards = build_anomaly_boards(big)
+    boards = build_anomaly_boards(_closed_bucket(big))
     counts = {r["horse"]: r for r in boards["count_board"]}
     assert counts["1"]["event_count"] == 1
     assert boards["latest_interval"]["nominal_gap_sec"] == 300.0
@@ -222,7 +235,9 @@ def test_large_inflow_is_amount_over_four_times_threshold():
     )
     amount = _amount(snaps[0], snaps[1], "1")
     assert amount > 400_000
-    boards = build_anomaly_boards(snaps)
+    boards = build_anomaly_boards(
+        _closed_bucket(snaps, post="2026-12-20T12:00:00+08:00", wait=120)
+    )
     assert boards["latest_interval"]["nominal_gap_sec"] == 120.0
     assert boards["latest_interval"]["threshold"] == 100_000.0
     row = next(r for r in boards["count_board"] if r["horse"] == "1")
@@ -250,34 +265,37 @@ def test_exactly_four_times_threshold_is_sudden_but_not_large():
     assert (amount_at_line + 0.01) > threshold * LARGE_INFLOW_MULTIPLE
 
 
-def test_late_gap_scales_and_two_second_large_line():
+def test_late_bucket_scales_threshold_to_30_seconds():
     bar = {"3": 1, "2": 1, "1": 1, "0": 1}
     snaps = _pair(
-        t1="2026-12-20T12:29:50+08:00",
-        t2="2026-12-20T12:29:52+08:00",
+        t1="2026-12-20T12:29:20+08:00",
+        t2="2026-12-20T12:29:50+08:00",
         win1={"1": 2.0, "9": 25.0},
         win2={"1": 1.6, "9": 24.0},
         pla1={"1": 1.3, "9": 7.0},
         pla2={"1": 1.15, "9": 6.8},
         pool1=(8_000_000, 5_000_000),
         pool2=(8_500_000, 5_280_000),
-        lifecycle="AT_POST",
+        lifecycle="NEAR",
         time_bar=bar,
     )
-    boards = build_anomaly_boards(snaps)
+    boards = build_anomaly_boards(
+        _closed_bucket(snaps, post="2026-12-20T12:30:00+08:00", wait=30)
+    )
+    threshold = scaled_threshold(2.0, 30.0)
     assert boards["latest_interval"]["nominal_gap_sec"] == 2.0
-    assert boards["latest_interval"]["threshold"] == 45_000.0
+    assert boards["latest_interval"]["threshold"] == threshold
     amount = _amount(snaps[0], snaps[1], "1")
     row = next((r for r in boards["count_board"] if r["horse"] == "1"), None)
-    if amount >= 45_000:
+    if amount >= threshold:
         assert row is not None
         assert row["event_count"] == 1
-        assert row["large_count"] == (1 if amount > 180_000 else 0)
+        assert row["large_count"] == (1 if amount > 4 * threshold else 0)
     else:
         assert row is None
 
 
-def test_stretched_gap_raises_threshold():
+def test_threshold_uses_bucket_length_across_empty_bucket():
     base = _pair(
         t1="2026-12-20T10:00:00+08:00",
         t2="2026-12-20T10:05:00+08:00",
@@ -289,22 +307,14 @@ def test_stretched_gap_raises_threshold():
         pool2=(1_080_000, 436_000),
     )
     amount = _amount(base[0], base[1], "1")
-    # Same money, but the gap is twice the 5-minute cadence, so the bar doubles.
     assert 100_000 <= amount < 200_000
-    on_time = build_anomaly_boards(base)
+    on_time = build_anomaly_boards(_closed_bucket(base))
     assert any(r["horse"] == "1" for r in on_time["count_board"])
 
-    stretched = _pair(
-        t1="2026-12-20T10:00:00+08:00",
-        t2="2026-12-20T10:10:00+08:00",
-        win1=base[0].win,
-        win2=base[1].win,
-        pool1=(base[0].pool_win, base[0].pool_pla),
-        pool2=(base[1].pool_win, base[1].pool_pla),
-    )
-    late = build_anomaly_boards(stretched)
-    assert late["latest_interval"]["threshold"] == 200_000.0
-    assert all(r["horse"] != "1" for r in late["count_board"])
+    stretched = [base[0], replace(base[1], fetched_at="2026-12-20T10:10:00+08:00")]
+    late = build_anomaly_boards(_closed_bucket(stretched))
+    assert late["latest_interval"]["threshold"] == 100_000.0
+    assert any(r["horse"] == "1" for r in late["count_board"])
 
 
 def test_long_gap_is_not_counted_as_sudden():
@@ -316,7 +326,7 @@ def test_long_gap_is_not_counted_as_sudden():
         pool1=(1_000_000, 400_000),
         pool2=(1_800_000, 700_000),
     )
-    boards = build_anomaly_boards(snaps)
+    boards = build_anomaly_boards(_closed_bucket(snaps))
     assert boards["count_board"] == []
     assert boards["live_board"] == []
     assert boards["latest_interval"]["short"] is False
@@ -362,8 +372,8 @@ def test_counts_continue_through_seal_and_use_raw_snaps(tmp_path):
                 f"2026-12-20T10:{minute}:00+08:00",
                 win=snaps[-1].win,
                 pla=snaps[-1].pla,
-                pool_win=snaps[-1].pool_win,
-                pool_pla=snaps[-1].pool_pla,
+                pool_win=snaps[-1].pool_win + 400,
+                pool_pla=snaps[-1].pool_pla + 200,
                 lifecycle="SEALED" if i == 2 else "AT_POST",
                 scene_status=5,
             )
@@ -376,6 +386,7 @@ def test_counts_continue_through_seal_and_use_raw_snaps(tmp_path):
     assert payload["count_board"][0]["horse"] == "1"
     assert "large_count" in payload["count_board"][0]
     # Sealed confirmation frames are not a new jump.
+    assert payload["race_state"] == "sealed"
     assert payload["live_board"] == []
     assert "密封" not in (payload.get("count_hint_zh") or "")
     assert "封盤" in payload["count_hint_zh"]
@@ -434,3 +445,63 @@ def test_count_board_marks_cum_top4_without_reordering():
     assert "累計資金排名" in boards["count_hint_zh"]
     assert "封盤" in boards["count_hint_zh"]
     assert "大額" in boards["count_hint_zh"]
+
+
+def test_cum_rank_ignores_unconfirmed_sealed_label():
+    snaps = _marked_series()
+    expected = build_anomaly_boards(snaps)
+    relabeled = [
+        replace(s, lifecycle="SEALED", raw_meta={"quiet_sec": 0}) if i == 5 else s
+        for i, s in enumerate(snaps)
+    ]
+    boards = build_anomaly_boards(relabeled)
+    assert boards["cum_top4"] == expected["cum_top4"]
+    assert {r["horse"]: r["cum_amount"] for r in boards["count_board"]} == {
+        r["horse"]: r["cum_amount"] for r in expected["count_board"]
+    }
+
+
+def test_late_bucket_thresholds_by_phase():
+    from cashflow.anomalies import bucket_interval
+    from cashflow.sampling import SamplePoint
+
+    post = parse_fetched_at("2026-12-20T12:30:00+08:00")
+    expected = {
+        150: 100_000.0, 60: 100_000.0, 20: 40_000.0, 10: 40_000.0,
+        4: 60_000.0, 2: 675_000.0, -1: 675_000.0,
+    }
+    for minutes, threshold in expected.items():
+        end = post - timedelta(minutes=minutes)
+        size = 300 if minutes > 120 else 120 if minutes > 30 else 30
+        snaps = _pair(
+            t1=(end - timedelta(seconds=size)).isoformat(),
+            t2=end.isoformat(),
+            win1={"1": 2.2, "9": 40.0},
+            win2={"1": 2.0, "9": 40.0},
+            pool1=(1_000_000, 400_000),
+            pool2=(1_080_000, 436_000),
+        )
+        row = bucket_interval(snaps, 0, SamplePoint(1, size, end.timestamp()), post)
+        assert row["threshold"] == threshold, minutes
+
+
+def test_large_inflow_uses_four_times_lowered_threshold():
+    snaps = _pair(
+        t1="2026-12-20T12:19:30+08:00",
+        t2="2026-12-20T12:20:00+08:00",
+        win1={"1": 2.2, "9": 40.0},
+        win2={"1": 1.8, "9": 40.0},
+        pla1={"1": 1.4, "9": 12.0},
+        pla2={"1": 1.2, "9": 12.0},
+        pool1=(1_000_000, 400_000),
+        pool2=(1_200_000, 480_000),
+        lifecycle="LATE",
+    )
+    amount = _amount(snaps[0], snaps[1], "1")
+    assert amount > 160_000
+    boards = build_anomaly_boards(
+        _closed_bucket(snaps, post="2026-12-20T12:30:00+08:00", wait=30)
+    )
+    row = next(r for r in boards["count_board"] if r["horse"] == "1")
+    assert boards["latest_interval"]["threshold"] == 40_000.0
+    assert row["large_count"] == 1

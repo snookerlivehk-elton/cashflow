@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timedelta, timezone
 
 from cashflow.checkpoint_store import (
@@ -77,7 +78,7 @@ def _series_snaps(*, jitter_sec: float = 0.0) -> list[OddsSnapshot]:
             )
         )
     # stagnant sealed
-    for i, m in enumerate((0.2, 0.1, 0.0)):
+    for i, m in enumerate((0.2, -0.5, -1.0)):
         snaps.append(
             _snap(
                 m,
@@ -155,7 +156,7 @@ def test_resolve_post_prefers_sealed():
     assert anchor == "sealed"
     assert "SEALED" in {s.lifecycle for s in snaps}
     assert post_dt is not None
-    assert post_iso
+    assert post_iso == _ts(0.5)
 
 
 def _open_snap(stamp: str, *, pool: float, odds12: float) -> OddsSnapshot:
@@ -194,40 +195,56 @@ def test_open_race_nodes_follow_latest_snapshot():
     assert t30_after.t == t30_after.target_t or t30_after.sample_method == "nearest"
 
 
+def _quiet_tail(start_min: float, pool: float) -> list[OddsSnapshot]:
+    odds = {"1": 4.8, "2": 4.1}
+    return [
+        _snap(start_min - 1.0, pool=pool, win=odds, lifecycle="AT_POST", scene_status=5),
+        _snap(start_min - 1.5, pool=pool, win=odds, lifecycle="SEALED", scene_status=5),
+    ]
+
+
 def test_sealed_post_time_freezes_after_later_stagnant_frames():
     snaps = [
         _snap(2.0, pool=3_000_000, win={"1": 5.0, "2": 4.0}, lifecycle="AT_POST", scene_status=5),
         _snap(1.0, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
-        _snap(0.4, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
-        _snap(0.3, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
-        _snap(0.2, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
+        *_quiet_tail(1.0, 3_050_000),
     ]
     first_board = build_checkpoint_board(snaps, late_window_sec=40 * 60)
     assert first_board is not None
     assert first_board.sealed is True
     assert first_board.anchor == "sealed"
-    frozen_post = first_board.post_time
+    assert first_board.post_time == _ts(1.0)
     frozen_t30 = frame_by_label(first_board, "T-30")
     assert frozen_t30 is not None
     later = snaps + [
-        _snap(0.1, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
-        _snap(0.0, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="SEALED", scene_status=5),
+        _snap(-1.0, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="SEALED", scene_status=5),
     ]
-    # A later official SEALED frame becomes the freeze point; extra stagnant
-    # AT_POST frames before that must not keep sliding the axis.
-    stagnant_only = snaps + [
-        _snap(0.1, pool=3_050_000, win={"1": 4.8, "2": 4.1}, lifecycle="AT_POST", scene_status=5),
-    ]
-    frozen_board = build_checkpoint_board(stagnant_only, late_window_sec=40 * 60)
+    frozen_board = build_checkpoint_board(later, late_window_sec=40 * 60)
     assert frozen_board is not None
-    assert frozen_board.post_time == frozen_post
+    assert frozen_board.post_time == first_board.post_time
     t30 = frame_by_label(frozen_board, "T-30")
     assert t30 is not None
     assert t30.t == frozen_t30.t
-    sealed_board = build_checkpoint_board(later, late_window_sec=40 * 60)
-    assert sealed_board is not None
-    assert sealed_board.anchor == "sealed"
-    assert sealed_board.post_time == later[-1].fetched_at
+
+
+def test_locked_checkpoints_recompute_when_pool_moves_again(tmp_path):
+    cp = CheckpointBoardStore(tmp_path / "checkpoints")
+    snaps = _series_snaps()
+    locked = cp.upsert_from_snapshots(snaps)
+    assert locked is not None and locked.stat_boards_locked
+    assert locked.post_time == _ts(0.5)
+
+    moved = _snap(-2.0, pool=snaps[-1].pool_win + 50_000, win={"1": 7.0, "2": 6.0, "7": 3.5},
+                  lifecycle="AT_POST", scene_status=5)
+    reopened = cp.upsert_from_snapshots(snaps + [moved])
+    assert reopened is not None and reopened.sealed is False
+
+    cp.upsert_from_snapshots(snaps)
+    resealed = snaps + [moved, *_quiet_tail(-2.0, moved.pool_win)]
+    board = cp.upsert_from_snapshots(resealed)
+    assert board is not None and board.stat_boards_locked
+    assert board.post_time == moved.fetched_at
+    assert frame_by_label(board, SEALED_LABEL).t == moved.fetched_at
 
 
 def test_checkpoint_store_roundtrip(tmp_path):
@@ -246,6 +263,61 @@ def test_checkpoint_store_roundtrip(tmp_path):
     again = ensure_checkpoints_for_scene(store, cp, 5, date_id=571)
     assert again is not None
     assert len(again.frames) == len(board.frames)
+
+
+def test_checkpoint_store_survives_partial_json(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    for s in _series_snaps():
+        store.append(s)
+    cp = CheckpointBoardStore(tmp_path / "checkpoints")
+    board = ensure_checkpoints_for_scene(store, cp, 5, late_window_sec=40 * 60)
+    assert board is not None
+    path = tmp_path / "checkpoints" / "571_scene5.json"
+    path.write_text("{", encoding="utf-8")
+    assert cp.load(5, date_id=571) is None
+    rebuilt = ensure_checkpoints_for_scene(store, cp, 5, date_id=571)
+    assert rebuilt is not None
+    assert rebuilt.to_dict()["labels"] == board.to_dict()["labels"]
+    loaded = cp.load(5, date_id=571)
+    assert loaded is not None
+    assert loaded.to_dict()["labels"] == board.to_dict()["labels"]
+
+
+def test_checkpoint_store_concurrent_read_write(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    for s in _series_snaps():
+        store.append(s)
+    cp = CheckpointBoardStore(tmp_path / "checkpoints")
+    board = ensure_checkpoints_for_scene(store, cp, 5, late_window_sec=40 * 60)
+    assert board is not None
+    errors: list[BaseException] = []
+
+    def writer() -> None:
+        try:
+            for _ in range(40):
+                cp.save(board)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    def reader() -> None:
+        try:
+            for _ in range(80):
+                loaded = cp.load(5, date_id=571)
+                assert loaded is not None
+                assert loaded.scene_num == 5
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer) for _ in range(3)]
+    threads += [threading.Thread(target=reader) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    loaded = cp.load(5, date_id=571)
+    assert loaded is not None
+    assert loaded.to_dict()["labels"] == board.to_dict()["labels"]
 
 
 def test_not_forced_to_nine_curve_points():

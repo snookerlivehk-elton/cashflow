@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from cashflow.checkpoint_stats import overview_pick_horses
 from cashflow.leaderboard import build_live_leaderboard, live_interval_pair
 from cashflow.models import OddsSnapshot
 from cashflow.store import JsonlSnapshotStore
-from cashflow.web import leaderboard_payload
+from cashflow.web import AppState, leaderboard_payload, picks_payload, stats_payload
 
 
 def _snap(
@@ -140,7 +141,7 @@ def test_sealed_live_board_keeps_last_interval_before_seal():
             scene_status=5,
         ),
         _snap(
-            "2026-12-16T20:41:10+08:00",
+            "2026-12-16T20:41:40+08:00",
             pool_win=2_050_000,
             pool_pla=820_000,
             win={"1": 2.6, "2": 6.3, "7": 4.8},
@@ -162,3 +163,189 @@ def test_sealed_live_board_keeps_last_interval_before_seal():
     assert board.race_state == "sealed"
     # Not a cumulative late-window total, and not the zero confirmation step.
     assert board.delta_pool == 70_000
+
+
+def _ranked_horses(board) -> list[str]:
+    return [entry.horse for entry in board.leaderboard]
+
+
+def test_unchanged_frame_keeps_previous_live_ranking():
+    win0 = {"1": 4.0, "2": 5.0, "3": 6.0, "4": 7.0, "5": 8.0, "6": 9.0, "7": 10.0, "8": 12.0}
+    pla0 = {horse: odds / 2 for horse, odds in win0.items()}
+    win1 = dict(win0)
+    win1["8"] = 8.0
+    win1["4"] = 6.5
+    snaps = [
+        _snap(
+            "2026-12-16T20:17:00+08:00",
+            pool_win=1_000_000,
+            pool_pla=400_000,
+            win=win0,
+            pla=pla0,
+            lifecycle="OPEN",
+            scene_status=0,
+        ),
+        _snap(
+            "2026-12-16T20:17:20+08:00",
+            pool_win=1_080_000,
+            pool_pla=430_000,
+            win=win1,
+            pla=pla0,
+            lifecycle="OPEN",
+            scene_status=0,
+        ),
+    ]
+    before = build_live_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
+    assert before is not None
+    held = _ranked_horses(before)
+    assert held[:6] != ["1", "2", "3", "4", "5", "6"]
+
+    unchanged = _snap(
+        "2026-12-16T20:17:40+08:00",
+        pool_win=1_080_000,
+        pool_pla=430_000,
+        win=win1,
+        pla=pla0,
+        lifecycle="OPEN",
+        scene_status=0,
+    )
+    snaps.append(unchanged)
+    snaps.append(
+        _snap(
+            "2026-12-16T20:18:00+08:00",
+            pool_win=1_080_000,
+            pool_pla=430_000,
+            win=win1,
+            pla=pla0,
+            lifecycle="OPEN",
+            scene_status=0,
+        )
+    )
+    pair = live_interval_pair(snaps)
+    assert pair is not None
+    assert pair[0].fetched_at == snaps[0].fetched_at
+    assert pair[1].fetched_at == snaps[1].fetched_at
+
+    after = build_live_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
+    assert after is not None
+    assert _ranked_horses(after) == held
+    assert after.window["t2"] == snaps[1].fetched_at
+    assert after.delta_pool == before.delta_pool
+
+
+def test_unchanged_frame_keeps_stats_overview_and_picks_api(tmp_path):
+    win0 = {"1": 4.0, "2": 5.0, "3": 6.0, "4": 7.0, "5": 8.0, "6": 9.0, "7": 10.0, "8": 12.0}
+    pla0 = {horse: odds / 2 for horse, odds in win0.items()}
+    win1 = dict(win0)
+    win1["8"] = 8.0
+    win1["4"] = 6.5
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    moved = [
+        _snap(
+            "2026-12-16T20:17:00+08:00",
+            pool_win=1_000_000,
+            pool_pla=400_000,
+            win=win0,
+            pla=pla0,
+            lifecycle="OPEN",
+            scene_status=0,
+        ),
+        _snap(
+            "2026-12-16T20:17:20+08:00",
+            pool_win=1_080_000,
+            pool_pla=430_000,
+            win=win1,
+            pla=pla0,
+            lifecycle="OPEN",
+            scene_status=0,
+        ),
+    ]
+    for snap in moved:
+        store.append(snap)
+    state = AppState(
+        store_path=str(tmp_path / "s.jsonl"),
+        scenes=[5],
+        default_scene=5,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=1,
+        min_delta_p=1,
+        api_key=None,
+        fetch_hkjc_results=False,
+    )
+    before = stats_payload(state, scene=5, date_id=571)
+    held = overview_pick_horses(before["boards"]["latest_interval"])
+    assert held
+    assert [str(horse) for horse in held] != ["1", "2", "3", "4", "5", "6"]
+
+    store.append(
+        _snap(
+            "2026-12-16T20:17:40+08:00",
+            pool_win=1_080_000,
+            pool_pla=430_000,
+            win=win1,
+            pla=pla0,
+            lifecycle="OPEN",
+            scene_status=0,
+        )
+    )
+    after = stats_payload(state, scene=5, date_id=571)
+    assert overview_pick_horses(after["boards"]["latest_interval"]) == held
+    picks = picks_payload(state, scene=5, board="latest_interval")
+    assert picks["horses"] == held
+    live = leaderboard_payload(state.store, scene=5, min_delta_i=1, min_delta_p=1, date_id=571)
+    assert [row["horse"] for row in live["leaderboard"][:6]] == [str(horse) for horse in held]
+
+
+def test_unchanged_frames_without_a_prior_move_do_not_rank_by_horse_number(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    win = {"1": 3.0, "2": 6.0, "7": 4.5}
+    for stamp in (
+        "2026-12-16T20:17:00+08:00",
+        "2026-12-16T20:17:20+08:00",
+        "2026-12-16T20:17:40+08:00",
+    ):
+        store.append(
+            _snap(
+                stamp,
+                pool_win=1_000_000,
+                pool_pla=400_000,
+                win=win,
+                lifecycle="OPEN",
+                scene_status=0,
+            )
+        )
+    snaps = store.load_scene(5, date_id=571)
+    assert live_interval_pair(snaps) is None
+    assert build_live_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0) is None
+    payload = leaderboard_payload(store, scene=5, min_delta_i=1, min_delta_p=1)
+    assert payload["leaderboard"] == []
+    assert "no_attributable_delta" in payload["flags"]
+
+
+def test_odds_only_change_still_updates_live_ranking():
+    win0 = {"1": 3.0, "2": 6.0, "7": 4.5}
+    snaps = [
+        _snap(
+            "2026-12-16T20:17:00+08:00",
+            pool_win=1_000_000,
+            pool_pla=400_000,
+            win=win0,
+            lifecycle="LATE",
+        ),
+        _snap(
+            "2026-12-16T20:17:20+08:00",
+            pool_win=1_000_000,
+            pool_pla=400_000,
+            win={"1": 2.4, "2": 6.0, "7": 4.5},
+            lifecycle="LATE",
+        ),
+    ]
+    pair = live_interval_pair(snaps)
+    assert pair is not None
+    assert pair[1].fetched_at == snaps[1].fetched_at
+    board = build_live_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
+    assert board is not None
+    assert board.window["t2"] == snaps[1].fetched_at

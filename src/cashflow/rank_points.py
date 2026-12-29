@@ -1,13 +1,11 @@
-"""Reference board: sum of adjacent-interval ranks through 封盤.
+"""Reference board: sum of fixed time-bucket ranks through 封盤.
 
-Each usable adjacent snapshot interval is ranked by the current live score
-ΔWIN + ΔPLA. Rank 1 gets 8 points, rank 2 gets 7, … rank 8 gets 1, rank 9
-and after get 0. Amount ties go to the smaller horse number; ranks are not
-shared.
+Each time bucket from the baseline frame to the 封盤 anchor is ranked by the
+current live score ΔWIN + ΔPLA. Rank 1 gets 8 points, rank 2 gets 7, … rank 8
+gets 1, rank 9 and after get 0. Amount ties go to the smaller horse number;
+ranks are not shared.
 
-An interval counts only when its end snapshot is not later than the first
-封盤 frame, and only when WIN pool, PLA pool, WIN odds, or PLA odds changed.
-After 封盤 the board stays at the pre-seal totals.
+A bucket counts only when WIN pool, PLA pool, WIN odds, or PLA odds changed.
 
 This board is reference only. It does not replace the latest-interval rank,
 and it does not change sudden-inflow thresholds or the PLA weight.
@@ -21,7 +19,6 @@ from .attribution import attribute_pla_delta, attribute_win_delta
 from .leaderboard import (
     DISCLAIMER,
     build_leaderboard_from_delta,
-    looks_sealed,
     race_state_for,
 )
 from .models import OddsSnapshot
@@ -31,15 +28,19 @@ from .ranking import (
     horse_sort_key,
 )
 
+from .sampling import SampleGrid, sample_grid
+from .seal import effective_lifecycle, seal_index, sealed_view
+
 RANK_POINTS_TOP = 8
 HINT_ZH = (
     "參考用，不取代區間資金指數。"
-    "由本場第一幀起，每一段可用相鄰快照間隔按 ΔWIN＋ΔPLA 排全場名次："
+    "由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。"
+    "每一格按 ΔWIN＋ΔPLA 排全場名次："
     "第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。"
     "金額相同時馬號小的排前，名次不並列。"
-    "只計終點不晚於第一幀封盤的間隔。"
-    "獨贏池、位置池、獨贏賠率、位置賠率都沒變的間隔不計分。"
-    "封盤後榜凍結在封盤前累計。"
+    "只計已結束的格子，封盤時補上最後一格。"
+    "獨贏池、位置池、獨贏賠率、位置賠率都沒變的格子不計分。"
+    "封盤後榜凍結在封盤時的累計。"
 )
 
 
@@ -51,11 +52,8 @@ def interval_pair_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:
 
 
 def first_seal_index(snapshots: list[OddsSnapshot]) -> int | None:
-    """Index of the first 封盤 / 完賽 frame, or None when the race is still open."""
-    for i, snap in enumerate(snapshots):
-        if snap.lifecycle in {"SEALED", "CLOSED"}:
-            return i
-    return None
+    """Index of the 封盤 anchor, or None when the race is still open."""
+    return seal_index(snapshots)
 
 
 def points_for_rank(rank: int) -> int:
@@ -63,10 +61,6 @@ def points_for_rank(rank: int) -> int:
     if rank < 1:
         return 0
     return max(0, RANK_POINTS_TOP + 1 - int(rank))
-
-
-def _sorted_snaps(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
-    return sorted(snapshots, key=lambda s: s.fetched_at)
 
 
 def scoring_end_index(snapshots: list[OddsSnapshot]) -> int:
@@ -81,7 +75,10 @@ def scoring_end_index(snapshots: list[OddsSnapshot]) -> int:
 
 
 def _interval_board(snaps_through_end: list[OddsSnapshot]):
-    t1, t2 = snaps_through_end[-2], snaps_through_end[-1]
+    return _pair_board(snaps_through_end[-2], snaps_through_end[-1], snaps_through_end)
+
+
+def _pair_board(t1: OddsSnapshot, t2: OddsSnapshot, snaps_through_end: list[OddsSnapshot]):
     win_delta = attribute_win_delta(t1, t2, skip_unchanged=False)
     pla_delta = attribute_pla_delta(t1, t2, skip_unchanged=False)
     if win_delta is None:
@@ -94,38 +91,46 @@ def _interval_board(snaps_through_end: list[OddsSnapshot]):
     )
 
 
+def bucket_rank_points(
+    snaps: list[OddsSnapshot], grid: SampleGrid
+) -> list[tuple[int, dict[str, int]]]:
+    """Points awarded by each changed time bucket, keyed by its end index."""
+    out: list[tuple[int, dict[str, int]]] = []
+    for start, point in grid.intervals():
+        t1, t2 = snaps[start], snaps[point.index]
+        if not interval_pair_changed(t1, t2):
+            continue
+        board = _pair_board(t1, t2, snaps[: point.index + 1])
+        if board is None:
+            continue
+        out.append(
+            (point.index, {e.horse: points_for_rank(e.rank) for e in board.leaderboard})
+        )
+    return out
+
+
 def build_interval_rank_points(
     snapshots: list[OddsSnapshot],
 ) -> dict[str, Any]:
-    """Score every usable adjacent interval and return the reference board."""
-    snaps = _sorted_snaps(snapshots)
+    """Score every changed time bucket and return the reference board."""
+    snaps, seal = sealed_view(snapshots)
     scene_num = snaps[-1].scene_num if snaps else None
     date_id = snaps[-1].date_id if snaps else None
-    life = snaps[-1].lifecycle if snaps else "SKIP"
-    if snaps and looks_sealed(snaps) and life != "CLOSED":
-        life = "SEALED"
+    life = effective_lifecycle(snaps, seal)
     state, message = race_state_for(life, snaps) if snaps else ("open", None)
-    sealed_at = first_seal_index(snaps)
+    sealed_at = seal.anchor_index
     frozen = sealed_at is not None
-    end_i = scoring_end_index(snaps)
+    grid = sample_grid(snaps, seal=seal)
+    end_i = grid.end
 
     totals: dict[str, int] = {}
     usable = 0
     last_t2: str | None = None
-    if end_i >= 1:
-        for i in range(1, end_i + 1):
-            t1, t2 = snaps[i - 1], snaps[i]
-            if not interval_pair_changed(t1, t2):
-                continue
-            board = _interval_board(snaps[: i + 1])
-            if board is None:
-                continue
-            usable += 1
-            last_t2 = t2.fetched_at
-            for entry in board.leaderboard:
-                totals[entry.horse] = totals.get(entry.horse, 0) + points_for_rank(
-                    entry.rank
-                )
+    for idx, awarded in bucket_rank_points(snaps, grid):
+        usable += 1
+        last_t2 = snaps[idx].fetched_at
+        for horse, points in awarded.items():
+            totals[horse] = totals.get(horse, 0) + points
 
     field = field_horses_from_snapshots(snaps[: end_i + 1] if end_i >= 0 else snaps)
     for horse in field:
@@ -168,7 +173,7 @@ def build_interval_rank_points(
         "usable_intervals": usable,
         "snapshot_count": len(snaps),
         "window": {
-            "t1": snaps[0].fetched_at if snaps else None,
+            "t1": snaps[grid.start].fetched_at if grid.start is not None else None,
             "t2": last_t2,
             "kind": "adjacent_rank_points",
         },
