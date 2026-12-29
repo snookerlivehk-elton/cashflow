@@ -1,6 +1,6 @@
-"""Sudden inflow events from raw adjacent snapshots.
+"""Sudden inflow events from fixed time buckets.
 
-Ranks horses by how often one adjacent interval's ΔWIN+ΔPLA reaches an
+Ranks horses by how often one time bucket's ΔWIN+ΔPLA reaches an
 absolute money threshold. The threshold follows the nominal poll gap and
 scales when the actual gap differs. A large-inflow warning is the same
 interval exceeding four times that scaled threshold.
@@ -15,7 +15,7 @@ from datetime import timedelta
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
-from .leaderboard import looks_sealed, race_state_for
+from .leaderboard import race_state_for
 from .lifecycle import (
     cadence_for_minutes_to_post,
     estimate_minutes_from_time_bar,
@@ -23,6 +23,8 @@ from .lifecycle import (
 )
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import SHORTEN_EPS, combined_amount
+from .sampling import SamplePoint, sample_grid
+from .seal import attribution_lifecycle, effective_lifecycle, resolve_seal, through_seal
 
 DISCLAIMER = (
     "estimated from WIN+PLA pool + odds; not official per-horse investment"
@@ -47,8 +49,8 @@ LARGE_INFLOW_MULTIPLE = 4.0
 SPARSE_GAP_SPLIT_SEC = 210.0
 
 COUNT_HINT_ZH = (
-    "由本場第一幀到現在（直至封盤），按突發流入指數排名。"
-    "突發指相鄰兩幀之間該馬 ΔWIN+ΔPLA 達到按更新間距縮放後的金額門檻。"
+    "由基準幀到現在（直至封盤），按突發流入指數排名。"
+    "突發指一個固定時間格內該馬 ΔWIN+ΔPLA 達到按格子長度縮放後的金額門檻。"
     "同一段金額超過該門檻 4 倍，另記大額流入。"
     "門檻是絕對金額，不是該馬自己基數的比例。此榜不是累積金額排名。"
 )
@@ -88,17 +90,8 @@ def _latest_date_snaps(
 
 
 def _through_seal(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
-    """Keep frames from the first snapshot through the 封盤 frame."""
-    if not snapshots:
-        return []
-    out: list[OddsSnapshot] = []
-    for snap in snapshots:
-        out.append(snap)
-        if snap.lifecycle in {"SEALED", "CLOSED"}:
-            break
-        if looks_sealed(out) and snap.lifecycle not in {"CLOSED"}:
-            break
-    return out
+    """Keep frames from the first snapshot through the 封盤 anchor."""
+    return through_seal(snapshots)
 
 
 def scheduled_post_time(snapshots: list[OddsSnapshot]):
@@ -123,7 +116,12 @@ def nominal_gap_sec(
     minutes: float | None = None
     if post_dt is not None:
         try:
-            minutes = (post_dt - parse_fetched_at(snap.fetched_at)).total_seconds() / 60.0
+            ts = parse_fetched_at(snap.fetched_at)
+            if ts.tzinfo is None and post_dt.tzinfo is not None:
+                ts = ts.replace(tzinfo=post_dt.tzinfo)
+            elif ts.tzinfo is not None and post_dt.tzinfo is None:
+                post_dt = post_dt.replace(tzinfo=ts.tzinfo)
+            minutes = (post_dt - ts).total_seconds() / 60.0
         except (TypeError, ValueError):
             minutes = None
     if minutes is None:
@@ -131,12 +129,12 @@ def nominal_gap_sec(
     if minutes is not None:
         gap = float(
             cadence_for_minutes_to_post(
-                minutes, lifecycle=snap.lifecycle, time_bar=snap.time_bar
+                minutes, lifecycle=attribution_lifecycle(snap.lifecycle), time_bar=snap.time_bar
             )
         )
         if gap in NOMINAL_THRESHOLDS:
             return gap
-    life = snap.lifecycle or ""
+    life = attribution_lifecycle(snap.lifecycle) or ""
     if life == "AT_POST":
         return 2.0
     if life == "NEAR":
@@ -165,8 +163,8 @@ def _interval_rows(
     t1: OddsSnapshot, t2: OddsSnapshot
 ) -> dict[str, Any] | None:
     """Per-horse ΔWIN+ΔPLA for one adjacent raw pair, or None if unusable."""
-    life = t2.lifecycle or t1.lifecycle
-    if life in {"SEALED", "CLOSED"} or not should_attribute(life):
+    life = attribution_lifecycle(t2.lifecycle or t1.lifecycle)
+    if not should_attribute(life):
         return None
     win_d = attribute_win_delta(t1, t2, skip_unchanged=False)
     pla_d = attribute_pla_delta(t1, t2, skip_unchanged=False)
@@ -216,6 +214,21 @@ def _interval_rows(
     }
 
 
+def bucket_interval(
+    snaps: list[OddsSnapshot], start: int, point: SamplePoint, post_dt
+) -> dict[str, Any] | None:
+    """Inflow across one time bucket with its scaled burst threshold."""
+    t1, t2 = snaps[start], snaps[point.index]
+    row = _interval_rows(t1, t2)
+    if row is None:
+        return None
+    nominal = nominal_gap_sec(t2, float(point.bucket_sec), post_dt=post_dt)
+    row["nominal_gap_sec"] = nominal
+    row["bucket_sec"] = point.bucket_sec
+    row["threshold"] = scaled_threshold(nominal, float(point.bucket_sec))
+    return row
+
+
 def _win_shortened(odds_t1: float | None, odds_t2: float | None) -> bool:
     if odds_t1 is None or odds_t2 is None or odds_t1 <= 0:
         return False
@@ -228,28 +241,28 @@ def build_anomaly_boards(
     date_id: int | None = None,
 ) -> dict[str, Any]:
     """Count board + live jump board from raw snapshots of one scene."""
-    snaps = _through_seal(_latest_date_snaps(snapshots, date_id=date_id))
+    all_snaps = _latest_date_snaps(snapshots, date_id=date_id)
+    seal = resolve_seal(all_snaps)
+    grid = sample_grid(all_snaps, seal=seal)
+    snaps = all_snaps[: grid.end + 1]
     resolved_date = date_id
     if resolved_date is None and snaps:
         resolved_date = snaps[-1].date_id
 
-    life = snaps[-1].lifecycle if snaps else "SKIP"
-    if snaps and looks_sealed(snaps) and life != "CLOSED":
-        life = "SEALED"
-    race_state, message = race_state_for(life, snaps) if snaps else ("unknown", None)
-    post_dt = scheduled_post_time(snaps)
+    life = effective_lifecycle(all_snaps, seal)
+    race_state, message = race_state_for(life, all_snaps) if all_snaps else ("unknown", None)
+    post_dt = grid.post_dt
 
     events: dict[str, list[dict[str, Any]]] = {}
     intervals: list[dict[str, Any]] = []
 
-    for t1, t2 in zip(snaps, snaps[1:]):
-        row = _interval_rows(t1, t2)
+    for start, point in grid.intervals():
+        row = bucket_interval(snaps, start, point, post_dt)
         if row is None:
             continue
-        nominal = nominal_gap_sec(t2, float(row["duration_sec"]), post_dt=post_dt)
-        threshold = scaled_threshold(nominal, float(row["duration_sec"]))
-        row["nominal_gap_sec"] = nominal
-        row["threshold"] = threshold
+        t1, t2 = snaps[start], snaps[point.index]
+        nominal = row["nominal_gap_sec"]
+        threshold = row["threshold"]
         intervals.append(row)
         if not row["short"]:
             # Long collapsed gaps cannot support a sudden-jump count.

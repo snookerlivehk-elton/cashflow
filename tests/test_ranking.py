@@ -60,7 +60,7 @@ def test_looks_sealed_requires_at_post_then_stagnant():
     for i, win in enumerate([10_000_000, 12_000_000, 12_000_000, 12_000_000, 12_000_000]):
         snaps.append(
             OddsSnapshot(
-                fetched_at=f"2026-12-16T20:40:0{i}+08:00",
+                fetched_at=f"2026-12-16T20:4{i}:00+08:00",
                 date_id=1,
                 scene_num=8,
                 win={"1": 5.0},

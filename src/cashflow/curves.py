@@ -12,7 +12,7 @@ from datetime import timedelta
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
-from .leaderboard import looks_sealed
+from .seal import resolve_seal
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount
 
@@ -182,6 +182,7 @@ def build_late_curve(
         return None
 
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
+    seal = resolve_seal(snaps)
     end_snap = snaps[-1]
     end_dt = parse_fetched_at(end_snap.fetched_at)
     start_dt = end_dt - timedelta(seconds=late_window_sec)
@@ -205,7 +206,7 @@ def build_late_curve(
     )
 
     for t1, t2 in zip(windowed, windowed[1:]):
-        if t2.lifecycle in {"SEALED", "CLOSED"}:
+        if seal.sealed and seal.anchor_at is not None and t2.fetched_at > seal.anchor_at:
             raw_points.append(
                 CurvePoint(
                     t=t2.fetched_at,
@@ -274,7 +275,7 @@ def build_late_curve(
     if not horses and ranked:
         horses = [h for h, _ in ranked[:top_n]]
 
-    sealed = looks_sealed(snaps) or end_snap.lifecycle in {"SEALED", "CLOSED"}
+    sealed = seal.sealed
     return CurveSeries(
         scene_num=end_snap.scene_num,
         date_id=end_snap.date_id,

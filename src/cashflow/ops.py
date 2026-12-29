@@ -172,7 +172,10 @@ def history_days_payload(
 
     # Aggregate snapshot counts per (date_id, scene)
     counts: dict[tuple[int, int], dict[str, Any]] = {}
+    from .seal import effective_lifecycle, resolve_seal
+
     sealed_scenes: set[tuple[int, int]] = set()
+    by_scene: dict[tuple[int, int], list[Any]] = {}
     for snap in store.iter_all():
         if snap.date_id is None:
             continue
@@ -190,7 +193,12 @@ def history_days_payload(
         row["snapshot_count"] += 1
         row["lifecycle"] = snap.lifecycle
         row["fetched_at"] = snap.fetched_at
-        if snap.lifecycle in {"SEALED", "CLOSED"}:
+        by_scene.setdefault(key, []).append(snap)
+    for key, snaps in by_scene.items():
+        snaps.sort(key=lambda s: s.fetched_at)
+        seal = resolve_seal(snaps)
+        counts[key]["lifecycle"] = effective_lifecycle(snaps, seal)
+        if seal.sealed:
             sealed_scenes.add(key)
 
     # Include curve/checkpoint-only days (raw may be pruned)
@@ -217,8 +225,7 @@ def history_days_payload(
             **row,
             "has_curve": key in curve_keys,
             "has_checkpoints": key in cp_keys,
-            "sealed": key in sealed_scenes
-            or row.get("lifecycle") in {"SEALED", "CLOSED"},
+            "sealed": key in sealed_scenes,
         }
         by_day.setdefault(did, []).append(entry)
 

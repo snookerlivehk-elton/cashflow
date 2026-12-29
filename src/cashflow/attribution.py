@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .lifecycle import should_attribute
 from .models import HorseDelta, OddsSnapshot, WinAttributionDelta
+from .seal import attribution_lifecycle
 
 DEFAULT_ODDS_LAG_MIN_DELTA_P = 50_000.0
 DEFAULT_MIN_ABS_DELTA_I = 1.0
@@ -50,10 +51,11 @@ def attribute_pool_delta(
     p2 = t2.pool_win if pool_key == "WIN" else t2.pool_pla
 
     flags: list[str] = []
-    lifecycle = t2.lifecycle or t1.lifecycle
+    # Callers cut the series at the 封盤 anchor; stored labels do not gate inflow.
+    lifecycle = attribution_lifecycle(t2.lifecycle or t1.lifecycle)
 
-    if lifecycle in ("SEALED", "CLOSED") or not should_attribute(lifecycle):
-        flags.append("sealed" if lifecycle == "SEALED" else lifecycle.lower())
+    if not should_attribute(lifecycle):
+        flags.append(lifecycle.lower())
 
     horses_t1 = set(odds_t1)
     horses_t2 = set(odds_t2)
@@ -74,8 +76,6 @@ def attribute_pool_delta(
     if lifecycle == "AT_POST" or (t2.scene_status is not None and t2.scene_status >= 5):
         if "at_post" not in flags:
             flags.append("at_post")
-    if lifecycle == "SEALED" and "sealed" not in flags:
-        flags.append("sealed")
 
     common = sorted(horses_t1 & horses_t2, key=lambda x: int(x) if x.isdigit() else x)
     if "field_changed" in flags and not common:

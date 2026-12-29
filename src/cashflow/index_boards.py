@@ -1,17 +1,17 @@
 """Reference boards: 賠率縮短指數 and 位置追趕指數.
 
-Both boards accumulate from the scene's first snapshot to now, then freeze
-at the first 封盤 frame. They do not compare the latest quote with the
-previous snapshot or with a 25-second lookback.
+Both boards accumulate from the scene's baseline frame to now, then freeze
+at the 封盤 anchor. The baseline is the first frame where both WIN and PLA
+pools reach $200,000 and no odds are the 999 placeholder.
 
 Scoring:
-- 賠率縮短指數: ratio = now WIN / first-frame WIN. Board score = 1 - ratio.
-  Only a lower WIN than the first frame earns a positive score. Equal to
-  the first frame scores 0 and is not ranked. Higher than the first frame
+- 賠率縮短指數: ratio = now WIN / baseline WIN. Board score = 1 - ratio.
+  Only a lower WIN than the baseline earns a positive score. Equal to
+  the baseline scores 0 and is not ranked. Higher than the baseline
   keeps a negative score. An intermediate rebound still counts as shortened
-  when now is still below the first frame.
+  when now is still below the baseline.
 - 位置追趕指數: gap = PLA share − WIN share. Score only when the gap from
-  the first frame to now has widened. Unchanged or narrowed scores 0, with
+  the baseline to now has widened. Unchanged or narrowed scores 0, with
   no deduction and no place on the positive board.
 
 These boards are reference only. They do not replace the latest-interval
@@ -23,10 +23,20 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
-from .leaderboard import DISCLAIMER, looks_sealed, race_state_for
-from .models import OddsSnapshot, parse_fetched_at
+from .leaderboard import DISCLAIMER, race_state_for
+from .models import OddsSnapshot
 from .ranking import field_horses_from_snapshots, horse_sort_key
 from .rank_points import first_seal_index
+from .sampling import (
+    BASELINE_MIN_POOL,
+    BASELINE_PENDING_ZH,
+    PLACEHOLDER_ODDS,
+    late_start_index,
+    resolve_baseline,
+    sample_grid,
+    scene_post_time,
+)
+from .seal import effective_lifecycle, resolve_seal
 
 SAMPLE_MIN_GAP_SEC = 25.0
 TOP_N = 6
@@ -37,45 +47,50 @@ HIT_RATE_NOTE_ZH = (
     "所以這裡只統計累計分數和入選正分前 6 的次數。"
 )
 
+BASELINE_HINT_ZH = (
+    "基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。"
+    "未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。"
+)
+
 SHORTEN_HINT_ZH = (
     "參考用，不取代區間資金指數。"
-    "比較基準是本場第一幀獨贏，不是上一幀，也不是 25 秒前。"
-    "從第一幀累計到當下，封盤後凍結在第一幀封盤。"
-    "比值＝現在獨贏／第一幀獨贏。只留兩幀獨贏都大於 1 的馬。"
-    "分數＝1－比值。現在獨贏低於第一幀才得正分，縮得越多分越高。"
-    "等於第一幀得 0 分，不入正分榜，可列在表底，不給名次。"
-    "高於第一幀按幅度扣分，分數為負。"
-    "中間某一段賠率回升，只要現在仍低於第一幀，累計仍算縮短。"
+    + BASELINE_HINT_ZH
+    + "從基準累計到當下，封盤後凍結在封盤節點。"
+    "比值＝現在獨贏／基準獨贏。只留兩幀獨贏都大於 1 且小於 999 的馬。"
+    "分數＝1－比值。現在獨贏低於基準才得正分，縮得越多分越高。"
+    "等於基準得 0 分，不入正分榜，可列在表底，不給名次。"
+    "高於基準按幅度扣分，分數為負。"
+    "中間某一段賠率回升，只要現在仍低於基準，累計仍算縮短。"
     "排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。"
-    "統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。"
-    "正分前 6 次數只計間隔至少 25 秒的抽幀。0 分馬留在統計表底，不給名次。封盤後凍結。"
+    "統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。"
+    "正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。"
     + HIT_RATE_NOTE_ZH
 )
 
 GAP_HINT_ZH = (
     "參考用，不取代區間資金指數。"
-    "比較基準是本場第一幀，不是上一幀，也不是相鄰兩幀的差距增量。"
-    "從第一幀累計到當下，封盤後凍結在第一幀封盤。"
-    "兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 的不進占比。"
+    + BASELINE_HINT_ZH
+    + "從基準累計到當下，封盤後凍結在封盤節點。"
+    "兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 或達到 999 的不進占比。"
     "累計差距＝位置占比－獨贏占比。"
-    "分數只在累計差距比第一幀擴大時給出，等於擴大的幅度。"
+    "分數只在累計差距比基準擴大時給出，等於擴大的幅度。"
     "不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。"
     "排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。"
-    "統計的累計分數等於封盤時相對第一幀的分數，不加總各次抽幀。"
-    "正分前 6 次數只計間隔至少 25 秒的抽幀。0 分馬留在統計表底，不給名次。封盤後凍結。"
+    "統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。"
+    "正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。"
     + HIT_RATE_NOTE_ZH
 )
 
 
 def odds_above_one(value: Any) -> float | None:
-    """Return the odds when it is a number strictly greater than 1, else None."""
+    """Return valid odds: strictly above 1 and below the 999 placeholder."""
     if value is None:
         return None
     try:
         odds = float(value)
     except (TypeError, ValueError):
         return None
-    if odds <= ODDS_MIN:
+    if not (ODDS_MIN < odds < PLACEHOLDER_ODDS):
         return None
     return odds
 
@@ -186,7 +201,7 @@ def _sorted_snaps(snapshots: Iterable[OddsSnapshot]) -> list[OddsSnapshot]:
 
 
 def scoring_snaps(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
-    """Snapshots from the first frame through the first 封盤 frame."""
+    """Snapshots from the first frame through the 封盤 anchor."""
     snaps = _sorted_snaps(snapshots)
     if not snaps:
         return []
@@ -196,24 +211,23 @@ def scoring_snaps(snapshots: list[OddsSnapshot]) -> list[OddsSnapshot]:
     return snaps[: sealed_at + 1]
 
 
-def sample_indexes(snaps: list[OddsSnapshot]) -> list[int]:
-    """First frame through the last in-scope frame, at least 25 seconds apart."""
+def baseline_snapshot(snaps: list[OddsSnapshot]) -> OddsSnapshot | None:
+    """Baseline frame for both boards, or None while pools are below threshold."""
+    snaps = _sorted_snaps(snaps)
+    seal = resolve_seal(snaps)
+    scope = snaps if seal.anchor_index is None else snaps[: seal.anchor_index + 1]
+    found = resolve_baseline(scope, post_dt=scene_post_time(snaps), seal=seal)
+    return None if found is None else scope[found.index]
+
+
+def sample_indexes(snaps: list[OddsSnapshot], *, grid=None) -> list[int]:
+    """Baseline frame followed by each fixed time-bucket sample."""
     if not snaps:
         return []
-    picked = [0]
-    try:
-        last_kept = parse_fetched_at(snaps[0].fetched_at)
-    except ValueError:
-        last_kept = None
-    for i in range(1, len(snaps)):
-        try:
-            ts = parse_fetched_at(snaps[i].fetched_at)
-        except ValueError:
-            continue
-        if last_kept is None or (ts - last_kept).total_seconds() >= SAMPLE_MIN_GAP_SEC:
-            picked.append(i)
-            last_kept = ts
-    return picked
+    grid = sample_grid(snaps) if grid is None else grid
+    if grid.start is None:
+        return []
+    return [grid.start, *(point.index for point in grid.points)]
 
 
 def _rank_rows(
@@ -322,33 +336,51 @@ def _count_positive_top6(
         counts[horse] = counts.get(horse, 0) + 1
 
 
+def late_candidates(snaps: list[OddsSnapshot], post_dt) -> dict[str, Any]:
+    """Late-window versions of both boards, measured from the T-30 frame."""
+    start = late_start_index(snaps, post_dt)
+    if start is None:
+        return {"odds_shorten_late": [], "pla_catchup_late": []}
+    first, now = snaps[start], snaps[-1]
+    _ratios, shorten, gap = _score_against_first(now, first)
+
+    def rows(scores: dict[str, float]) -> list[dict[str, Any]]:
+        return [
+            {k: row[k] for k in ("rank", "horse", "score", "ranked", "odds_win")}
+            for row in _rank_rows(rank_by_score(scores), extras=None, now=now, first=first)
+        ]
+
+    return {"odds_shorten_late": rows(shorten), "pla_catchup_late": rows(gap)}
+
+
 def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
     """Build both first-frame cumulative boards and 封盤-frozen stats."""
     all_snaps = _sorted_snaps(snapshots)
-    snaps = scoring_snaps(all_snaps)
+    seal = resolve_seal(all_snaps)
+    sealed_at = seal.anchor_index
+    snaps = all_snaps if sealed_at is None else all_snaps[: sealed_at + 1]
     scene_num = all_snaps[-1].scene_num if all_snaps else None
     date_id = all_snaps[-1].date_id if all_snaps else None
-    life = all_snaps[-1].lifecycle if all_snaps else "SKIP"
-    if all_snaps and looks_sealed(all_snaps) and life != "CLOSED":
-        life = "SEALED"
+    life = effective_lifecycle(all_snaps, seal)
     state, message = race_state_for(life, all_snaps) if all_snaps else ("open", None)
-    sealed_at = first_seal_index(all_snaps)
     frozen = sealed_at is not None
-    first = snaps[0] if snaps else None
+    grid = sample_grid(all_snaps, seal=seal)
+    first = None if grid.start is None else snaps[grid.start]
     now = snaps[-1] if snaps else None
 
     if now is None or first is None:
+        reason = "尚無快照" if now is None else BASELINE_PENDING_ZH
         shorten_board = _empty_board(
             kind="shorten",
             hint=SHORTEN_HINT_ZH,
-            now=None,
-            reason="尚無快照",
+            now=now,
+            reason=reason,
         )
         gap_board = _empty_board(
             kind="gap_widen",
             hint=GAP_HINT_ZH,
-            now=None,
-            reason="尚無快照",
+            now=now,
+            reason=reason,
         )
         shorten_scores_now: dict[str, float] = {}
         gap_scores_now: dict[str, float] = {}
@@ -361,7 +393,7 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
             "now_at": now.fetched_at,
             "first_at": first.fetched_at,
             "empty": not shorten_ranked,
-            "empty_reason": None if shorten_ranked else "第一幀與當下沒有同時有效的獨贏",
+            "empty_reason": None if shorten_ranked else "基準與當下沒有同時有效的獨贏",
             "leaderboard": _rank_rows(
                 shorten_ranked,
                 extras={horse: {"ratio": ratio} for horse, ratio in ratios.items()},
@@ -380,7 +412,7 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
             "now_at": now.fetched_at,
             "first_at": first.fetched_at,
             "empty": not gap_ranked,
-            "empty_reason": None if gap_ranked else "第一幀與當下沒有同時有效的獨贏與位置占比",
+            "empty_reason": None if gap_ranked else "基準與當下沒有同時有效的獨贏與位置占比",
             "leaderboard": _rank_rows(
                 gap_ranked,
                 extras=None,
@@ -395,7 +427,7 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
             "hint_zh": GAP_HINT_ZH,
         }
 
-    sampled = sample_indexes(snaps)
+    sampled = sample_indexes(snaps, grid=grid)
     shorten_counts: dict[str, int] = {}
     gap_counts: dict[str, int] = {}
     shorten_scored = 0
@@ -412,7 +444,7 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
                 gap_scored += 1
                 _count_positive_top6(gap_scores_i, gap_counts)
 
-    field = field_horses_from_snapshots(snaps if snaps else all_snaps)
+    field = field_horses_from_snapshots(snaps if snaps else all_snaps) if first is not None else []
     shorten_board["stats"] = _stats_rows(shorten_counts, shorten_scores_now, field)
     shorten_board["sampled_frames"] = len(sampled)
     shorten_board["scored_frames"] = shorten_scored
@@ -438,7 +470,10 @@ def build_index_boards(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
         "sample_min_gap_sec": SAMPLE_MIN_GAP_SEC,
         "now_at": None if now is None else now.fetched_at,
         "first_at": None if first is None else first.fetched_at,
-        "baseline": "first_frame",
+        "baseline": "pool_threshold",
+        "baseline_min_pool": BASELINE_MIN_POOL,
+        "baseline_fallback": bool(grid.fallback),
+        "candidates": late_candidates(snaps, grid.post_dt),
         "hit_rate_available": False,
         "hit_rate_note_zh": HIT_RATE_NOTE_ZH,
         "shorten": shorten_board,
