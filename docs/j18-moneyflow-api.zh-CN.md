@@ -37,7 +37,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 | GET | `/api/v1/scenes` | 仅场次列表 |
 | GET | `/api/v1/history` | 保留约 15 个赛马日 + 每场曲线/检查点有无 |
 | GET | `/api/v1/ops` | 运维事件环 + 临场间隔缺口（代理/协调覆盘用） |
-| GET | `/api/v1/leaderboard?scene=&window=` | 临场榜（区间资金指数）：该场最近一次独赢池、位置池或赔率有变动的相邻两帧的 ΔWIN+ΔPLA（全场有可用赔率的马）。新快照若池子和赔率都没变，排序保持上一轮。`window` 已忽略，不再做 60 秒滚动加总。封盘后只返回封盘前最后一个有变动的间隔。另附 `two_interval`（两段区间资金指数）。 |
+| GET | `/api/v1/leaderboard?scene=&window=` | 临场榜（区间资金指数）：该场最近一次独赢池、位置池或赔率有变动的相邻两帧的 ΔWIN+ΔPLA（全场有可用赔率的马）。新快照若池子和赔率都没变，排序保持上一轮。`window` 已忽略，不再做 60 秒滚动加总。封盘后只返回封盘前最后一个有变动的间隔。 |
 | GET | `/api/v1/curves?scene=&date_id=` | 降采样累计 WIN/PLA 曲线（历史可带 `date_id`） |
 | GET | `/api/v1/checkpoints?scene=&label=&date_id=` | T-30…封盤全场区间 ΔWIN/ΔPLA 与该区间排名；累计金额仅参考；`label` 可筛单帧 |
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
@@ -141,7 +141,6 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 - `delta_investment_est` / `score`：这一段相邻间隔的合计增量（ΔWIN+ΔPLA），不是 60 秒加总，也不是累计金额
 - `delta_win` / `delta_pla`：同一间隔的分池增量
 - `window.kind`：`adjacent`。`t1`/`t2` 是最近一次池子或赔率有变化的相邻两帧；封盘后停在封盘前最后一个有变化的间隔
-- `two_interval`：两段区间资金指数，结构与主榜相同（`window`、`delta_pool`、`leaderboard` 等）。开盘期间把最近两段有变动的相邻间隔加总后排名，`window.kind=two_interval`；只有一段变动或封盘后与主榜相同，`window.kind=adjacent`。统计、综合指数和 `picks?board=latest_interval` 仍用主榜
 - `suggested_refresh_sec`：建议轮询间隔（秒）
 
 ### `GET /api/v1/curves?scene=5`（节选）

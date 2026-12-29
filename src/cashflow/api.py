@@ -213,7 +213,6 @@ def wrap_leaderboard(payload: dict[str, Any], *, scene: int, window: float) -> d
         "delta_pool_pla": payload.get("delta_pool_pla"),
         "ranking": ranking_meta(),
         "leaderboard": payload.get("leaderboard") or [],
-        "two_interval": payload.get("two_interval"),
         "flags": payload.get("flags") or [],
         "disclaimer": payload.get("disclaimer") or ranking_meta()["disclaimer"],
         "scene_status": payload.get("scene_status"),
