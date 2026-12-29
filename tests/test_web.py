@@ -129,7 +129,7 @@ def test_http_endpoints(tmp_path):
         assert "consensusBoard" in html
         assert "histConsensusBoard" in html
         assert "所獲名次" in html
-        assert "上一幀到這一幀" in html
+        assert "排序保持上一輪" in html
         assert "保留約 15 個賽馬日" in html
         assert "密封" not in html
         assert "pageNav" in html
@@ -138,6 +138,10 @@ def test_http_endpoints(tmp_path):
         assert 'data-page="ops"' in html
         assert 'data-page="stats"' in html
         assert 'id="view-stats"' in html
+        assert "stats-overview-copy" in html
+        assert "data-copy-board" in html
+        assert "/api/v1/picks?board=" in html
+        assert "statsPicksApiUrl" in html
         assert "scene-live-glow" in html
         assert 'id="scene"' not in html  # no scene dropdown
         # Live is display-only; window/refresh/reload live under 運維 overrides
@@ -156,6 +160,15 @@ def test_http_endpoints(tmp_path):
         assert "/api/history" in html
         assert "/api/ops" in html
         assert "maybeJumpScene" in html
+        assert "const kept = state.statsPayload" in html
+        assert "sceneSwitching" in html
+        assert "loadedScene" in html
+        assert "currentSceneConfirmedSealed" in html
+        assert "beginSceneSwitch" in html
+        assert "manualSealedHoldActive" in html
+        assert "SEALED_HOLD_MS = 5 * 60 * 1000" in html
+        assert "sealed_at" in html
+        assert "markSealedHold" in html
         assert "curveCanvas" in html
         assert "replayMode" in html
         assert "/api/curves" in html
@@ -387,3 +400,68 @@ def test_scene_picker_highlight_follows_shown_scene():
     ]
     assert "loadCheckpoints(seq, scene)" in live_load
     assert "Keep checkpoint nodes on the latest live sample" in PAGE_HTML
+
+
+def test_stats_survives_partial_checkpoint_and_concurrent_reads(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    _seed(store)
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5],
+        default_scene=5,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=100,
+        min_delta_p=1000,
+        fetch_hkjc_results=False,
+    )
+    handler = make_handler(state)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=8)
+        conn.request("GET", "/api/stats?scene=5")
+        first = conn.getresponse()
+        payload = json.loads(first.read())
+        assert first.status == 200
+        assert payload["scene_num"] == 5
+
+        checkpoint = tmp_path / "checkpoints" / "571_scene5.json"
+        assert checkpoint.exists()
+        checkpoint.write_text("{", encoding="utf-8")
+        conn.request("GET", "/api/stats?scene=5")
+        rebuilt = conn.getresponse()
+        rebuilt_payload = json.loads(rebuilt.read())
+        assert rebuilt.status == 200
+        assert rebuilt_payload["scene_num"] == 5
+        assert rebuilt_payload.get("boards")
+
+        errors: list[BaseException] = []
+
+        def hammer() -> None:
+            try:
+                local = HTTPConnection("127.0.0.1", port, timeout=8)
+                for _ in range(12):
+                    local.request("GET", "/api/stats?scene=5")
+                    res = local.getresponse()
+                    body = json.loads(res.read())
+                    assert res.status == 200
+                    assert body["scene_num"] == 5
+                local.close()
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        workers = [threading.Thread(target=hammer) for _ in range(6)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        assert errors == []
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

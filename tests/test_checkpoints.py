@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timedelta, timezone
 
 from cashflow.checkpoint_store import (
@@ -246,6 +247,61 @@ def test_checkpoint_store_roundtrip(tmp_path):
     again = ensure_checkpoints_for_scene(store, cp, 5, date_id=571)
     assert again is not None
     assert len(again.frames) == len(board.frames)
+
+
+def test_checkpoint_store_survives_partial_json(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    for s in _series_snaps():
+        store.append(s)
+    cp = CheckpointBoardStore(tmp_path / "checkpoints")
+    board = ensure_checkpoints_for_scene(store, cp, 5, late_window_sec=40 * 60)
+    assert board is not None
+    path = tmp_path / "checkpoints" / "571_scene5.json"
+    path.write_text("{", encoding="utf-8")
+    assert cp.load(5, date_id=571) is None
+    rebuilt = ensure_checkpoints_for_scene(store, cp, 5, date_id=571)
+    assert rebuilt is not None
+    assert rebuilt.to_dict()["labels"] == board.to_dict()["labels"]
+    loaded = cp.load(5, date_id=571)
+    assert loaded is not None
+    assert loaded.to_dict()["labels"] == board.to_dict()["labels"]
+
+
+def test_checkpoint_store_concurrent_read_write(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    for s in _series_snaps():
+        store.append(s)
+    cp = CheckpointBoardStore(tmp_path / "checkpoints")
+    board = ensure_checkpoints_for_scene(store, cp, 5, late_window_sec=40 * 60)
+    assert board is not None
+    errors: list[BaseException] = []
+
+    def writer() -> None:
+        try:
+            for _ in range(40):
+                cp.save(board)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    def reader() -> None:
+        try:
+            for _ in range(80):
+                loaded = cp.load(5, date_id=571)
+                assert loaded is not None
+                assert loaded.scene_num == 5
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer) for _ in range(3)]
+    threads += [threading.Thread(target=reader) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    loaded = cp.load(5, date_id=571)
+    assert loaded is not None
+    assert loaded.to_dict()["labels"] == board.to_dict()["labels"]
 
 
 def test_not_forced_to_nine_curve_points():

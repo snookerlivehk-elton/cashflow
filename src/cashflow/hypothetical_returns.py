@@ -355,6 +355,45 @@ def race_result_ready(race: Mapping[str, Any] | None) -> bool:
     return bool(finish) and bool(payouts)
 
 
+def _stored_race_result(races: Mapping[str, Any] | None, scene: int) -> Mapping[str, Any] | None:
+    if not isinstance(races, Mapping):
+        return None
+    race = races.get(str(scene))
+    if race is None:
+        race = races.get(scene)
+    return race if isinstance(race, Mapping) else None
+
+
+def stored_result_lacks_finish_and_dividends(race: Mapping[str, Any] | None) -> bool:
+    """True when a stored race has neither finishing order nor dividends."""
+    if not race:
+        return True
+    finish = race.get("finish") or []
+    payouts = race.get("payouts") or {}
+    return not finish and not payouts
+
+
+def meeting_results_incomplete(
+    existing: Mapping[str, Any] | None,
+    scenes: Iterable[int],
+) -> bool:
+    """True when stored HKJC results cannot cover every meeting race.
+
+    Incomplete if the stored race count is below the meeting race count, or a
+    meeting race's stored result lacks both finishing order and dividends.
+    """
+    scene_list = [int(scene) for scene in scenes]
+    races = (existing or {}).get("races") if existing else None
+    if not isinstance(races, Mapping):
+        return bool(scene_list) or existing is None
+    if len(races) < len(scene_list):
+        return True
+    for scene in scene_list:
+        if stored_result_lacks_finish_and_dividends(_stored_race_result(races, scene)):
+            return True
+    return False
+
+
 def ensure_meeting_results(
     store: JsonlSnapshotStore,
     results: ResultStore,
@@ -363,9 +402,11 @@ def ensure_meeting_results(
     fetch: bool = True,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Load stored results, fetching HKJC when asked and the file is missing."""
+    """Load stored results, refetching HKJC when missing, incomplete, or forced."""
     existing = results.load(date_id)
-    if existing and not force:
+    scenes = _scenes_for_date(store, date_id)
+    incomplete = bool(existing) and meeting_results_incomplete(existing, scenes)
+    if existing and not force and not incomplete:
         return existing
     snaps = [
         snap

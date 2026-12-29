@@ -1,6 +1,6 @@
 # cashflow — 臨場節點資金排名 (MVP)
 
-Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The live board ranks the full field by the change from that scene’s previous snapshot to the latest one (**ΔWIN + ΔPLA**). After 封盤 it keeps the last interval before 封盤 and does not sum later frames. Checkpoint nodes **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤** remain for replay. Cumulative amount is reference only. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
+Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The live board ranks the full field by the latest interval whose WIN pool, PLA pool, or odds changed (**ΔWIN + ΔPLA**). If a newer snapshot repeats the same pools and odds, the previous ranking stays. After 封盤 it keeps the last changed interval at or before 封盤 and does not sum later frames. Checkpoint nodes **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤** remain for replay. Cumulative amount is reference only. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
 
 > Estimates only — not official per-horse investment.
 
@@ -46,7 +46,8 @@ Open `http://127.0.0.1:8080/`.
 Window + refresh show as read-only status; cadence follows server lifecycle (`REFRESH_MODE` / `?refresh=` / `?window=` still work).  
 Advanced overrides (window / refresh / reload) live under **運維 → 進階覆寫**.  
 **Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
-**Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
+**Checkpoint files:** checkpoint and curve JSON are written to a temporary file and then replaced, so a concurrent stats refresh does not read a half-written file. A failed stats refresh keeps the previous overview on screen.  
+**Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
 | Route | Purpose |

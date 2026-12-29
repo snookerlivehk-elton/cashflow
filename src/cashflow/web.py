@@ -35,10 +35,12 @@ from .checkpoint_stats import (
     label_zh as checkpoint_label_zh,
     interval_stat_rows,
     live_stat_boards,
+    overview_pick_horses,
     previous_live_snapshots,
+    PICK_BOARD_IDS,
 )
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
-from .checkpoints import SEALED_LABEL
+from .checkpoints import SEALED_LABEL, first_sealed_snapshot
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene
 from .curves import (
     DEFAULT_LATE_WINDOW_SEC,
@@ -400,7 +402,7 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .stats-overview-row {
     display: grid;
-    grid-template-columns: 7.6rem minmax(0, 1fr);
+    grid-template-columns: 7.6rem minmax(0, 1fr) auto;
     align-items: center;
     gap: 0.35rem 0.55rem;
     min-height: 2.7rem;
@@ -457,10 +459,34 @@ PAGE_HTML = """<!DOCTYPE html>
   .stats-overview-pick .chg { font-size: 0.66rem; font-weight: 700; color: #415779; }
   .stats-overview-rows .chg-up { color: #1f8a46; }
   .stats-overview-rows .chg-down { color: #d12b2b; }
+  .stats-overview-copy {
+    all: unset;
+    cursor: pointer;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 3.1rem;
+    min-height: 1.7rem;
+    padding: 0.18rem 0.48rem;
+    border-radius: 999px;
+    border: 1px solid #134086;
+    background: #fff9d9;
+    color: #134086;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .stats-overview-copy:hover { background: #fff; }
+  .stats-overview-copy.copied {
+    border-color: #1f8a46;
+    color: #1f8a46;
+  }
   @media (max-width: 420px) {
     .stats-overview-rows { padding: 0.32rem; gap: 0.28rem; }
     .stats-overview-row {
-      grid-template-columns: 5.35rem minmax(0, 1fr);
+      grid-template-columns: 5.35rem minmax(0, 1fr) auto;
       padding: 0.22rem 0.28rem;
       min-height: 2.35rem;
       gap: 0.22rem 0.28rem;
@@ -469,6 +495,7 @@ PAGE_HTML = """<!DOCTYPE html>
     .stats-overview-picks { gap: 0.12rem 0.18rem; }
     .stats-overview-pick .horse { width: 1.42rem; height: 1.42rem; font-size: 0.78rem; }
     .stats-overview-pick .chg { font-size: 0.58rem; }
+    .stats-overview-copy { min-width: 2.6rem; font-size: 0.62rem; padding: 0.14rem 0.32rem; }
   }
 </style>
 </head>
@@ -477,7 +504,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">最新一幀相對上一幀的 ΔWIN＋ΔPLA 排名 · 封盤後只留封盤前最後一個間隔 · 節點回放仍從 T-30 到封盤</p>
+      <p class="sub">最近一次有變動的間隔的 ΔWIN＋ΔPLA 排名 · 池子和賠率都沒變時保留上一輪排序 · 封盤後只留封盤前最後一個有變動的間隔 · 節點回放仍從 T-30 到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -495,7 +522,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="flags" id="flags"></div>
     <section class="panel" id="intervalTopPanel">
       <h2>區間資金指數</h2>
-      <p class="hint">每一幀新快照都按上一幀到這一幀的 ΔWIN＋ΔPLA 重排。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個間隔，不加總。</p>
+      <p class="hint">按最近一次獨贏池、位置池或賠率有變動的相鄰幀排名。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
@@ -810,6 +837,12 @@ const state = {
   windowSec: 0,
   refreshMode: 'auto',
   lastJumpedFrom: null,
+  loadedScene: null,
+  sceneSwitching: false,
+  sceneSwitchSeq: 0,
+  sealedHoldScene: null,
+  sealedHoldReturnedAt: 0,
+  sealedHoldTimer: null,
   curve: null,
   replayIndex: null,
   checkpoints: null,
@@ -1115,6 +1148,11 @@ async function boot() {
   }
   if ($('statsOverview')) {
     $('statsOverview').addEventListener('click', (ev) => {
+      const copyBtn = ev.target.closest('button[data-copy-board]');
+      if (copyBtn) {
+        copyStatsPicksApi(copyBtn);
+        return;
+      }
       const btn = ev.target.closest('button[data-open-board]');
       if (!btn) return;
       state.statsBoard = btn.getAttribute('data-open-board');
@@ -1125,7 +1163,11 @@ async function boot() {
   const page = qsParam('page') || 'live';
   if (page === 'history' || page === 'ops' || page === 'stats') setPage(page);
   else {
-    refreshSceneStatus();
+    await refreshSceneStatus();
+    if (qsParam('scene') != null && qsParam('scene') !== '') {
+      const landed = sceneStatusRow(state.scene);
+      if (sceneIsSettled(landed)) markSealedHold(state.scene);
+    }
     await load(false);
     armTimer();
   }
@@ -1147,16 +1189,104 @@ async function refreshSceneStatus() {
     state.scene = scenes[0];
     setQs({ scene: state.scene });
   }
-  renderSceneNav('sceneNav', scenes, state.scene, (n) => {
+  renderSceneNav('sceneNav', scenes, state.scene, async (n) => {
+    const token = beginSceneSwitch();
     state.scene = n;
     state.lastJumpedFrom = null;
+    await refreshSceneStatus();
+    if (Number(state.scene) !== Number(n) || token !== state.sceneSwitchSeq) {
+      endSceneSwitch(token);
+      return;
+    }
+    if (sceneIsSettled(sceneStatusRow(n))) markSealedHold(n);
+    else clearSealedHold();
     state.rankCurveHorses = null;
     state.loadSeq += 1;
     setQs({ scene: n });
     clearLiveSceneView();
     showBanner(null);
-    load(false).then(armTimer);
+    load(false).then(() => {
+      endSceneSwitch(token);
+      armTimer();
+    });
   }, state.scenesStatus);
+}
+
+function beginSceneSwitch() {
+  state.sceneSwitchSeq += 1;
+  state.sceneSwitching = true;
+  state.lifecycle = null;
+  state.loadedScene = null;
+  return state.sceneSwitchSeq;
+}
+
+function endSceneSwitch(token) {
+  if (token === state.sceneSwitchSeq) state.sceneSwitching = false;
+}
+
+const SEALED_HOLD_MS = 5 * 60 * 1000;
+
+function sceneStatusRow(n) {
+  return (state.scenesStatus || []).find((s) => Number(s.scene_num) === Number(n)) || null;
+}
+
+function sceneIsSettled(st) {
+  if (!st) return false;
+  return !!st.sealed || st.race_state === 'sealed' || st.race_state === 'finished'
+    || st.lifecycle === 'SEALED' || st.lifecycle === 'CLOSED';
+}
+
+function clearSealedHoldTimer() {
+  if (state.sealedHoldTimer) {
+    clearTimeout(state.sealedHoldTimer);
+    state.sealedHoldTimer = null;
+  }
+}
+
+function markSealedHold(scene) {
+  state.sealedHoldScene = Number(scene);
+  state.sealedHoldReturnedAt = Date.now();
+  clearSealedHoldTimer();
+}
+
+function clearSealedHold() {
+  state.sealedHoldScene = null;
+  state.sealedHoldReturnedAt = 0;
+  clearSealedHoldTimer();
+}
+
+function sealedHoldDeadline(scene) {
+  const st = sceneStatusRow(scene);
+  const stamp = st && st.sealed_at;
+  const t = stamp ? Date.parse(stamp) : NaN;
+  if (!Number.isFinite(t)) return null;
+  return t + SEALED_HOLD_MS;
+}
+
+function manualSealedHoldActive(scene) {
+  if (Number(state.sealedHoldScene) !== Number(scene)) return false;
+  const deadline = sealedHoldDeadline(scene);
+  // No seal time yet: stay, so a manual return does not bounce away.
+  if (deadline == null) return true;
+  // Returned after the 5-minute window: stay, do not jump on open.
+  if (state.sealedHoldReturnedAt >= deadline) return true;
+  return Date.now() < deadline;
+}
+
+function scheduleSealedHoldJump(scene) {
+  clearSealedHoldTimer();
+  if (Number(state.sealedHoldScene) !== Number(scene)) return;
+  const deadline = sealedHoldDeadline(scene);
+  if (deadline == null) return;
+  if (state.sealedHoldReturnedAt >= deadline) return;
+  const wait = deadline - Date.now();
+  if (wait <= 0) return;
+  state.sealedHoldTimer = setTimeout(() => {
+    state.sealedHoldTimer = null;
+    if (state.page !== 'live') return;
+    if (Number(state.scene) !== Number(scene)) return;
+    maybeJumpScene();
+  }, wait);
 }
 
 function effectiveIntervalSec() {
@@ -1192,6 +1322,13 @@ function armTimer() {
 
 async function tick() {
   if (state.page !== 'live') return;
+  if (state.sceneSwitching) return;
+  // Sealed lifecycle belongs to the scene whose board is already on screen.
+  // A just-selected next race must not inherit the previous race's seal.
+  if (Number(state.loadedScene) !== Number(state.scene)) {
+    if (!state.busy) await load(false, { light: true });
+    return;
+  }
   if (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED') {
     if (!state.checkpoints || !state.checkpoints.sealed) {
       await loadCheckpoints(state.loadSeq, state.scene);
@@ -1239,22 +1376,57 @@ async function pickNextActiveScene(current) {
   return other ? other.scene_num : null;
 }
 
-async function maybeJumpScene() {
+async function currentSceneConfirmedSealed(scene) {
+  if (Number(state.loadedScene) === Number(scene)
+      && (state.lifecycle === 'SEALED' || state.lifecycle === 'CLOSED')) {
+    return true;
+  }
+  let st = sceneStatusRow(scene);
+  if (!st) {
+    await refreshSceneStatus();
+    st = sceneStatusRow(scene);
+  }
+  return sceneIsSettled(st);
+}
+
+async function maybeJumpScene(opts) {
+  opts = opts || {};
+  // A switch in progress may still jump after the new scene's own board is loaded.
+  if (state.sceneSwitching && !opts.afterLoad) return;
   if ($('replayMode') && $('replayMode').checked) return;
   if ($('nodeReplayMode') && $('nodeReplayMode').checked) return;
   const cur = state.scene;
   if (state.lastJumpedFrom === cur) return;
+  if (!(await currentSceneConfirmedSealed(cur))) return;
+  if (Number(state.scene) !== Number(cur)) return;
+  if (state.sceneSwitching && !opts.afterLoad) return;
+  if (Number(state.sealedHoldScene) === Number(cur)) {
+    const held = sceneStatusRow(cur);
+    if (!held || !held.sealed_at) await refreshSceneStatus();
+  }
+  if (manualSealedHoldActive(cur)) {
+    scheduleSealedHoldJump(cur);
+    return;
+  }
   const next = await pickNextActiveScene(cur);
   if (next == null || Number(next) === Number(cur)) return;
+  if (Number(state.scene) !== Number(cur)) return;
+  if (state.sceneSwitching && !opts.afterLoad) return;
+  const token = beginSceneSwitch();
+  clearSealedHold();
   state.lastJumpedFrom = cur;
   state.scene = next;
   state.rankCurveHorses = null;
   clearLiveSceneView();
   setQs({ scene: next });
   showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
-  await refreshSceneStatus();
-  await load(true);
-  armTimer();
+  try {
+    await refreshSceneStatus();
+    await load(true);
+  } finally {
+    endSceneSwitch(token);
+    armTimer();
+  }
 }
 
 function drawCurve(canvasId, legendId, series, scrubIndex) {
@@ -2141,7 +2313,7 @@ async function load(live, opts) {
       if (state.curve && state.curve.points && state.curve.points.length) {
         $('replayScrub').disabled = !$('replayMode').checked;
       }
-      await maybeJumpScene();
+      await maybeJumpScene({ afterLoad: true });
     } else {
       state.lastJumpedFrom = null;
     }
@@ -2169,6 +2341,8 @@ async function load(live, opts) {
 
 function render(data) {
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
+  if (data.scene_num != null) state.loadedScene = Number(data.scene_num);
+  else state.loadedScene = Number(state.scene);
   state.lifecycle = data.lifecycle || null;
   state.suggestedSec = data.suggested_refresh_sec != null
     ? data.suggested_refresh_sec : state.suggestedSec;
@@ -2638,6 +2812,49 @@ function top6LiveRows(board) {
     .slice(0, 6);
 }
 
+function statsPicksApiUrl(board) {
+  const scene = state.statsScene == null ? 1 : state.statsScene;
+  return location.origin + '/api/v1/picks?board=' + encodeURIComponent(board)
+    + '&scene=' + encodeURIComponent(scene);
+}
+
+function copyTextFallback(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.left = '-9999px';
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  document.body.removeChild(area);
+  return ok;
+}
+
+async function copyStatsPicksApi(btn) {
+  const board = btn.getAttribute('data-copy-board');
+  if (!board) return;
+  const url = statsPicksApiUrl(board);
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(url);
+      ok = true;
+    }
+  } catch (e) {
+    ok = false;
+  }
+  if (!ok) ok = copyTextFallback(url);
+  const old = btn.getAttribute('data-label') || '複製';
+  btn.textContent = ok ? '已複製' : '複製失敗';
+  btn.classList.toggle('copied', ok);
+  setTimeout(() => {
+    btn.textContent = old;
+    btn.classList.remove('copied');
+  }, 1200);
+}
+
 function renderStatsOverview() {
   const box = $('statsOverview');
   const data = state.statsPayload;
@@ -2669,6 +2886,8 @@ function renderStatsOverview() {
       });
       html += '</div>';
     }
+    html += '<button type="button" class="stats-overview-copy" data-copy-board="'
+      + spec.id + '" data-label="複製">複製</button>';
     html += '</div>';
   });
   html += '</div>';
@@ -2854,6 +3073,11 @@ async function loadStatsScene(refreshReturns) {
     renderStatsBoard();
   } catch (e) {
     if (!statsSelectionMatches(dateId, scene, seq)) return;
+    const kept = state.statsPayload
+      && Number(state.statsPayload.scene_num) === Number(scene)
+      && (dateId == null || state.statsPayload.date_id == null
+        || Number(state.statsPayload.date_id) === Number(dateId));
+    if (kept) return;
     if ($('statsOverview')) $('statsOverview').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('statsBoard')) $('statsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
   }
@@ -3037,6 +3261,27 @@ def request_date_id(state: "AppState", explicit: int | None) -> int | None:
     if explicit is not None:
         return explicit
     return live_meeting_date_id(state)
+
+
+def picks_payload(
+    app: "AppState",
+    *,
+    scene: int,
+    board: str,
+) -> dict[str, Any]:
+    """Top overview horses for one stats board on the latest race day."""
+    if board not in PICK_BOARD_IDS:
+        raise ValueError("unknown board")
+    stats = stats_payload(app, scene=scene, date_id=None)
+    horses = overview_pick_horses((stats.get("boards") or {}).get(board))
+    return {
+        "api_version": API_VERSION,
+        "board": board,
+        "scene": scene,
+        "date_id": stats.get("date_id"),
+        "sealed": bool(stats.get("sealed")),
+        "horses": horses,
+    }
 
 
 def leaderboard_payload(
@@ -3281,6 +3526,7 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
                     "race_state": "unknown",
                     "sealed": False,
                     "sealed_zh": None,
+                    "sealed_at": None,
                     "snapshot_count": 0,
                     "date_id": date_id,
                 }
@@ -3294,6 +3540,10 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
         if rs == "open" and life in {None, "SKIP"} and len(snaps) < 2:
             rs = "unknown"
         sealed = rs == "sealed" or life == "SEALED"
+        sealed_at = None
+        if sealed or life == "CLOSED" or rs == "finished":
+            mark = first_sealed_snapshot(snaps)
+            sealed_at = mark.fetched_at if mark is not None else snaps[-1].fetched_at
         rows.append(
             {
                 "scene_num": n,
@@ -3301,6 +3551,7 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
                 "race_state": rs,
                 "sealed": sealed,
                 "sealed_zh": "封盤" if sealed else None,
+                "sealed_at": sealed_at,
                 "snapshot_count": len(snaps),
                 "scene_status": snaps[-1].scene_status,
                 "date_id": date_id if date_id is not None else snaps[-1].date_id,
@@ -3920,6 +4171,18 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         ),
                     )
                     return
+                if path == "/api/v1/picks":
+                    board = (qs.get("board") or [""])[0]
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        return
+                    if board not in PICK_BOARD_IDS:
+                        self._json(400, {"error": "invalid board", "api_version": API_VERSION})
+                        return
+                    self._json(200, picks_payload(state, scene=scene, board=board))
+                    return
                 if path == "/api/v1/replay":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -4132,7 +4395,11 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 except (TypeError, ValueError):
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
-                self._json(200, stats_payload(state, scene=scene, date_id=date_id))
+                try:
+                    self._json(200, stats_payload(state, scene=scene, date_id=date_id))
+                except Exception:  # noqa: BLE001
+                    log.exception("stats request failed scene=%s date_id=%s", scene, date_id)
+                    self._json(500, {"error": "stats unavailable"})
                 return
             if path == "/api/ops":
                 try:

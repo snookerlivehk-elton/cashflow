@@ -177,6 +177,8 @@ def test_live_scene2_checkpoint_uses_current_meeting_twelve_horses(tmp_path):
         assert by_num[4]["race_state"] == "open"
         assert by_num[1]["sealed"] is True
         assert by_num[1]["sealed_zh"] == "封盤"
+        assert by_num[1]["sealed_at"] == "2026-12-23T18:50:01+08:00"
+        assert by_num[4]["sealed_at"] is None
         assert "密封" not in json.dumps(scenes, ensure_ascii=False)
 
         conn.request("GET", "/api/curves?scene=2")
