@@ -15,6 +15,7 @@ from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .curves import DEFAULT_LATE_WINDOW_SEC
 from .hypothetical_returns import (
     ensure_meeting_results,
+    missing_runners,
     race_is_stored_settled,
     race_result_ready,
     settle_and_store_checkpoint_meeting,
@@ -23,6 +24,7 @@ from .hypothetical_returns import (
 from .result_store import ResultStore
 from .return_store import ReturnStore
 from .seal import resolve_seal
+from .scoring_version import is_current_version
 from .store import JsonlSnapshotStore
 
 log = logging.getLogger(__name__)
@@ -32,7 +34,13 @@ FINALIZE_INTERVAL_SEC = 15 * 60
 
 def _all_settled(races: Any, scenes: list[int]) -> bool:
     races = races if isinstance(races, dict) else {}
-    return all(race_is_stored_settled(races.get(str(scene))) for scene in scenes)
+    for scene in scenes:
+        record = races.get(str(scene))
+        if not race_is_stored_settled(record):
+            return False
+        if is_current_version(record) and "odds_win" not in record:
+            return False
+    return True
 
 
 def day_is_finalized(
@@ -42,7 +50,10 @@ def day_is_finalized(
     date_id: int,
     scenes: list[int],
 ) -> bool:
-    official = (results.load(date_id) or {}).get("races") or {}
+    meeting = results.load(date_id) or {}
+    official = meeting.get("races") or {}
+    if meeting.get("venue_zh") and missing_runners(meeting):
+        return False
     if not all(race_result_ready(official.get(str(scene))) for scene in scenes):
         return False
     if not _all_settled((returns.load(date_id) or {}).get("races"), scenes):
@@ -79,7 +90,7 @@ def finalize_day(
     every = len(store.scenes_for(date_id))
     if day_is_finalized(results, returns, checkpoint_returns, date_id, scenes):
         return len(scenes) == every
-    meeting = ensure_meeting_results(store, results, date_id, fetch=fetch)
+    meeting = ensure_meeting_results(store, results, date_id, fetch=fetch, runners=True)
     # Stored results can confirm an older recording that stopped early.
     scenes = sealed_scenes()
     for scene in scenes:

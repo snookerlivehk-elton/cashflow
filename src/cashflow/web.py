@@ -358,6 +358,8 @@ PAGE_HTML = """<!DOCTYPE html>
   .returns-tools select { min-width: 8rem; }
   .returns-tools label.returns-check { flex-direction: row; align-items: center; gap: 0.35rem; align-self: center; }
   .returns-tools .returns-check input { width: auto; margin: 0; }
+  tr.returns-baseline td { border-top: 2px solid var(--line, #888); font-weight: 600; }
+  .incomplete-note { color: var(--warn); }
   .returns-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
@@ -657,6 +659,7 @@ PAGE_HTML = """<!DOCTYPE html>
           <input type="date" id="histReturnsTo"/>
         </label>
         <label class="returns-check"><input type="checkbox" id="histReturnsCurrentOnly"/> 只看目前計分版本</label>
+        <label class="returns-check"><input type="checkbox" id="histReturnsExcludeIncomplete"/> 排除資料不完整</label>
       </div>
       <div class="meta" id="histReturnsMeta"></div>
       <div id="histReturnsBoard"><p class="empty">載入模擬投注回報…</p></div>
@@ -780,6 +783,7 @@ PAGE_HTML = """<!DOCTYPE html>
           </select>
         </label>
         <label class="returns-check"><input type="checkbox" id="statsReturnsCurrentOnly"/> 只看目前計分版本</label>
+        <label class="returns-check"><input type="checkbox" id="statsReturnsExcludeIncomplete"/> 排除資料不完整</label>
       </div>
       <div class="meta" id="statsReturnsMeta"></div>
       <div id="statsReturnsBoard"><p class="empty">載入模擬投注回報…</p></div>
@@ -1189,8 +1193,14 @@ async function boot() {
   if ($('statsReturnsCheckpoint')) {
     $('statsReturnsCheckpoint').addEventListener('change', () => loadStatsReturns());
   }
+  if ($('histReturnsExcludeIncomplete')) {
+    $('histReturnsExcludeIncomplete').addEventListener('change', () => loadHypotheticalReturns());
+  }
   if ($('histReturnsCurrentOnly')) {
     $('histReturnsCurrentOnly').addEventListener('change', () => loadHypotheticalReturns());
+  }
+  if ($('statsReturnsExcludeIncomplete')) {
+    $('statsReturnsExcludeIncomplete').addEventListener('change', () => loadStatsReturns());
   }
   if ($('statsReturnsCurrentOnly')) {
     $('statsReturnsCurrentOnly').addEventListener('change', () => loadStatsReturns());
@@ -2301,7 +2311,47 @@ function staleSampleZh(frame) {
   return '快照落後 ' + Math.round(Number(frame.lag_sec)) + ' 秒';
 }
 
+function returnsTableHtml(data) {
+  const metric = data.hit_metric || {};
+  const unit = metric.unit_zh || '場';
+  const diff = (v) => v == null ? '—' : ((v > 0 ? '+' : '') + (v * 100).toFixed(1) + ' 點');
+  const line = (row, base) => '<tr' + (base ? ' class="returns-baseline"' : '') + '><td>'
+    + (row.board_zh || row.board) + '</td>'
+    + '<td class="mono">' + fmtRate(row.hit_rate) + '</td>'
+    + '<td class="mono">' + (row.hit_sample ? row.hit_count + '/' + row.hit_sample + ' ' + unit : '—') + '</td>'
+    + '<td class="mono">' + (base ? '—' : fmtRate(row.baseline_hit_rate)) + '</td>'
+    + '<td class="mono">' + (base ? '—' : diff(row.vs_baseline)) + '</td>'
+    + '<td class="mono">' + fmtMoney(row.net) + '</td>'
+    + '<td class="mono">' + fmtRate(row.return_rate) + '</td>'
+    + '<td class="mono">' + (row.n_races ?? '—') + '</td>'
+    + '<td class="mono">' + fmtMoney(row.cost) + '</td>'
+    + '<td class="mono">' + fmtMoney(row.payout) + '</td>'
+    + '<td class="mono">' + (row.hits ?? '—') + '</td>'
+    + '<td class="mono">' + (row.refunds || 0) + '</td>'
+    + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
+  let html = '<table><thead><tr><th>榜</th><th>' + (metric.label_zh || '命中率') + '</th>'
+    + '<th>樣本</th><th>同場基準</th><th>較基準</th>'
+    + '<th>累計回報</th><th>累計回報率</th><th>場次</th><th>成本</th><th>派彩</th>'
+    + '<th>中獎注數</th><th>退回注數</th><th>有效場次</th></tr></thead><tbody>';
+  (data.rows || []).forEach((row) => { html += line(row, false); });
+  if (data.baseline) html += line(data.baseline, true);
+  return html + '</tbody></table>';
+}
+
+function incompleteHtml(data) {
+  const rows = data.incomplete || [];
+  if (!rows.length) return '';
+  const list = rows.map((r) => '日 ' + raceDayLabel(r.date_id) + ' 第 ' + r.scene_num + ' 場（'
+    + r.mismatched + '/' + r.checked + ' 匹賠率不符）').join('、');
+  return '<p class="hint incomplete-note">' + (data.exclude_incomplete ? '已排除資料不完整：' : '資料不完整：')
+    + list + '。封盤獨贏賠率與官方最終賠率不符。</p>';
+}
+
 function legacyScoringHtml(data) {
+  return incompleteHtml(data) + legacyOnlyHtml(data);
+}
+
+function legacyOnlyHtml(data) {
   const rows = data.legacy_scoring || [];
   if (!rows.length) return '';
   if (data.current_only) {
@@ -2611,22 +2661,7 @@ function renderHypotheticalReturns(data) {
   if (!rows.length) {
     board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
   } else {
-    let html = '<table><thead><tr>'
-      + '<th>榜</th><th>累計回報</th><th>累計回報率</th>'
-      + '<th>場次</th><th>成本</th><th>派彩</th>'
-      + '<th>中獎注數</th><th>有效場次</th></tr></thead><tbody>';
-    rows.forEach((row) => {
-      html += '<tr><td>' + (row.board_zh || row.board) + '</td>'
-        + '<td class="mono">' + fmtMoney(row.net) + '</td>'
-        + '<td class="mono">' + fmtRate(row.return_rate) + '</td>'
-        + '<td class="mono">' + (row.n_races ?? '—') + '</td>'
-        + '<td class="mono">' + fmtMoney(row.cost) + '</td>'
-        + '<td class="mono">' + fmtMoney(row.payout) + '</td>'
-        + '<td class="mono">' + (row.hits ?? '—') + '</td>'
-        + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
-    });
-    html += '</tbody></table>';
-    board.innerHTML = '<div class="returns-scroll">' + html + '</div>';
+    board.innerHTML = '<div class="returns-scroll">' + returnsTableHtml(data) + '</div>';
   }
   const unsettled = data.unsettled || [];
   if (!unsettledBox) return;
@@ -2656,6 +2691,7 @@ async function loadHypotheticalReturns() {
     url += '&checkpoint=' + encodeURIComponent(state.histReturnsCheckpoint);
   }
   if ($('histReturnsCurrentOnly') && $('histReturnsCurrentOnly').checked) url += '&current_only=1';
+  if ($('histReturnsExcludeIncomplete') && $('histReturnsExcludeIncomplete').checked) url += '&exclude_incomplete=1';
   if ($('histReturnsBoard')) {
     $('histReturnsBoard').innerHTML = '<p class="empty">載入模擬投注回報…</p>';
   }
@@ -3128,22 +3164,7 @@ function renderStatsReturns(data) {
   if (!rows.length) {
     board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
   } else {
-    let html = '<table><thead><tr>'
-      + '<th>榜</th><th>累計回報</th><th>累計回報率</th>'
-      + '<th>場次</th><th>成本</th><th>派彩</th>'
-      + '<th>中獎注數</th><th>有效場次</th></tr></thead><tbody>';
-    rows.forEach((row) => {
-      html += '<tr><td>' + (row.board_zh || row.board) + '</td>'
-        + '<td class="mono">' + fmtMoney(row.net) + '</td>'
-        + '<td class="mono">' + fmtRate(row.return_rate) + '</td>'
-        + '<td class="mono">' + (row.n_races ?? '—') + '</td>'
-        + '<td class="mono">' + fmtMoney(row.cost) + '</td>'
-        + '<td class="mono">' + fmtMoney(row.payout) + '</td>'
-        + '<td class="mono">' + (row.hits ?? '—') + '</td>'
-        + '<td class="mono">' + (row.n_valid ?? '—') + '</td></tr>';
-    });
-    html += '</tbody></table>';
-    board.innerHTML = '<div class="returns-scroll">' + html + '</div>';
+    board.innerHTML = '<div class="returns-scroll">' + returnsTableHtml(data) + '</div>';
   }
   const unsettled = data.unsettled || [];
   if (!unsettledBox) return;
@@ -3180,6 +3201,7 @@ async function loadStatsReturns() {
     url += '&checkpoint=' + encodeURIComponent(checkpoint);
   }
   if ($('statsReturnsCurrentOnly') && $('statsReturnsCurrentOnly').checked) url += '&current_only=1';
+  if ($('statsReturnsExcludeIncomplete') && $('statsReturnsExcludeIncomplete').checked) url += '&exclude_incomplete=1';
   if ($('statsReturnsBoard')) {
     $('statsReturnsBoard').innerHTML = '<p class="empty">載入模擬投注回報…</p>';
   }
@@ -4662,10 +4684,12 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     checkpoints=state.checkpoints,
                     current_only=str((qs.get("current_only") or ["0"])[0]).strip().lower()
                     in {"1", "true", "yes", "on"},
+                    exclude_incomplete=str((qs.get("exclude_incomplete") or ["0"])[0]).strip().lower()
+                    in {"1", "true", "yes", "on"},
                 )
                 ids = {
                     row.get("date_id")
-                    for key in ("meetings", "unsettled")
+                    for key in ("meetings", "unsettled", "incomplete")
                     for row in returns_payload.get(key) or []
                     if row.get("date_id") is not None
                 }

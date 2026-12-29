@@ -22,7 +22,7 @@ from .lifecycle import (
     should_attribute,
 )
 from .models import OddsSnapshot, parse_fetched_at
-from .ranking import SHORTEN_EPS, combined_amount
+from .ranking import SHORTEN_EPS, combined_amount, present_horses
 from .sampling import LATE_BUCKET_SEC, SamplePoint, sample_grid
 from .seal import attribution_lifecycle, effective_lifecycle, sealed_view, through_seal
 
@@ -300,8 +300,9 @@ def build_anomaly_boards(
 
     last = snaps[-1] if snaps else None
     ranked = []
+    present = present_horses(last)
     for horse, evs in events.items():
-        if not evs:
+        if not evs or (present is not None and horse not in present):
             continue
         large_evs = [e for e in evs if e["large_inflow"]]
         last_large = large_evs[-1] if large_evs else None
