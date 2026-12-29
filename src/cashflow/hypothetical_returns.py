@@ -29,6 +29,7 @@ from .anomalies import build_anomaly_boards
 from .consensus import consensus_from_boards
 from .checkpoint_stats import (
     CHECKPOINT_LABELS,
+    FROZEN_RETURN_ZH,
     checkpoint_return_zh,
     label_zh,
     normalize_checkpoint_label,
@@ -158,6 +159,7 @@ CHECKPOINT_BOARD_DEFS = (
 HINT_ZH = (
     "模擬投注回報只列歷史結果，不寫進即時排行。"
     "每一列是一個排行榜。落注名單用該場封盤時凍結的排名。"
+    "封盤（最後一幀）的區間資金指數用封盤前最後一對有變動的快照；封盤（前1分鐘）用 T-1 至封盤的區間。"
     "正分才入選的榜只取正分馬。"
     "獨贏、位置：頭兩位各 $10。連贏、位置Q：頭三位兩兩組合，每注 $10。"
     "不足則按實際注數。派彩用馬會官方 WIN、PLACE、QUINELLA、QUINELLA PLACE，"
@@ -1505,7 +1507,8 @@ def evaluate_checkpoint_returns(
             "正分才入選的榜只取正分馬。"
             "獨贏、位置：頭兩位各 $10。連贏、位置Q：頭三位兩兩組合，每注 $10。"
             "派彩用馬會官方金額。未封盤或節點尚未固定的場次標成未結算。"
-            "檢查點回報另外保存，不會覆寫封盤回報。"
+            "封盤（前1分鐘）的區間資金指數用 T-1 至封盤的區間。"
+            "檢查點回報另外保存，不會覆寫封盤（最後一幀）回報。"
             + HIT_HINT_ZH
         ),
         "pick_rule_zh": f"{node_zh} 檢查點排名；獨贏／位置頭兩位；連贏／位置Q頭三位組合",
@@ -1687,9 +1690,9 @@ def evaluate_hypothetical_returns(
         "pick_rule_zh": "封盤凍結排名；獨贏／位置頭兩位；連贏／位置Q頭三位組合",
         "source": "stored_returns",
         "checkpoint": None,
-        "checkpoint_zh": "封盤",
+        "checkpoint_zh": FROZEN_RETURN_ZH,
         "checkpoints": [
-            {"id": "", "label_zh": "封盤"},
+            {"id": "", "label_zh": FROZEN_RETURN_ZH},
             *[{"id": item, "label_zh": checkpoint_return_zh(item)} for item in CHECKPOINT_LABELS],
         ],
     }

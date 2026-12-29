@@ -206,6 +206,7 @@ def _overview_horses(stats: dict, board: str) -> list[int]:
         row
         for row in ((stats.get("boards") or {}).get(board) or {}).get("rows") or []
         if row.get("live_rank") is not None and 1 <= int(row["live_rank"]) <= 6
+        and (board != "odds_shorten" or float(row.get("live_score") or 0) > 0)
     ]
     rows.sort(key=lambda row: int(row["live_rank"]))
     return [int(row["horse"]) for row in rows[:6]]

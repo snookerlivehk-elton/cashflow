@@ -53,10 +53,15 @@ LARGE_INFLOW_MULTIPLE = 4.0
 # only when the scene has not yet shown the 30-minute flag.
 SPARSE_GAP_SPLIT_SEC = 210.0
 
+BURST_THRESHOLDS_ZH = (
+    "每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；"
+    "T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。"
+)
 COUNT_HINT_ZH = (
     "由基準幀到現在（直至封盤），按突發流入指數排名。"
-    "突發指一個固定時間格內該馬 ΔWIN+ΔPLA 達到按格子長度縮放後的金額門檻。"
-    "同一段金額超過該門檻 4 倍，另記大額流入。"
+    "突發指一個固定時間格內該馬 ΔWIN+ΔPLA 達到該時段的金額門檻。"
+    + BURST_THRESHOLDS_ZH
+    + "同一段金額超過該門檻 4 倍，另記大額流入。"
     "門檻是絕對金額，不是該馬自己基數的比例。此榜不是累積金額排名。"
 )
 LIVE_HINT_ZH = (
