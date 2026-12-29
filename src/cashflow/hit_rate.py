@@ -10,7 +10,7 @@ from .ranking import horse_sort_key
 from .sampling import PLACEHOLDER_ODDS
 
 BASELINE_ID = "odds_baseline"
-BASELINE_ZH = "最短獨贏賠率基準"
+BASELINE_ZH = "最熱獨贏賠率基準"
 INCOMPLETE_ZH = "資料不完整"
 ODDS_MATCH_EPS = 0.05
 
