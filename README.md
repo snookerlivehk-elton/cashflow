@@ -1,6 +1,6 @@
 # cashflow — 臨場節點資金排名 (MVP)
 
-Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The live board ranks the full field by the change from that scene’s previous snapshot to the latest one (**ΔWIN + ΔPLA**). After 封盤 it keeps the last interval before 封盤 and does not sum later frames. Checkpoint nodes **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤** remain for replay. Cumulative amount is reference only. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
+Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The live board ranks the full field by the latest interval whose WIN pool, PLA pool, or odds changed (**ΔWIN + ΔPLA**). If a newer snapshot repeats the same pools and odds, the previous ranking stays. After 封盤 it keeps the last changed interval at or before 封盤 and does not sum later frames. Checkpoint nodes **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤** remain for replay. Cumulative amount is reference only. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
 
 > Estimates only — not official per-horse investment.
 
