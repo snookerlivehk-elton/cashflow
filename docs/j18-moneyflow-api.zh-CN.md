@@ -42,7 +42,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 | GET | `/api/v1/checkpoints?scene=&label=&date_id=` | T-30…封盤全场区间 ΔWIN/ΔPLA 与该区间排名；累计金额仅参考；`label` 可筛单帧 |
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
 | GET | `/api/v1/replay?scene=&label=&date_id=` | 按检查点节点回放该区间排名（`label=T-5` 或 `SEALED`，界面显示「封盤」） |
-| GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入次数榜 + 大额流入 + 最新一段异常（原始快照；按相邻帧 ΔWIN+ΔPLA 金额门槛，门槛随更新间距缩放；超过该门槛 4 倍另记大额。不是累计金额，也不是该马自身基数的比例） |
+| GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入次数榜 + 大额流入 + 最新一段异常（原始快照；按相邻帧 ΔWIN+ΔPLA 金额门槛，门槛随更新间距缩放；超过该门槛 4 倍另记大额。不是累计金额，也不是该马自身基数的比例）。`count_board` 仍按突发次数排序；每行另给 `favorite`（本场当前最短独赢赔率，并列全标）与 `cum_rank`（本场第一帧到现在或封盘的 ΔWIN+ΔPLA 名次，前四为 `cum_top4`） |
 
 ## 响应示例
 
