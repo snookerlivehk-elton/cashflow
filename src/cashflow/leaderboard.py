@@ -218,30 +218,27 @@ def live_interval_pair(
 ) -> tuple[OddsSnapshot, OddsSnapshot] | None:
     """One adjacent pair for the live board.
 
-    Before 封盤: previous snapshot → latest snapshot.
-    After 封盤: the last changed interval at or before the first sealed
-    snapshot. Seal is confirmed only after stagnant frames, so the pair
-    that first carries lifecycle SEALED is usually a zero confirmation
-    step; the live result stays on the last interval before that.
-    Never sums later confirmation frames.
+    Uses the latest interval whose WIN pool, PLA pool, or WIN/PLA odds
+    changed. A newer frame with the same pools and odds does not replace
+    that pair, so the ranking stays on the last interval that moved.
+    After 封盤, the search stops at the first sealed snapshot. Seal is
+    confirmed only after stagnant frames, so later confirmation frames
+    are not used. Returns None when no interval has changed yet.
     """
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
     if len(snaps) < 2:
         return None
     sealed = looks_sealed(snaps) or snaps[-1].lifecycle in {"SEALED", "CLOSED"}
-    if not sealed:
-        return snaps[-2], snaps[-1]
-
     end_i = len(snaps) - 1
-    for i, snap in enumerate(snaps):
-        if snap.lifecycle in {"SEALED", "CLOSED"}:
-            end_i = i
-            break
+    if sealed:
+        for i, snap in enumerate(snaps):
+            if snap.lifecycle in {"SEALED", "CLOSED"}:
+                end_i = i
+                break
     for i in range(end_i, 0, -1):
         if _snapshot_pair_changed(snaps[i - 1], snaps[i]):
             return snaps[i - 1], snaps[i]
-    start = max(end_i - 1, 0)
-    return snaps[start], snaps[end_i]
+    return None
 
 
 def build_live_leaderboard(

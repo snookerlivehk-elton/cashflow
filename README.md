@@ -1,6 +1,6 @@
 # cashflow — 臨場節點資金排名 (MVP)
 
-Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The live board ranks the full field by the change from that scene’s previous snapshot to the latest one (**ΔWIN + ΔPLA**). After 封盤 it keeps the last interval before 封盤 and does not sum later frames. Checkpoint nodes **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤** remain for replay. Cumulative amount is reference only. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
+Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The live board ranks the full field by the latest interval whose WIN pool, PLA pool, or odds changed (**ΔWIN + ΔPLA**). If a newer snapshot repeats the same pools and odds, the previous ranking stays. After 封盤 it keeps the last changed interval at or before 封盤 and does not sum later frames. Checkpoint nodes **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤** remain for replay. Cumulative amount is reference only. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
 
 > Estimates only — not official per-horse investment.
 
@@ -48,7 +48,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Off-day**: 休市 banner and auto Live **off** when `meeting_active` is false. `running_status=0` alone is not enough to sleep — if j18 already publishes WIN/PLA odds + pool for the current `date_id` (and the last race has not finished), the meeting is treated as active.  
 **Sealed:** UI shows 「已開賽／已封盤」 and **auto-jumps** to the next open/臨場 race via the scene strip.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.  
-Live board copy: **區間資金指數** is the latest adjacent snapshot’s ΔWIN+ΔPLA; **檢查點區間資金／排名** is each T-N / 封盤 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
+Live board copy: **區間資金指數** is the ΔWIN+ΔPLA of the latest adjacent snapshot interval that changed; **檢查點區間資金／排名** is each T-N / 封盤 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
