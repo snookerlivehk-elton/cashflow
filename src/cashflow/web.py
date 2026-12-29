@@ -3073,6 +3073,11 @@ async function loadStatsScene(refreshReturns) {
     renderStatsBoard();
   } catch (e) {
     if (!statsSelectionMatches(dateId, scene, seq)) return;
+    const kept = state.statsPayload
+      && Number(state.statsPayload.scene_num) === Number(scene)
+      && (dateId == null || state.statsPayload.date_id == null
+        || Number(state.statsPayload.date_id) === Number(dateId));
+    if (kept) return;
     if ($('statsOverview')) $('statsOverview').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('statsBoard')) $('statsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
   }
@@ -4390,7 +4395,11 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 except (TypeError, ValueError):
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
-                self._json(200, stats_payload(state, scene=scene, date_id=date_id))
+                try:
+                    self._json(200, stats_payload(state, scene=scene, date_id=date_id))
+                except Exception:  # noqa: BLE001
+                    log.exception("stats request failed scene=%s date_id=%s", scene, date_id)
+                    self._json(500, {"error": "stats unavailable"})
                 return
             if path == "/api/ops":
                 try:
