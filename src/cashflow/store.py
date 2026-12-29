@@ -27,6 +27,7 @@ class JsonlSnapshotStore:
         self._lock = threading.RLock()
         self._by_scene: dict[int, list[OddsSnapshot]] = defaultdict(list)
         self._date_ids: set[int] = set()
+        self._latest_by_date: dict[int, OddsSnapshot] = {}
         self._offset = 0
         self._ino: int | None = None
         self._mtime_ns: int | None = None
@@ -79,6 +80,12 @@ class JsonlSnapshotStore:
                 return None
             return max(self._date_ids)
 
+    def latest_for_date(self, date_id: int) -> OddsSnapshot | None:
+        """Newest stored snapshot of one meeting."""
+        with self._lock:
+            self._refresh_index()
+            return self._latest_by_date.get(int(date_id))
+
     def count(self) -> int:
         with self._lock:
             self._refresh_index()
@@ -87,7 +94,11 @@ class JsonlSnapshotStore:
     def _ingest(self, snap: OddsSnapshot) -> None:
         self._by_scene[int(snap.scene_num)].append(snap)
         if snap.date_id is not None:
-            self._date_ids.add(int(snap.date_id))
+            did = int(snap.date_id)
+            self._date_ids.add(did)
+            prev = self._latest_by_date.get(did)
+            if prev is None or str(snap.fetched_at) >= str(prev.fetched_at):
+                self._latest_by_date[did] = snap
 
     def _remember_stat(self) -> None:
         if not self.path.exists():
@@ -103,6 +114,7 @@ class JsonlSnapshotStore:
     def _reset_index(self) -> None:
         self._by_scene = defaultdict(list)
         self._date_ids = set()
+        self._latest_by_date = {}
         self._offset = 0
 
     def _refresh_index(self) -> None:

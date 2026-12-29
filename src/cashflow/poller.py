@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
@@ -19,6 +19,7 @@ from .lifecycle import (
     cadence_for_minutes_to_post,
     cadence_seconds,
     classify_lifecycle,
+    estimate_minutes_from_time_bar,
     next_stagnant_frames,
     should_attribute,
     should_poll_odds,
@@ -48,6 +49,8 @@ class SceneRuntime:
     last_pool_win: float | None = None
     last_poll_at: float = 0.0
     lifecycle: str = Lifecycle.SKIP.value
+    time_bar: dict[str, int] = field(default_factory=dict)
+    polled: bool = False
 
 
 @dataclass
@@ -95,6 +98,11 @@ class Poller:
         self.schedule: dict[int, datetime] = {}
         self.last_running_time: int | None = None
         self._bootstrapped_date_id: int | None = None
+        self.scene_count: int | None = None
+        self.race_date: str | None = None
+        self.first_running_time: int | None = None
+        self._rank_scenes: set[int] = set()
+        self._rank_posts: dict[int, datetime] = {}
 
     def _init_runtime(self, *, stagger: bool) -> None:
         now = self.clock()
@@ -119,6 +127,11 @@ class Poller:
         log.info("date_id changed %s → %s; resetting scene runtime", self.date_id, date_id)
         self.date_id = date_id
         self.schedule = {}
+        self.scene_count = None
+        self.race_date = None
+        self.first_running_time = None
+        self._rank_scenes = set()
+        self._rank_posts = {}
         self._init_runtime(stagger=True)
         self._apply_retention()
 
@@ -165,8 +178,57 @@ class Poller:
             self.ops.record("helper_fail", str(exc))
             self.schedule = {}
 
-    def minutes_to_post(self, scene_num: int, *, now: datetime | None = None) -> float | None:
+    def _remember_meeting(self, timely: dict[str, Any]) -> None:
+        """Keep the meeting's race count, date and first/last post times."""
+        try:
+            count = int(timely.get("scene_count"))
+        except (TypeError, ValueError):
+            count = 0
+        if count > 0:
+            self.scene_count = count
+        raw_date = timely.get("date_val")
+        if raw_date:
+            try:
+                self.race_date = date.fromisoformat(
+                    str(raw_date).strip().replace("/", "-")[:10]
+                ).isoformat()
+            except ValueError:
+                pass
+        first = timely.get("first_running_time")
+        if isinstance(first, int) and first > 0:
+            self.first_running_time = first
+
+    def meeting_scenes(self) -> set[int] | None:
+        """Scenes that exist for this meeting, or None while unknown."""
+        if self.scene_count:
+            return set(range(1, self.scene_count + 1))
+        known = set(self.schedule) | self._rank_scenes
+        return known or None
+
+    def _meeting_runtime(self) -> list[tuple[int, SceneRuntime]]:
+        scenes = self.meeting_scenes()
+        return [
+            (n, rt)
+            for n, rt in self.runtime.items()
+            if scenes is None or n in scenes
+        ]
+
+    def _post_time(self, scene_num: int) -> datetime | None:
         post = self.schedule.get(scene_num)
+        if post is None:
+            post = self._rank_posts.get(scene_num)
+        if post is not None:
+            return post
+        first = self.first_running_time
+        last = self.last_running_time
+        if scene_num == 1 and first:
+            return datetime.fromtimestamp(first, tz=HKT)
+        if self.scene_count and scene_num == self.scene_count and isinstance(last, int) and last > 0:
+            return datetime.fromtimestamp(last, tz=HKT)
+        return None
+
+    def minutes_to_post(self, scene_num: int, *, now: datetime | None = None) -> float | None:
+        post = self._post_time(scene_num)
         if post is None:
             return None
         wall = now or self.wall_clock()
@@ -174,23 +236,71 @@ class Poller:
             wall = wall.replace(tzinfo=HKT)
         return (post - wall).total_seconds() / 60.0
 
+    def _cadence_minutes(self, scene_num: int) -> float | None:
+        """Minutes to post for cadence, falling back to the first race's post."""
+        mins = self.minutes_to_post(scene_num)
+        if mins is not None or not self.first_running_time:
+            return mins
+        first = datetime.fromtimestamp(self.first_running_time, tz=HKT)
+        lower = (first - self._wall_now()).total_seconds() / 60.0
+        # Later races post after the first one, so this bound never slows them.
+        return lower if lower > 30 else None
+
+    def _remember_rank(self, scene_num: int, rank: dict[str, Any]) -> None:
+        rank_date = rank.get("date_id")
+        if rank_date is not None and self.date_id is not None:
+            try:
+                if int(rank_date) != self.date_id:
+                    return
+            except (TypeError, ValueError):
+                return
+        scenes = rank.get("meeting_scenes") or []
+        if scene_num in scenes:
+            self._rank_scenes = set(scenes)
+        stamp = rank.get("post_time")
+        if not stamp or stamp <= 0 or scene_num in self.schedule:
+            return
+        try:
+            post = datetime.fromtimestamp(stamp, tz=HKT)
+        except (OverflowError, OSError, ValueError):
+            return
+        if self.race_date and post.date().isoformat() != self.race_date:
+            return
+        first, last = self.first_running_time, self.last_running_time
+        if first and stamp < first - 3600:
+            return
+        if isinstance(last, int) and last > 0 and stamp > last + 3600:
+            return
+        self._rank_posts[scene_num] = post
+
+    def _scene_idle(self, scene_num: int, rt: SceneRuntime, life: Lifecycle) -> bool:
+        """A SKIP scene with no post time, or one already seen as SKIP."""
+        if life != Lifecycle.SKIP:
+            return False
+        return rt.polled or self._cadence_minutes(scene_num) is None
+
     def next_sleep_seconds(self) -> float:
         """How long the outer loop should wait before the next poll_once."""
         if not self.meeting_active:
             return float(self.config.off_meeting_sleep_sec)
 
         hottest = float("inf")
-        for scene_num, rt in self.runtime.items():
+        idle = False
+        for scene_num, rt in self._meeting_runtime():
             try:
                 life = Lifecycle(rt.lifecycle)
             except ValueError:
                 life = Lifecycle.OPEN
             if life == Lifecycle.CLOSED:
                 continue
-            mins = self.minutes_to_post(scene_num)
-            cad = cadence_for_minutes_to_post(mins, lifecycle=life)
+            if self._scene_idle(scene_num, rt, life):
+                idle = True
+                continue
+            cad = self._scene_cadence(scene_num, life)
             hottest = min(hottest, cad)
         if hottest == float("inf"):
+            if idle:
+                return SPARSE_STAGGER_MIN_SEC
             return cadence_seconds(Lifecycle.OPEN)
         # Cap outer sleep so we still notice meeting / focus changes.
         # Never schedule the loop faster than the per-scene snapshot floor.
@@ -229,11 +339,17 @@ class Poller:
         *,
         time_bar: dict[str, int] | None = None,
     ) -> float:
-        cad = cadence_for_minutes_to_post(
-            self.minutes_to_post(scene_num),
-            lifecycle=life,
-            time_bar=time_bar,
-        )
+        mins = self._cadence_minutes(scene_num)
+        if time_bar is None and mins is None:
+            rt = self.runtime.get(scene_num)
+            time_bar = rt.time_bar if rt is not None else None
+        if mins is None and estimate_minutes_from_time_bar(time_bar) is None:
+            if life == Lifecycle.SKIP:
+                return SPARSE_STAGGER_MIN_SEC
+            if life == Lifecycle.OPEN and time_bar:
+                # time_bar has no T-30 flag yet: stay on the sparse schedule.
+                return SPARSE_STAGGER_MIN_SEC
+        cad = cadence_for_minutes_to_post(mins, lifecycle=life, time_bar=time_bar)
         floor = self._snapshot_floor_sec()
         if floor > 0 and life not in (Lifecycle.SEALED, Lifecycle.CLOSED):
             return max(cad, floor)
@@ -241,12 +357,12 @@ class Poller:
 
     def _dense_cadence_active(self) -> bool:
         """True when any open scene is on the ≤30 min (sub-2-min) cadence."""
-        for scene_num, rt in self.runtime.items():
+        for scene_num, rt in self._meeting_runtime():
             try:
                 life = Lifecycle(rt.lifecycle)
             except ValueError:
                 life = Lifecycle.OPEN
-            if life == Lifecycle.CLOSED:
+            if life == Lifecycle.CLOSED or self._scene_idle(scene_num, rt, life):
                 continue
             if self._scene_cadence(scene_num, life) < SPARSE_STAGGER_MIN_SEC:
                 return True
@@ -271,6 +387,7 @@ class Poller:
             date_id_i = None
         self._reset_for_date(date_id_i)
         self.last_running_time = timely.get("last_running_time")
+        self._remember_meeting(timely)
 
         focus = timely.get("focus_scene")
         self.focus_scene = focus if isinstance(focus, int) else None
@@ -321,7 +438,8 @@ class Poller:
         candidates_dense: list[tuple[int, float]] = []
         candidates_sparse: list[tuple[int, float]] = []
         now = self.clock()
-        for scene_num, rt in self.runtime.items():
+        meeting = dict(self._meeting_runtime())
+        for scene_num, rt in meeting.items():
             life = classify_lifecycle(
                 LifecycleInputs(
                     scene_num=scene_num,
@@ -344,6 +462,9 @@ class Poller:
 
             if life == Lifecycle.CLOSED:
                 continue
+            if life == Lifecycle.SKIP and self._cadence_minutes(scene_num) is not None:
+                # Unpolled or briefly unknown race: follow its post-time cadence.
+                life = Lifecycle.OPEN
 
             cad = self._scene_cadence(scene_num, life)
             if life == Lifecycle.SEALED:
@@ -373,7 +494,7 @@ class Poller:
                 candidates_dense.append(item)
 
         # Always include focus scene when running
-        if isinstance(focus, int) and focus in self.runtime:
+        if isinstance(focus, int) and focus in meeting:
             if focus not in [c[0] for c in candidates_dense + candidates_sparse]:
                 focus_life = Lifecycle.OPEN
                 try:
@@ -402,6 +523,9 @@ class Poller:
             candidates = candidates_dense + candidates_sparse
 
         for scene_num, _ in candidates:
+            known = self.meeting_scenes()
+            if known is not None and scene_num not in known:
+                continue
             snap = self._poll_scene(
                 scene_num,
                 focus_scene=focus if isinstance(focus, int) else None,
@@ -441,6 +565,7 @@ class Poller:
             date_id_i = None
         self._reset_for_date(date_id_i)
         self.last_running_time = timely.get("last_running_time")
+        self._remember_meeting(timely)
         if scene_num not in self.runtime:
             self.runtime[scene_num] = SceneRuntime(scene_num=scene_num)
         active, _reason = self._resolve_meeting_active(
@@ -494,10 +619,13 @@ class Poller:
             focus_i = int(focus) if focus is not None else None
         except (TypeError, ValueError):
             focus_i = None
-        if focus_i is not None and focus_i in self.runtime:
+        meeting = dict(self._meeting_runtime())
+        if focus_i is not None and focus_i in meeting:
             return focus_i
-        if 1 in self.runtime:
+        if 1 in meeting:
             return 1
+        if meeting:
+            return min(meeting)
         if self.config.scenes:
             return int(self.config.scenes[0])
         return 1
@@ -583,6 +711,9 @@ class Poller:
             rt.ever_at_post = True
 
         time_bar = rank.get("time_bar") or {}
+        self._remember_rank(scene_num, rank)
+        rt.time_bar = dict(time_bar)
+        rt.polled = True
         pre = classify_lifecycle(
             LifecycleInputs(
                 scene_num=scene_num,
