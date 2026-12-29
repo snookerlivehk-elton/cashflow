@@ -307,7 +307,7 @@ def test_hit_rate_is_absent_and_copy_says_places_are_required():
         ]
     )
     assert payload["hit_rate_available"] is False
-    assert "入圍率要有名次才能算" in payload["hit_rate_note_zh"]
+    assert "歷史命中率見" in payload["hit_rate_note_zh"]
     assert payload["is_reference"] is True
     assert payload["replaces_latest_interval_rank"] is False
     assert "密封" not in SHORTEN_HINT_ZH
@@ -446,7 +446,7 @@ def test_page_html_uses_traditional_index_names():
     assert "歷史位置追趕指數" in PAGE_HTML
     assert "赔率缩短" not in PAGE_HTML
     assert "位置钱追上来" not in PAGE_HTML
-    assert "入圍率要有名次才能算" in PAGE_HTML
+    assert "歷史命中率見" in PAGE_HTML
     assert "正分前6次數" in PAGE_HTML
     assert "基準" in PAGE_HTML
     assert "密封" not in PAGE_HTML

@@ -71,8 +71,11 @@ def label_zh(label: str) -> str:
 
 
 def checkpoint_return_zh(label: str) -> str:
-    """Returns selector label. 封盤 stays the original frozen-rank settlement."""
-    return "封盤節點" if label == SEALED_LABEL else label
+    """Returns selector label. The 封盤 node uses the T-1 to 封盤 interval."""
+    return "封盤（前1分鐘）" if label == SEALED_LABEL else label
+
+
+FROZEN_RETURN_ZH = "封盤（最後一幀）"
 
 
 def normalize_checkpoint_label(raw: str | None) -> str | None:
@@ -687,10 +690,13 @@ def overview_pick_horses(
 ) -> list[int | str]:
     """Horses shown on the stats overview row, left to right by live rank."""
     ranked: list[tuple[int, str]] = []
+    positive_only = (board or {}).get("id") == "odds_shorten"
     for row in (board or {}).get("rows") or []:
         rank = row.get("live_rank")
         horse = row.get("horse")
         if rank is None or horse is None:
+            continue
+        if positive_only and (_numeric(row.get("live_score")) or 0.0) <= 0:
             continue
         try:
             rank_n = int(rank)
