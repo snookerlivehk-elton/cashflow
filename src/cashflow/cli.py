@@ -237,7 +237,7 @@ def cmd_results(args: argparse.Namespace) -> int:
     rc = 0
     for date_id in date_ids:
         payload = settle_and_store_meeting(
-            store, results, returns, date_id, fetch=True, force_fetch=args.force
+            store, results, returns, date_id, fetch=True, force_fetch=args.force, runners=True
         )
         settled = sum(
             1

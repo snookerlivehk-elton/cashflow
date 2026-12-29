@@ -26,6 +26,7 @@ from .ranking import (
     PLA_SCORE_WEIGHT,
     field_horses_from_snapshots,
     horse_sort_key,
+    present_horses,
 )
 
 from .sampling import SampleGrid, sample_grid
@@ -136,11 +137,12 @@ def build_interval_rank_points(
     for horse in field:
         totals.setdefault(horse, 0)
 
+    odds_snap = snaps[end_i] if end_i >= 0 else (snaps[-1] if snaps else None)
+    present = present_horses(odds_snap)
     ranked = sorted(
-        totals.items(),
+        (item for item in totals.items() if present is None or item[0] in present),
         key=lambda item: (-int(item[1]), horse_sort_key(item[0])),
     )
-    odds_snap = snaps[end_i] if end_i >= 0 else (snaps[-1] if snaps else None)
     rows = []
     for i, (horse, points) in enumerate(ranked, start=1):
         odds_win = None

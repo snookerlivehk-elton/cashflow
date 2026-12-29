@@ -44,3 +44,8 @@ def seal_tail(snaps, *, lifecycle="SEALED"):
             )
         )
     return rows
+
+
+@pytest.fixture(autouse=True)
+def _no_live_race_pages(monkeypatch):
+    monkeypatch.setattr("cashflow.hypothetical_returns.fetch_race_runners", lambda *a, **k: [])
