@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from .attribution import attribute_pla_delta, attribute_win_delta
+from .attribution import attribute_pla_delta, attribute_win_side_delta
 from .combo_inflow import combo_delta, combo_ready
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount, score_horse
@@ -277,6 +277,7 @@ class _CumPoint:
     cum_combo: dict[str, float] = field(default_factory=dict)
     pool_combo: float = 0.0
     combo_used: bool = False
+    pool_win_side: float = 0.0
 
 
 def _label_for_offset(minutes: int) -> str:
@@ -360,6 +361,7 @@ def build_cumulative_series(
             cum_combo={},
             pool_combo=0.0,
             combo_used=False,
+            pool_win_side=snaps[0].pool_win_side,
         )
     ]
 
@@ -385,10 +387,11 @@ def build_cumulative_series(
                     cum_combo=dict(cum_combo),
                     pool_combo=pool_combo,
                     combo_used=combo_used,
+                    pool_win_side=t2.pool_win_side,
                 )
             )
             continue
-        d_win = attribute_win_delta(t1, t2)
+        d_win = attribute_win_side_delta(t1, t2)
         d_pla = attribute_pla_delta(t1, t2)
         flags: list[str] = []
         if d_win is not None:
@@ -432,6 +435,7 @@ def build_cumulative_series(
                 cum_combo=dict(cum_combo),
                 pool_combo=pool_combo,
                 combo_used=combo_used,
+                pool_win_side=t2.pool_win_side,
             )
         )
     return points
@@ -497,6 +501,7 @@ def sample_at(
                 cum_combo=cum_combo,
                 pool_combo=_lerp(left.pool_combo, right.pool_combo, w),
                 combo_used=left.combo_used or right.combo_used,
+                pool_win_side=_lerp(left.pool_win_side, right.pool_win_side, w),
             )
             return fused, "interpolate", 0.0, True
     if best_i < len(points) - 1:
@@ -524,6 +529,7 @@ def sample_at(
                 cum_combo=cum_combo,
                 pool_combo=_lerp(left.pool_combo, right.pool_combo, w),
                 combo_used=left.combo_used or right.combo_used,
+                pool_win_side=_lerp(left.pool_win_side, right.pool_win_side, w),
             )
             return fused, "interpolate", 0.0, True
 
@@ -642,14 +648,14 @@ def _rank_frame(
     interval_from: str = INTERVAL_START_LABEL,
 ) -> CheckpointFrame:
     """Rank THIS interval's money inflow. Cumulative amounts are reference only."""
-    interval_pool_win = sample.pool_win - prev.pool_win
+    interval_pool_win = sample.pool_win_side - prev.pool_win_side
     interval_pool_pla = sample.pool_pla - prev.pool_pla
     interval_pool_combo = sample.pool_combo - prev.pool_combo
     combo_used = bool(sample.combo_used or prev.combo_used)
     interval_pool = (
         interval_pool_win + PLA_SCORE_WEIGHT * interval_pool_pla + interval_pool_combo
     )
-    cum_pool_win = sample.pool_win - start_pool
+    cum_pool_win = sample.pool_win_side - start_pool
     cum_pool_pla = sample.pool_pla - start_pool_pla
     cum_pool = cum_pool_win + PLA_SCORE_WEIGHT * cum_pool_pla + sample.pool_combo
     duration = max(abs(offset_sec), 1.0)
@@ -837,7 +843,7 @@ def build_checkpoint_board(
     if len(series) < 1:
         return None
 
-    start_pool = series[0].pool_win
+    start_pool = series[0].pool_win_side
     start_pool_pla = series[0].pool_pla
     start_odds = dict(series[0].odds)
     late_start = series[0].t

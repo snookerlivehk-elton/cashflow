@@ -90,4 +90,4 @@ def test_money_list_shows_amounts_in_wan():
     cases = "moneyWan(34800), moneyFlow(124837), moneyFlow(-5677), moneyWan(99), moneyFlow(-42), moneyFlow(0.2), moneyWan(100), moneyWan(null), moneyWan(7030474)"
     out = subprocess.run([node, "-e", js + f"console.log(JSON.stringify([{cases}]))"],
                          capture_output=True, text=True, check=True).stdout
-    assert json.loads(out) == ["3.48萬", "+12.48萬", "-0.57萬", "99", "-42", "0", "0.01萬", "—", "703.05萬"]
+    assert json.loads(out) == ["3.5", "+12.5", "-0.6", "0", "0", "0", "0", "—", "703"]

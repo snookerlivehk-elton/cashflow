@@ -98,13 +98,38 @@ def test_payload_reads_previous_scene_pool(tmp_path):
     assert out["double"]["down_scene"] == 1
 
 
+def test_win_side_folds_double_into_official_inflow():
+    from cashflow.attribution import attribute_win_delta, attribute_win_side_delta
+    from cashflow.leaderboard import build_live_leaderboard
+    from cashflow.models import OddsSnapshot
+
+    def snap(at, win_pool, dbl, odds):
+        pool = {"WIN": win_pool, "PLA": win_pool}
+        if dbl:
+            pool["DBL"] = dbl
+        return OddsSnapshot(
+            fetched_at=at, date_id=571, scene_num=2, win=odds,
+            pla={h: v / 2 for h, v in odds.items()}, pool=pool, lifecycle="LATE",
+        )
+
+    odds = {"1": 2.0, "2": 4.0}
+    t1 = snap("2026-12-16T19:00:00+08:00", 1_000_000, 200_000, odds)
+    t2 = snap("2026-12-16T19:00:10+08:00", 1_100_000, 300_000, odds)
+    pure = attribute_win_delta(t1, t2, skip_unchanged=False)
+    side = attribute_win_side_delta(t1, t2, skip_unchanged=False)
+    assert abs(pure.delta_pool - 100_000) < 1e-6
+    assert abs(side.delta_pool - 200_000) < 1e-6
+    board = build_live_leaderboard([t1, t2])
+    by_horse = {row.horse: row for row in board.leaderboard}
+    assert abs(by_horse["1"].delta_win - side.horses[0].delta_investment_est) < 1e-6
+    assert abs(board.delta_pool_win - 200_000) < 1e-6
+
+
 def test_display_stays_out_of_official_scoring():
-    assert SCORING_VERSION == 2
+    assert SCORING_VERSION == 3
     assert "dbl" not in WEIGHTS and "DBL" not in WEIGHTS
-    assert "估算" in HINT_ZH
-    assert "孖寶上（估算）" in PAGE_HTML
-    assert "孖寶下（估算）" in PAGE_HTML
+    assert "孖寶上（估算）" not in PAGE_HTML
+    assert "<th>孖寶上</th>" in PAGE_HTML
+    assert "金額單位：萬" in PAGE_HTML
     assert "孖T" not in PAGE_HTML
     assert "pool.DT" not in PAGE_HTML
-    assert "最後一場沒有孖寶上" not in PAGE_HTML
-    assert "第 1 場沒有孖寶下" not in PAGE_HTML

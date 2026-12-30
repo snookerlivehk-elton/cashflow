@@ -1,7 +1,7 @@
 """Reference board: sum of fixed time-bucket ranks through 封盤.
 
 Each time bucket from the baseline frame to the 封盤 anchor is ranked by the
-current live score: ΔWIN + ΔPLA, plus 連贏 and 位置Q inflow when both frames
+current live score: win-side (WIN+DBL) + ΔPLA, plus 連贏 and 位置Q inflow when both frames
 have stored combination odds. Rank 1 gets 8 points, rank 2 gets 7, … rank 8
 gets 1, rank 9 and after get 0. Amount ties go to the smaller horse number;
 ranks are not shared.
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .attribution import attribute_pla_delta, attribute_win_delta
+from .attribution import attribute_pla_delta, attribute_win_side_delta
 from .combo_inflow import combo_changed, combo_delta, combo_ready
 from .leaderboard import (
     DISCLAIMER,
@@ -49,8 +49,8 @@ HINT_ZH = (
 
 
 def interval_pair_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:
-    """True when WIN/PLA pool, WIN/PLA odds, or stored combo odds differ."""
-    if abs(t2.pool_win - t1.pool_win) >= 1e-9 or abs(t2.pool_pla - t1.pool_pla) >= 1e-9:
+    """True when win-side/PLA pool, WIN/PLA odds, or stored combo odds differ."""
+    if abs(t2.pool_win_side - t1.pool_win_side) >= 1e-9 or abs(t2.pool_pla - t1.pool_pla) >= 1e-9:
         return True
     return t1.win != t2.win or t1.pla != t2.pla or combo_changed(t1, t2)
 
@@ -83,7 +83,7 @@ def _interval_board(snaps_through_end: list[OddsSnapshot]):
 
 
 def _pair_board(t1: OddsSnapshot, t2: OddsSnapshot, snaps_through_end: list[OddsSnapshot]):
-    win_delta = attribute_win_delta(t1, t2, skip_unchanged=False)
+    win_delta = attribute_win_side_delta(t1, t2, skip_unchanged=False)
     pla_delta = attribute_pla_delta(t1, t2, skip_unchanged=False)
     if win_delta is None:
         return None

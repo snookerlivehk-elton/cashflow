@@ -358,7 +358,18 @@ PAGE_HTML = """<!DOCTYPE html>
   .overlap-table th, .overlap-table td { white-space: nowrap; padding: 0.4rem 0.5rem; }
   .overlap-table th:first-child, .overlap-table td:first-child { text-align: left; }
   .sort-toggle { font-size: 0.78rem; margin: 0 0 0.5rem; }
-  .money-list th, .money-list td { text-align: right; padding: 0.4rem 0.6rem; }
+  .pool-chart { margin: 0.2rem 0 0.7rem; }
+  .pool-chart-legend { display: flex; flex-wrap: wrap; gap: 0.55rem; font-size: 0.72rem; color: var(--muted); margin-bottom: 0.35rem; }
+  .pool-key::before { content: ""; display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.25rem; border-radius: 2px; vertical-align: -1px; }
+  .pool-chart-plot { display: flex; align-items: flex-end; gap: 0.35rem; min-height: 92px; overflow-x: auto; }
+  .pool-chart-col { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; min-width: 1.6rem; font-size: 0.68rem; color: var(--muted); }
+  .pool-chart-bars { display: flex; align-items: flex-end; gap: 1px; height: 76px; }
+  .pool-bar { display: block; width: 5px; border-radius: 1px 1px 0 0; }
+  .pool-win, .pool-key.pool-win::before { background: #5b8def; }
+  .pool-pla, .pool-key.pool-pla::before { background: #3cb371; }
+  .pool-up, .pool-key.pool-up::before { background: #e0a23a; }
+  .pool-down, .pool-key.pool-down::before { background: #c46b4a; }
+  .money-list th, .money-list td { text-align: right; padding: 0.28rem 0.42rem; font-size: 0.82rem; }
   .money-list th:first-child, .money-list td.ml-horse { text-align: left; }
   .ml-num { display: block; font-size: 1.1rem; font-weight: 700; }
   .ml-main { display: block; }
@@ -555,7 +566,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">最近一次有變動的間隔的全彩池流入排名 · 池子和賠率都沒變時保留上一輪排序 · 封盤後只留封盤前最後一個有變動的間隔 · 節點回放仍從 T-30 到封盤</p>
+      <p class="sub">最近一次有變動的間隔的全彩池流入排名。獨贏側是獨贏加孖寶，有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。節點回放仍從 T-30 到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -579,13 +590,13 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="intervalTopPanel">
       <h2>區間資金指數</h2>
-      <p class="hint">按最近一次彩池或賠率有變動的相鄰幀排名。全彩池流入＝ΔWIN＋ΔPLA，有組合賠率時再加連贏和位置Q 流入，各彩池都按全額計算。缺少組合賠率時仍按 ΔWIN＋ΔPLA。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。</p>
+      <p class="hint">按最近一次彩池或賠率有變動的相鄰幀排名。全彩池流入＝獨贏側＋位置，有組合賠率時再加連贏和位置Q。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。缺少組合賠率時仍按獨贏側＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="rankPointsPanel">
       <h2>累計名次指數</h2>
-      <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按全彩池流入（ΔWIN＋ΔPLA，有組合賠率時加連贏和位置Q）排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按 ΔWIN＋ΔPLA。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
+      <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。獨贏側是獨贏加孖寶。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按獨贏側＋位置。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
       <div class="cp-meta" id="rankPointsMeta"></div>
       <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
     </section>
@@ -652,12 +663,12 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="countPanel">
       <h2>突發流入指數（參考）</h2>
-      <p class="hint">參考用。次數按固定時間格內的全彩池流入金額門檻計算。全彩池流入＝ΔWIN＋ΔPLA，有組合賠率時再加連贏和位置Q；缺少組合賠率時仍按 ΔWIN＋ΔPLA。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
+      <p class="hint">參考用。次數按固定時間格內的全彩池流入金額門檻計算。全彩池流入＝獨贏側＋位置，有組合賠率時再加連贏和位置Q；獨贏側是獨贏加孖寶。缺少組合賠率時仍按獨贏側＋位置。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
       <h2>即時流入異常（參考）</h2>
-      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是 ΔWIN＋ΔPLA。這一段不再達標就會下榜。</p>
+      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、獨贏側、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏側＋位置。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="consensusPanel">
@@ -752,14 +763,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史檢查點區間資金／排名</h2>
-      <p class="hint">T-N 表示封盤前 N 分鐘。每個分頁顯示該區間的排名與全彩池流入，不是累計金額排名。累計只作參考。</p>
+      <p class="hint">T-N 表示封盤前 N 分鐘。每個分頁顯示該區間的排名與全彩池流入，不是累計金額排名。獨贏側是獨贏加孖寶。累計只作參考。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel">
       <h2>歷史累計資金參考</h2>
-      <p class="hint">累計全彩池流入只作參考，不是歷史檢查點的排序依據。有組合賠率時包含連贏和位置Q。</p>
+      <p class="hint">累計全彩池流入只作參考，不是歷史檢查點的排序依據。獨贏側是獨贏加孖寶。有組合賠率時包含連贏和位置Q。</p>
       <div class="cp-tabs" id="histCumCpTabs"></div>
       <div class="cp-meta" id="histCumCpMeta"></div>
       <div id="histCumCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -1744,7 +1755,7 @@ async function scrubReplay(index) {
       return;
     }
     const comboCol = rows.some((e) => e.delta_combo != null);
-    let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+    let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>獨贏側</th><th>ΔPLA</th>'
       + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>賠率</th></tr></thead><tbody>';
     rows.forEach((e) => {
       html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
@@ -1836,7 +1847,7 @@ function renderLiveAnomalies(rows) {
     return;
   }
   const comboCol = rows.some((e) => e.delta_combo != null);
-  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>獨贏側</th><th>ΔPLA</th>'
     + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>大額</th><th>獨贏落飛</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.horse + '</td><td>' + shortTime(e.t) + '</td><td class="mono">'
@@ -1902,13 +1913,10 @@ function moneyMark(mark) {
 function moneyWan(n) {
   if (n == null || Number.isNaN(n)) return '—';
   const x = Number(n);
-  const abs = Math.abs(x);
-  if (abs < 100) {
-    const whole = Math.round(abs);
-    return (x < 0 && whole ? '-' : '') + whole;
-  }
-  const wan = Math.round(abs / 100) / 100;
-  return (x < 0 ? '-' : '') + wan.toLocaleString('en-HK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '萬';
+  const wan = Math.round(Math.abs(x) / 1000) / 10;
+  if (!wan) return '0';
+  const text = wan.toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+  return (x < 0 ? '-' : '') + text;
 }
 function moneyFlow(n) {
   if (n == null) return '—';
@@ -1927,15 +1935,49 @@ function comboCell(label, cell) {
   const flow = cell.inflow == null ? '' : ' · ' + moneyFlow(cell.inflow);
   return moneyCell(label, pct(cell.share), change + flow, cell);
 }
-function doubleMoney(cell) {
-  if (!cell || cell.money == null) return '—';
-  return moneyWan(cell.money);
+function poolShare(money, pool) {
+  if (money == null || !pool) return null;
+  return money / pool;
 }
-function doubleSub(cell) {
-  if (!cell) return '';
-  const label = cell.label_zh || '估算';
-  const flow = cell.inflow == null ? '' : moneyFlow(cell.inflow) + ' · ';
-  return flow + label;
+function renderPoolChart(rows, pools) {
+  const items = (rows || []).slice().sort((a, b) => Number(a.horse) - Number(b.horse));
+  if (!items.length) return '';
+  const series = [
+    ['獨贏', 'win', pools.win],
+    ['位置', 'pla', pools.pla],
+    ['孖寶上', 'up', pools.up],
+    ['孖寶下', 'down', pools.down],
+  ].filter((item) => item[2]);
+  if (!series.length) return '';
+  let max = 0;
+  items.forEach((row) => {
+    series.forEach((item) => {
+      const money = item[1] === 'win' ? row.win && row.win.money
+        : item[1] === 'pla' ? row.pla && row.pla.money
+        : item[1] === 'up' ? row.dbl_up && row.dbl_up.money
+        : row.dbl_down && row.dbl_down.money;
+      const share = poolShare(money, item[2]);
+      if (share != null && share > max) max = share;
+    });
+  });
+  if (max <= 0) max = 1;
+  let html = '<div class="pool-chart" aria-label="各彩池占比">';
+  html += '<div class="pool-chart-legend">' + series.map((item) => '<span class="pool-key pool-' + item[1] + '">' + item[0] + '占比</span>').join('') + '</div>';
+  html += '<div class="pool-chart-plot">';
+  items.forEach((row) => {
+    html += '<div class="pool-chart-col"><div class="pool-chart-bars">';
+    series.forEach((item) => {
+      const money = item[1] === 'win' ? row.win && row.win.money
+        : item[1] === 'pla' ? row.pla && row.pla.money
+        : item[1] === 'up' ? row.dbl_up && row.dbl_up.money
+        : row.dbl_down && row.dbl_down.money;
+      const share = poolShare(money, item[2]) || 0;
+      const h = Math.max(2, Math.round(share / max * 72));
+      html += '<i class="pool-bar pool-' + item[1] + '" style="height:' + h + 'px" title="' + item[0] + ' ' + Math.round(share * 100) + '%"></i>';
+    });
+    html += '</div><span>' + row.horse + '</span></div>';
+  });
+  return html + '</div></div>';
 }
 function renderMoneyList(data) {
   const box = $('moneyListBoard');
@@ -1945,13 +1987,14 @@ function renderMoneyList(data) {
   const win = data && data.window;
   const dbl = (data && data.double) || {};
   meta.textContent = [
+    '金額單位：萬',
     data && data.sealed ? '已封盤' : '',
     win ? '區間 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2) : '',
     data && data.threshold ? '突發門檻 ' + moneyWan(data.threshold) + ' · 大額超過 ' + moneyWan(data.large_threshold) : '',
     win && !data.threshold ? '間隔過長，不標突發' : '',
     rows.length && !data.has_combos ? '尚無連贏和位置Q 組合賠率' : '',
-    dbl.up_pool != null ? '孖寶彩池 ' + moneyWan(dbl.up_pool) : '',
-    dbl.down_pool != null ? '上一場孖寶彩池 ' + moneyWan(dbl.down_pool) : '',
+    dbl.up_pool != null ? '孖寶 ' + moneyWan(dbl.up_pool) : '',
+    dbl.down_pool != null ? '上關孖寶 ' + moneyWan(dbl.down_pool) : '',
   ].filter(Boolean).join(' · ');
   if (!rows.length) {
     box.innerHTML = '<p class="empty">' + ((data && data.empty_reason) || '尚無資金資料') + '</p>';
@@ -1960,19 +2003,22 @@ function renderMoneyList(data) {
   const combos = !!data.has_combos;
   const showUp = !!dbl.has_up;
   const showDown = !!dbl.has_down;
-  let html = '<table class="money-list"><thead><tr><th>馬 · 賠率</th><th>獨贏</th><th>位置</th>'
-    + (showUp ? '<th>孖寶上（估算）</th>' : '')
-    + (showDown ? '<th>孖寶下（估算）</th>' : '')
-    + '<th>合計流入</th>'
-    + (combos ? '<th>連贏占比</th><th>位置Q 占比</th>' : '') + '</tr></thead><tbody>';
+  const winPool = rows.reduce((sum, row) => sum + (row.win && row.win.money || 0), 0);
+  const plaPool = rows.reduce((sum, row) => sum + (row.pla && row.pla.money || 0), 0);
+  let html = renderPoolChart(rows, { win: winPool, pla: plaPool, up: dbl.up_pool, down: dbl.down_pool });
+  html += '<table class="money-list"><thead><tr><th>馬</th><th>獨贏</th><th>位置</th>'
+    + (showUp ? '<th>孖寶上</th>' : '')
+    + (showDown ? '<th>孖寶下</th>' : '')
+    + '<th>合計</th>'
+    + (combos ? '<th>連贏%</th><th>位置Q%</th>' : '') + '</tr></thead><tbody>';
   rows.forEach((row) => {
     html += '<tr><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
       + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
       + moneyCell('獨贏', moneyWan(row.win.money), moneyFlow(row.win.inflow), row.win)
       + moneyCell('位置', moneyWan(row.pla.money), moneyFlow(row.pla.inflow), row.pla)
-      + (showUp ? moneyCell('孖寶上（估算）', doubleMoney(row.dbl_up), doubleSub(row.dbl_up), row.dbl_up) : '')
-      + (showDown ? moneyCell('孖寶下（估算）', doubleMoney(row.dbl_down), doubleSub(row.dbl_down), row.dbl_down) : '')
-      + moneyCell('合計流入', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
+      + (showUp ? moneyCell('孖寶上', moneyWan(row.dbl_up && row.dbl_up.money), moneyFlow(row.dbl_up && row.dbl_up.inflow), row.dbl_up) : '')
+      + (showDown ? moneyCell('孖寶下', moneyWan(row.dbl_down && row.dbl_down.money), moneyFlow(row.dbl_down && row.dbl_down.inflow), row.dbl_down) : '')
+      + moneyCell('合計', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
       + (combos ? comboCell('連贏', row.qin) + comboCell('位置Q', row.qpl) : '')
       + '</tr>';
   });
@@ -2253,7 +2299,7 @@ function renderIntervalTable(rows, emptyText, fin) {
     return '<p class="empty">' + (emptyText || '此區間尚無可用賠率馬匹') + '</p>';
   }
   const comboCol = rows.some((e) => e.delta_combo != null);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>區間合計</th><th>獨贏側</th><th>ΔPLA</th>'
     + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>佔區間ΔP</th><th>累計參考</th><th>賠率</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td class="mono">'
@@ -2669,7 +2715,7 @@ function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLab
   }
   const fin = histFinish(boardId);
   const comboCol = rows.some((e) => e.delta_combo != null || e.cum_combo != null);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計合計</th><th>獨贏側</th><th>ΔPLA</th>'
     + (comboCol ? '<th>連贏+位置Q</th>' : '') + '</tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td>'
@@ -2815,7 +2861,7 @@ function render(data) {
   $('meta').innerHTML =
     '<span>狀態 <strong>' + lifeLabel + '</strong></span>' +
     '<span>Δ合計 <strong class="mono">' + fmt(data.delta_pool) + '</strong></span>' +
-    (data.delta_pool_win != null ? '<span>ΔWIN <strong class="mono">' + fmt(data.delta_pool_win) + '</strong></span>' : '') +
+    (data.delta_pool_win != null ? '<span>獨贏側 <strong class="mono">' + fmt(data.delta_pool_win) + '</strong></span>' : '') +
     (data.delta_pool_pla != null ? '<span>ΔPLA <strong class="mono">' + fmt(data.delta_pool_pla) + '</strong></span>' : '');
   // Consumer board: hide flags that are pure tech noise; keep meaningful ones
   const noisy = new Set(['need_more_snapshots']);
@@ -2850,7 +2896,7 @@ function render(data) {
   }
   const comboCol = rows.some((e) => e.delta_combo != null);
   let html = '<table><thead><tr>'
-    + '<th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+    + '<th>#</th><th>馬</th><th>區間合計</th><th>獨贏側</th><th>ΔPLA</th>'
     + (comboCol ? '<th>Δ連贏+位置Q</th>' : '')
     + '<th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>賠率動向</th>'
     + '</tr></thead><tbody>';
