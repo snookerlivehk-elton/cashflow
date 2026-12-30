@@ -420,9 +420,15 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert 'id="statsSectionTabs"' in PAGE_HTML
     assert 'id="opsSectionTabs"' in PAGE_HTML
     assert 'id="versionsSectionTabs"' in PAGE_HTML
-    assert "sectionTab: { live: 'money', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' }" in PAGE_HTML
-    assert "defaultTab: 'money'" in PAGE_HTML
+    assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' }" in PAGE_HTML
+    assert "defaultTab: 'overview'" in PAGE_HTML
+    assert "{ id: 'overview', title: '總覽' }" in PAGE_HTML
     assert "{ id: 'money', title: '綜合資金列表' }" in PAGE_HTML
+    assert 'id="liveOverviewPanel" data-section-tab="overview"' in PAGE_HTML
+    assert 'id="moneyListPanel" data-section-tab="money" hidden' in PAGE_HTML
+    assert "function renderLiveOverview(" in PAGE_HTML
+    assert "只列目前靠前馬號和數字" in PAGE_HTML
+    assert "完整排名留在該指數分頁" in PAGE_HTML
     assert "{ id: 'returns', title: '模擬投注回報' }" in PAGE_HTML
     assert "{ id: 'rankcurve', title: '歷史區間排名曲線' }" in PAGE_HTML
     assert 'data-section-tab="money"' in PAGE_HTML
@@ -435,7 +441,10 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "horsePoolCurve" not in PAGE_HTML
     live_html = PAGE_HTML[PAGE_HTML.find('id="view-live"') : PAGE_HTML.find('id="view-history"')]
     assert live_html.find('id="sceneNav"') < live_html.find('id="liveSectionTabs"')
-    assert live_html.find('id="liveSectionTabs"') < live_html.find('id="moneyListPanel"')
+    assert live_html.find('id="liveSectionTabs"') < live_html.find('id="liveOverviewPanel"')
+    assert live_html.find('id="liveOverviewPanel"') < live_html.find('id="moneyListPanel"')
+    overview_html = live_html[live_html.find('id="liveOverviewPanel"') : live_html.find('id="moneyListPanel"')]
+    assert "<table" not in overview_html
     hist_html = PAGE_HTML[PAGE_HTML.find('id="view-history"') : PAGE_HTML.find('id="view-stats"')]
     assert hist_html.find('id="histHint"') < hist_html.find('id="histSectionTabs"')
     assert "封盤（最後一幀）" in hist_html

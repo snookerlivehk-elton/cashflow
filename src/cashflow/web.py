@@ -624,6 +624,37 @@ PAGE_HTML = """<!DOCTYPE html>
     display: none; flex-wrap: wrap; gap: 0.35rem; width: 100%;
   }
   .section-tabs.more-open .section-more-menu { display: flex; }
+  .live-overview-rows { display: flex; flex-direction: column; gap: 0.4rem; }
+  .live-overview-row {
+    display: grid; grid-template-columns: 8.4rem minmax(0, 1fr);
+    gap: 0.35rem 0.55rem; align-items: center;
+    padding: 0.4rem 0.5rem; border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.72);
+  }
+  .live-overview-label {
+    all: unset; cursor: pointer; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center;
+    min-height: 2rem; padding: 0.25rem 0.4rem; border-radius: 6px;
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    font-size: 0.76rem; font-weight: 700; text-align: center; line-height: 1.25;
+  }
+  .live-overview-picks { display: flex; flex-wrap: wrap; gap: 0.28rem 0.55rem; min-width: 0; }
+  .live-overview-pick {
+    display: inline-flex; align-items: baseline; gap: 0.22rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-overview-pick .horse {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 1.55rem; height: 1.55rem; border-radius: 50%;
+    border: 1px solid var(--accent); color: var(--text); font-weight: 700; font-size: 0.82rem;
+  }
+  .live-overview-pick .num { color: var(--muted); font-size: 0.74rem; }
+  .live-overview-pick .chg { font-size: 0.68rem; font-weight: 700; }
+  .live-overview-row .empty { padding: 0.15rem 0; margin: 0; }
+  @media (max-width: 640px) {
+    .live-overview-row { grid-template-columns: 1fr; }
+    .live-overview-label { justify-content: flex-start; }
+  }
   #histRaceChrome[hidden],
   [data-section-tab][hidden] { display: none !important; }
   @media (max-width: 640px) {
@@ -676,7 +707,13 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
     <nav class="section-tabs" id="liveSectionTabs" aria-label="臨場分頁"></nav>
-    <section class="panel" id="moneyListPanel" data-section-tab="money">
+    <section class="panel" id="liveOverviewPanel" data-section-tab="overview">
+      <h2>總覽</h2>
+      <p class="hint">各指數目前靠前的馬和數字。完整排名留在該指數分頁。點指數名稱可打開該分頁。</p>
+      <div class="cp-meta" id="liveOverviewMeta"></div>
+      <div id="liveOverview"><p class="empty">載入中…</p></div>
+    </section>
+    <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>綜合資金列表</h2>
       <p class="hint">每匹馬一行，金額由彩池總額和賠率估算。合計流入是全彩池流入，有組合賠率時包含連贏和位置Q。流入按最新一個突發時間格計算。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。封盤後停在封盤時的數字。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
@@ -1047,16 +1084,23 @@ const state = {
   statsTimer: null,
   liveDateId: null,
   raceDates: {},
-  sectionTab: { live: 'money', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' },
+  sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' },
   sectionMoreOpen: {},
+  liveBoard: null,
+  liveRankPoints: null,
+  liveIndexBoards: null,
+  liveAnomalies: null,
+  liveConsensus: null,
+  liveOverviewPrev: {},
 };
 
 const SECTION_PAGES = {
   live: {
     nav: 'liveSectionTabs',
-    defaultTab: 'money',
-    primary: ['money'],
+    defaultTab: 'overview',
+    primary: ['overview', 'money'],
     tabs: [
+      { id: 'overview', title: '總覽' },
       { id: 'money', title: '綜合資金列表' },
       { id: 'interval', title: '區間資金指數' },
       { id: 'rank', title: '累計名次指數' },
@@ -1566,6 +1610,13 @@ async function boot() {
       renderStatsBoard();
     });
   }
+  if ($('liveOverview')) {
+    $('liveOverview').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-open-tab]');
+      if (!btn) return;
+      setSectionTab('live', btn.getAttribute('data-open-tab'));
+    });
+  }
   if ($('statsOverview')) {
     $('statsOverview').addEventListener('click', (ev) => {
       const copyBtn = ev.target.closest('button[data-copy-board]');
@@ -2001,6 +2052,15 @@ function clearLiveSceneView() {
   if ($('cpMeta')) $('cpMeta').textContent = '';
   state.curve = null;
   state.checkpoints = null;
+  state.liveBoard = null;
+  state.liveRankPoints = null;
+  state.liveIndexBoards = null;
+  state.liveAnomalies = null;
+  state.liveConsensus = null;
+  state.liveOverviewPrev = {};
+  state.liveOverviewNext = {};
+  if ($('liveOverview')) $('liveOverview').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('liveOverviewMeta')) $('liveOverviewMeta').textContent = '';
   state.cpLabel = null;
   state.cpLabelPinned = false;
   state.cpFetchSeq += 1;
@@ -2332,6 +2392,7 @@ async function loadMoneyList(seq, scene) {
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
     renderMoneyList(data);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
     $('moneyListBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
@@ -2347,11 +2408,15 @@ async function loadRankPoints(seq, scene) {
     const data = await res.json();
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    state.liveRankPoints = data;
     renderRankPoints('rankPointsBoard', 'rankPointsMeta', data);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
+    state.liveRankPoints = null;
     $('rankPointsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
+    renderLiveOverview();
   }
 }
 
@@ -2458,13 +2523,17 @@ async function loadIndexBoards(seq, scene) {
     const data = await res.json();
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    state.liveIndexBoards = data;
     renderIndexBoards(data, false);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
+    state.liveIndexBoards = null;
     if ($('indexShortenBoard')) $('indexShortenBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('indexGapBoard')) $('indexGapBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('indexShortenMeta')) $('indexShortenMeta').textContent = '';
     if ($('indexGapMeta')) $('indexGapMeta').textContent = '';
+    renderLiveOverview();
   }
 }
 
@@ -2533,12 +2602,16 @@ async function loadConsensus(seq, scene) {
     const data = await res.json();
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    state.liveConsensus = data;
     renderConsensus('consensusBoard', data);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
+    state.liveConsensus = null;
     if ($('consensusBoard')) {
       $('consensusBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     }
+    renderLiveOverview();
   }
 }
 
@@ -2567,12 +2640,16 @@ async function loadAnomalies(seq, scene) {
     const data = await res.json();
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    state.liveAnomalies = data;
     renderCountBoard('countBoard', data.count_board || []);
     renderLiveAnomalies(data.live_board || []);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
+    state.liveAnomalies = null;
     $('countBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     $('liveAnomalyBoard').innerHTML = '<p class="empty">即時異常載入失敗</p>';
+    renderLiveOverview();
   }
 }
 
@@ -3124,9 +3201,11 @@ async function loadCheckpoints(seq, scene) {
     renderCumulativeCheckpoints('cumCpTabs', 'cumCpMeta', 'cumCpBoard', state.checkpoints, state.cpLabel);
     renderLiveIntervalBoard();
     applyNodeReplay(false);
+    renderLiveOverview();
   } catch (e) {
     if (!liveCheckpointCurrent(fetchId, scene)) return;
     state.checkpoints = null;
+    renderLiveOverview();
     $('cpTabs').innerHTML = '';
     $('cpMeta').textContent = '';
     $('cpBoard').innerHTML = '<p class="empty">尚無檢查點資料</p>';
@@ -3353,6 +3432,7 @@ async function load(live, opts) {
     }
   } finally {
     if (seq === state.loadSeq) {
+      commitLiveOverviewRanks();
       state.busy = false;
       if ($('reload')) $('reload').disabled = false;
     }
@@ -3367,7 +3447,139 @@ function oddsMove(t1, t2) {
   return { zh: '持平', cls: 'move-flat' };
 }
 
+function overviewTopRows(rows, opts) {
+  const positiveOnly = !!(opts && opts.positiveOnly);
+  const valueOf = (opts && opts.valueOf) || ((row) => row.rank);
+  return (rows || [])
+    .filter((row) => row && row.horse != null)
+    .filter((row) => Number(row.rank) >= 1 && Number(row.rank) <= 6)
+    .filter((row) => !positiveOnly || Number(valueOf(row)) > 0)
+    .slice()
+    .sort((a, b) => {
+      const ar = a.rank == null ? 99 : Number(a.rank);
+      const br = b.rank == null ? 99 : Number(b.rank);
+      return ar - br || Number(a.horse) - Number(b.horse);
+    })
+    .slice(0, 6);
+}
+
+function overviewChange(boardId, horse, rank) {
+  const prev = ((state.liveOverviewPrev || {})[boardId] || {})[String(horse)];
+  if (prev == null || rank == null) return '';
+  const delta = Number(prev) - Number(rank);
+  if (!delta) return '';
+  return '<span class="chg ' + (delta > 0 ? 'chg-up' : 'chg-down') + '">'
+    + (delta > 0 ? '+' : '') + delta + '</span>';
+}
+
+function rememberOverviewRanks(boardId, rows) {
+  const next = {};
+  (rows || []).forEach((row) => {
+    if (row && row.horse != null && row.rank != null) next[String(row.horse)] = Number(row.rank);
+  });
+  state.liveOverviewNext = state.liveOverviewNext || {};
+  state.liveOverviewNext[boardId] = next;
+}
+
+function commitLiveOverviewRanks() {
+  if (state.liveOverviewNext) state.liveOverviewPrev = state.liveOverviewNext;
+  state.liveOverviewNext = {};
+}
+
+function liveCumulativeRows() {
+  const board = state.checkpoints;
+  if (!board || !board.frames || !board.frames.length) return [];
+  const label = state.cpLabel || board.latest_label || board.frames[board.frames.length - 1].label;
+  const frame = board.frames.find((f) => f.label === label) || board.frames[board.frames.length - 1];
+  return (frame && frame.cumulative_leaderboard) || [];
+}
+
+function renderLiveOverview() {
+  const box = $('liveOverview');
+  if (!box) return;
+  const shorten = state.liveIndexBoards && state.liveIndexBoards.shorten;
+  const gap = state.liveIndexBoards && state.liveIndexBoards.gap_widen;
+  const boards = [
+    {
+      id: 'consensus', tab: 'consensus', title: '綜合指數',
+      rows: overviewTopRows((state.liveConsensus && state.liveConsensus.horses) || []),
+      num: (row) => row.score == null ? '—' : String(row.score),
+    },
+    {
+      id: 'interval', tab: 'interval', title: '區間資金指數',
+      rows: overviewTopRows((state.liveBoard && state.liveBoard.leaderboard) || []),
+      num: (row) => fmt(row.delta_investment_est),
+    },
+    {
+      id: 'rank', tab: 'rank', title: '累計名次指數',
+      rows: overviewTopRows((state.liveRankPoints && state.liveRankPoints.leaderboard) || []),
+      num: (row) => row.points == null ? '—' : String(row.points),
+    },
+    {
+      id: 'shorten', tab: 'shorten', title: '落飛指數',
+      rows: overviewTopRows((shorten && shorten.leaderboard) || [], { positiveOnly: true, valueOf: (row) => row.score }),
+      num: (row) => fmtScore(row.score),
+    },
+    {
+      id: 'gap', tab: 'gap', title: '位置追趕指數',
+      rows: overviewTopRows((gap && gap.leaderboard) || [], { positiveOnly: true, valueOf: (row) => row.score }),
+      num: (row) => fmtScore(row.score),
+    },
+    {
+      id: 'cum', tab: 'cum', title: '累計資金參考',
+      rows: overviewTopRows(liveCumulativeRows()),
+      num: (row) => fmt(row.delta_investment_est),
+    },
+    {
+      id: 'burst', tab: 'burst', title: '突發流入指數',
+      rows: overviewTopRows(((state.liveAnomalies && state.liveAnomalies.count_board) || [])
+        .filter((row) => Number(row.event_count) > 0)),
+      num: (row) => (row.event_count == null ? '—' : String(row.event_count)),
+    },
+    {
+      id: 'anomaly', tab: 'anomaly', title: '即時流入異常',
+      rows: overviewTopRows(((state.liveAnomalies && state.liveAnomalies.live_board) || [])
+        .map((row, i) => Object.assign({ rank: i + 1 }, row))),
+      num: (row) => fmt(row.amount),
+    },
+  ];
+  const ready = state.liveBoard || state.liveConsensus || state.liveRankPoints;
+  if (!ready) {
+    box.innerHTML = '<p class="empty">載入中…</p>';
+    return;
+  }
+  if ($('liveOverviewMeta')) {
+    const life = state.lifecycle ? lifeZh(state.lifecycle) : '';
+    $('liveOverviewMeta').textContent = (state.scene != null ? ('場次 ' + state.scene) : '')
+      + (life ? (' · ' + life) : '')
+      + ' · 只列目前靠前馬號和數字';
+  }
+  let html = '<div class="live-overview-rows">';
+  boards.forEach((board) => {
+    html += '<div class="live-overview-row">'
+      + '<button type="button" class="live-overview-label" data-open-tab="' + board.tab + '">'
+      + board.title + '</button>';
+    if (!board.rows.length) {
+      html += '<p class="empty">尚無靠前馬號</p>';
+    } else {
+      html += '<div class="live-overview-picks">';
+      board.rows.forEach((row) => {
+        html += '<span class="live-overview-pick"><span class="horse">' + row.horse + '</span>'
+          + '<span class="num">' + board.num(row) + '</span>'
+          + overviewChange(board.id, row.horse, row.rank)
+          + '</span>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    rememberOverviewRanks(board.id, board.rows);
+  });
+  html += '</div>';
+  box.innerHTML = html;
+}
+
 function render(data) {
+  state.liveBoard = data;
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
   if (data.scene_num != null) state.loadedScene = Number(data.scene_num);
   else state.loadedScene = Number(state.scene);
@@ -3426,6 +3638,7 @@ function render(data) {
         boardBox.innerHTML = '<p class="empty">尚無區間排名（需要 ≥2 幀快照）</p>';
       }
     }
+    renderLiveOverview();
     return;
   }
   const comboCol = rows.some((e) => e.delta_combo != null);
@@ -3455,6 +3668,7 @@ function render(data) {
   });
   html += '</tbody></table>';
   if (boardBox) boardBox.innerHTML = html;
+  renderLiveOverview();
 }
 
 function fmtMoney(n) {
