@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "4c63276"
+LIVE_VERSION = "0103a32"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2026-12-30"
 SCORING_VERSION_NOTE = (
@@ -25,6 +25,39 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2026-12-30",
+        "version": "0103a32",
+        "pr": 57,
+        "title": "各頁改為頁內分頁，臨場預設總覽",
+        "summary": "臨場、歷史、統計、運維和版本頁改為頁內分頁，一次只顯示一個重區塊。臨場預設總覽，列出各指數目前靠前的馬。落飛指數和位置追趕指數的畫面分數改以點顯示，排名仍按原來分數。計分不變。",
+        "features": [
+            "窄屏只留常用分頁，其餘收入「更多」",
+            "歷史和統計預設模擬投注回報",
+            "總覽馬號按目前獨贏由熱到冷上色",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "5f8668b",
+        "pr": 56,
+        "title": "歷史區間節點時間軸，並收合全站長說明",
+        "summary": "歷史頁的歷史區間排名曲線改為可點擊時間軸，節點為開始賠率、30'、15'、10'、5'、4'、3'、2'、1'、0'。點節點會用已存檢查點或開始賠率回看該區間；沒有紀錄的節點不補。臨場、歷史、統計、運維和版本頁的長說明預設收合，點問號才顯示。計分不變。",
+        "features": [
+            "歷史區間曲線可按節點回看",
+            "各頁長說明預設收合",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "e2573c8",
+        "pr": 55,
+        "title": "版本頁改為列出已上線的 PR 52、PR 53 和 PR 54",
+        "summary": "版本頁目前線上版本改為當時伺服器上的版本。PR 52、PR 53 和 PR 54 已合入並部署，列在已上線。線上計分版本 scoring_version 為 4。572–575 已重建為計分版本 4。這四個賽日仍沒有連贏和位置Q 組合賠率的時間序列。",
+        "features": [
+            "已上線只列伺服器上的版本",
+        ],
+    },
     {
         "date": "2026-12-30",
         "version": "4c63276",
