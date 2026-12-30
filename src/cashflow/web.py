@@ -648,6 +648,20 @@ PAGE_HTML = """<!DOCTYPE html>
     width: 1.55rem; height: 1.55rem; border-radius: 50%;
     border: 1px solid var(--accent); color: var(--text); font-weight: 700; font-size: 0.82rem;
   }
+  .live-overview-pick .horse.heat-hot { background: #c45c5c; border-color: #e08a8a; color: #fff; }
+  .live-overview-pick .horse.heat-mid { background: #c9a227; border-color: #e0c56a; color: #1a1404; }
+  .live-overview-pick .horse.heat-cold { background: #3d6f99; border-color: #7eabd0; color: #fff; }
+  .live-overview-legend {
+    display: flex; flex-wrap: wrap; gap: 0.35rem 0.7rem; align-items: center;
+    margin: 0 0 0.55rem; color: var(--muted); font-size: 0.74rem;
+  }
+  .live-overview-legend i {
+    display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 50%;
+    margin-right: 0.22rem; vertical-align: -0.05rem;
+  }
+  .live-overview-legend .heat-hot { background: #c45c5c; }
+  .live-overview-legend .heat-mid { background: #c9a227; }
+  .live-overview-legend .heat-cold { background: #3d6f99; }
   .live-overview-pick .num { color: var(--muted); font-size: 0.74rem; }
   .live-overview-pick .chg { font-size: 0.68rem; font-weight: 700; }
   .live-overview-row .empty { padding: 0.15rem 0; margin: 0; }
@@ -715,6 +729,7 @@ PAGE_HTML = """<!DOCTYPE html>
       <h2>總覽</h2>
       <p class="hint">各指數目前靠前的馬和數字。完整排名留在該指數分頁。點指數名稱可打開該分頁。</p>
       <div class="cp-meta" id="liveOverviewMeta"></div>
+      <p class="live-overview-legend" id="liveOverviewLegend">馬號由熱到冷：<span><i class="heat-hot"></i>熱 ≤5</span><span><i class="heat-mid"></i>中 ≤12</span><span><i class="heat-cold"></i>冷</span></p>
       <div id="liveOverview"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
@@ -3493,6 +3508,33 @@ function commitLiveOverviewRanks() {
   state.liveOverviewNext = {};
 }
 
+function currentWinOdds(horse) {
+  const key = String(horse);
+  const rows = [];
+  if (state.liveBoard && Array.isArray(state.liveBoard.leaderboard)) rows.push(...state.liveBoard.leaderboard);
+  if (state.liveRankPoints && Array.isArray(state.liveRankPoints.leaderboard)) rows.push(...state.liveRankPoints.leaderboard);
+  const boards = state.liveIndexBoards || {};
+  if (boards.shorten && Array.isArray(boards.shorten.leaderboard)) rows.push(...boards.shorten.leaderboard);
+  if (boards.gap_widen && Array.isArray(boards.gap_widen.leaderboard)) rows.push(...boards.gap_widen.leaderboard);
+  if (state.liveConsensus && Array.isArray(state.liveConsensus.horses)) rows.push(...state.liveConsensus.horses);
+  if (state.liveAnomalies && Array.isArray(state.liveAnomalies.count_board)) rows.push(...state.liveAnomalies.count_board);
+  for (const row of rows) {
+    if (!row || String(row.horse) !== key) continue;
+    const odds = row.odds_win != null ? row.odds_win : row.odds_t2;
+    const n = Number(odds);
+    if (Number.isFinite(n) && n > 1 && n < 999) return n;
+  }
+  return null;
+}
+
+function winHeatBand(odds) {
+  const n = Number(odds);
+  if (!Number.isFinite(n) || n <= 1 || n >= 999) return '';
+  if (n <= 5) return 'heat-hot';
+  if (n <= 12) return 'heat-mid';
+  return 'heat-cold';
+}
+
 function liveCumulativeRows() {
   const board = state.checkpoints;
   if (!board || !board.frames || !board.frames.length) return [];
@@ -3571,7 +3613,8 @@ function renderLiveOverview() {
     } else {
       html += '<div class="live-overview-picks">';
       board.rows.forEach((row) => {
-        html += '<span class="live-overview-pick"><span class="horse">' + row.horse + '</span>'
+        const heat = winHeatBand(currentWinOdds(row.horse));
+        html += '<span class="live-overview-pick"><span class="horse' + (heat ? (' ' + heat) : '') + '">' + row.horse + '</span>'
           + '<span class="num">' + board.num(row) + '</span>'
           + overviewChange(board.id, row.horse, row.rank)
           + '</span>';

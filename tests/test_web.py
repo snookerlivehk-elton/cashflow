@@ -433,6 +433,12 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "分數以點顯示，1 點＝1%" in PAGE_HTML
     assert "落飛和位置追趕以點" in PAGE_HTML
     assert "moneyWan(row.delta_investment_est)" in PAGE_HTML
+    assert 'id="liveOverviewLegend"' in PAGE_HTML
+    assert "馬號由熱到冷" in PAGE_HTML
+    assert "function winHeatBand(" in PAGE_HTML
+    assert "heat-hot" in PAGE_HTML
+    assert "heat-mid" in PAGE_HTML
+    assert "heat-cold" in PAGE_HTML
     assert "只列目前靠前馬號和數字" in PAGE_HTML
     assert "完整排名留在該指數分頁" in PAGE_HTML
     assert "{ id: 'returns', title: '模擬投注回報' }" in PAGE_HTML
