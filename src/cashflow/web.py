@@ -1184,13 +1184,16 @@ const SECTION_PAGES = {
   },
 };
 
-const VERSION_SECTION_IDS = {
-  current: 'changelogCurrent',
-  merged: 'changelogMerged',
-  releases: 'changelogReleases',
-  unreleased: 'changelogUnreleased',
-  closed: 'changelogClosed',
-};
+function versionSectionId(tab) {
+  return 'changelog' + String(tab || '').replace(/^./, (ch) => ch.toUpperCase());
+}
+
+function sectionTabsFor(page) {
+  const spec = SECTION_PAGES[page];
+  if (!spec) return [];
+  if (page !== 'versions') return spec.tabs;
+  return spec.tabs.filter((tab) => $(versionSectionId(tab.id)));
+}
 
 function rememberRaceDate(dateId, raceDate) {
   if (dateId == null) return;
@@ -1281,14 +1284,15 @@ function sectionTabOf(page) {
   const spec = SECTION_PAGES[page];
   if (!spec) return null;
   const current = state.sectionTab[page];
-  if (spec.tabs.some((tab) => tab.id === current)) return current;
+  const tabs = sectionTabsFor(page);
+  if (tabs.some((tab) => tab.id === current)) return current;
   return spec.defaultTab;
 }
 
 function tagVersionSections() {
-  Object.entries(VERSION_SECTION_IDS).forEach(([tab, id]) => {
-    const el = $(id);
-    if (el) el.setAttribute('data-section-tab', tab);
+  sectionTabsFor('versions').forEach((tab) => {
+    const el = $(versionSectionId(tab.id));
+    if (el) el.setAttribute('data-section-tab', tab.id);
   });
 }
 
@@ -1297,8 +1301,9 @@ function renderSectionTabs(page) {
   const nav = spec && $(spec.nav);
   if (!nav) return;
   const active = sectionTabOf(page);
+  const tabs = sectionTabsFor(page);
   const primary = new Set(spec.primary || []);
-  const moreTabs = spec.tabs.filter((tab) => !primary.has(tab.id));
+  const moreTabs = tabs.filter((tab) => !primary.has(tab.id));
   const moreActive = moreTabs.some((tab) => tab.id === active);
   const btn = (tab, moreItem) => {
     const cls = tab.id === active ? 'active' : '';
@@ -1306,7 +1311,7 @@ function renderSectionTabs(page) {
     return '<button type="button" data-section="' + tab.id + '" class="' + cls + '"' + more + '>'
       + tab.title + '</button>';
   };
-  let html = spec.tabs.map((tab) => btn(tab, !primary.has(tab.id))).join('');
+  let html = tabs.map((tab) => btn(tab, !primary.has(tab.id))).join('');
   if (moreTabs.length) {
     html += '<button type="button" class="section-more' + (moreActive ? ' active' : '')
       + '" data-more="1" aria-expanded="' + (state.sectionMoreOpen[page] ? 'true' : 'false')
@@ -1359,7 +1364,7 @@ function applySectionTabs(page) {
 
 function setSectionTab(page, tabId) {
   const spec = SECTION_PAGES[page];
-  if (!spec || !spec.tabs.some((tab) => tab.id === tabId)) return;
+  if (!spec || !sectionTabsFor(page).some((tab) => tab.id === tabId)) return;
   state.sectionTab[page] = tabId;
   state.sectionMoreOpen[page] = false;
   applySectionTabs(page);
