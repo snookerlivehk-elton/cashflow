@@ -9,22 +9,39 @@ from __future__ import annotations
 import html
 from typing import Any
 
-# Server version. Handover notes and the public site still match this commit.
-# Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "ce33695"
+# Server version. Do not treat a later ``main`` commit as live until it is on the server.
+LIVE_VERSION = "4c63276"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2026-12-30"
-SCORING_VERSION_NOTE = "線上計分版本 scoring_version 為 2。"
+SCORING_VERSION_NOTE = (
+    "線上計分版本 scoring_version 為 4。"
+    "572–575 已重建為計分版本 4。"
+    "這四個賽日仍沒有連贏和位置Q 組合賠率的時間序列。"
+)
 
 # Merged to main, not yet on the server.
-MERGED_NOT_DEPLOYED: list[dict[str, Any]] = [
+MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
+
+# Newest first. ``pr`` is set only when GitHub records that pull request as merged.
+# These commits are on the server, through the live version.
+RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2026-12-30",
+        "version": "4c63276",
+        "pr": 54,
+        "title": "新增版本紀錄頁，列出已上線版本和未上線改動",
+        "summary": "網站新增「版本」頁，按日期列出已上線版本和變更。已上線只列伺服器上的版本。已合入 main 但尚未部署的改動分開列出。未合入的改動列在未上線。",
+        "features": [
+            "新增「版本」頁",
+            "新增 /api/changelog",
+        ],
+    },
     {
         "date": "2026-12-30",
         "version": "22ff6b9",
         "pr": 53,
-        "status": "已合入 main，尚未部署",
         "title": "孖寶併入獨贏側計分，並收緊綜合資金列表",
-        "summary": "資金流入指數在保留連贏和位置Q 的同時，把孖寶池併入獨贏側，孖寶不單獨計分。落飛指數和位置追趕指數仍按賠率變化排名。綜合資金列表維持精簡金額，並在上方為每匹馬畫一條分段柱。main 上的計分版本升為 4。這筆已合入 main，尚未部署到伺服器。",
+        "summary": "資金流入指數在保留連贏和位置Q 的同時，把孖寶池併入獨贏側，孖寶不單獨計分。落飛指數和位置追趕指數仍按賠率變化排名。綜合資金列表維持精簡金額，並在上方為每匹馬畫一條分段柱。計分版本升為 4。",
         "features": [
             "綜合資金列表顯示孖寶上、孖寶下和各池份額",
         ],
@@ -33,19 +50,13 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = [
         "date": "2026-12-30",
         "version": "c5df581",
         "pr": 52,
-        "status": "已合入 main，尚未部署",
         "title": "連贏和位置Q 流入加入資金類指數",
-        "summary": "資金類指數在兩幀都有已存組合賠率時，把連贏和位置Q 流入加進 ΔWIN＋ΔPLA。缺少組合賠率的間隔仍只用 ΔWIN＋ΔPLA。落飛指數和位置追趕指數仍按賠率變化排名。main 上的計分版本升為 3。這筆已合入 main，尚未部署到伺服器。",
+        "summary": "資金類指數在兩幀都有已存組合賠率時，把連贏和位置Q 流入加進 ΔWIN＋ΔPLA。缺少組合賠率的間隔仍只用 ΔWIN＋ΔPLA。落飛指數和位置追趕指數仍按賠率變化排名。計分版本升為 3。572–575 仍沒有連贏和位置Q 組合賠率的時間序列，這些間隔仍只用 ΔWIN＋ΔPLA。",
         "features": [
             "區間資金指數、累計名次指數、突發流入指數和累計資金參考可計入組合流入",
             "綜合指數只因讀取這些名次而跟著變",
         ],
     },
-]
-
-# Newest first. ``pr`` is set only when GitHub records that pull request as merged.
-# These commits are on the server, through the live version.
-RELEASES: list[dict[str, Any]] = [
     {
         "date": "2026-12-30",
         "version": "ce33695",
@@ -784,18 +795,19 @@ def render_changelog_html() -> str:
         f"<p>{_esc(current['summary'])}</p>",
         f"<p class=\"hint\">{_esc(SCORING_VERSION_NOTE)} 只有伺服器上的版本標為已上線。目前線上版本是 {LIVE_VERSION}。</p>",
         "</div>",
-        '<section class="panel" id="changelogMerged">',
-        "<h2>已合入 main，尚未部署</h2>",
-        '<p class="hint">以下已進入 main，但還沒有部署到伺服器，不標為已上線。</p>',
     ]
-    for item in MERGED_NOT_DEPLOYED:
-        parts.append('<article class="ver-card pending">')
-        parts.append(f'<p class="ver-meta">{_meta(item, live=False)}</p>')
-        parts.append(f"<h3>{_esc(item['title'])}</h3>")
-        parts.append(f"<p>{_esc(item['summary'])}</p>")
-        parts.append(_features(item))
-        parts.append("</article>")
-    parts.append("</section>")
+    if MERGED_NOT_DEPLOYED:
+        parts.append('<section class="panel" id="changelogMerged">')
+        parts.append("<h2>已合入 main，尚未部署</h2>")
+        parts.append('<p class="hint">以下已進入 main，但還沒有部署到伺服器，不標為已上線。</p>')
+        for item in MERGED_NOT_DEPLOYED:
+            parts.append('<article class="ver-card pending">')
+            parts.append(f'<p class="ver-meta">{_meta(item, live=False)}</p>')
+            parts.append(f"<h3>{_esc(item['title'])}</h3>")
+            parts.append(f"<p>{_esc(item['summary'])}</p>")
+            parts.append(_features(item))
+            parts.append("</article>")
+        parts.append("</section>")
     parts.append('<section class="panel" id="changelogReleases">')
     parts.append("<h2>已上線版本</h2>")
     parts.append('<p class="hint">由新到舊。只列伺服器上已有的版本。版本號是當時進入 main 的提交。</p>')
