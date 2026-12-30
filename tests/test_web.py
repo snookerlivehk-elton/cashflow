@@ -107,6 +107,13 @@ def test_http_endpoints(tmp_path):
         assert "區間排名曲線" in html
         assert "歷史區間排名曲線" in html
         assert "節點重播" in html
+        assert "histIntervalRail" in html
+        assert "開始賠率" in html
+        assert "30'" in html
+        assert "0'" in html
+        assert "foldHelpText" in html
+        assert "help-q" in html
+        assert "histNodeReplayScrub" not in html
         assert "rankCurveCanvas" in html
         assert "rankCurvePicks" in html
         assert "histRankCurvePicks" in html
