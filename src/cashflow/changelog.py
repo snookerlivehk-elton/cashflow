@@ -20,6 +20,17 @@ SCORING_VERSION_NOTE = "線上計分版本 scoring_version 為 2。"
 MERGED_NOT_DEPLOYED: list[dict[str, Any]] = [
     {
         "date": "2026-12-30",
+        "version": "22ff6b9",
+        "pr": 53,
+        "status": "已合入 main，尚未部署",
+        "title": "孖寶併入獨贏側計分，並收緊綜合資金列表",
+        "summary": "資金流入指數在保留連贏和位置Q 的同時，把孖寶池併入獨贏側，孖寶不單獨計分。落飛指數和位置追趕指數仍按賠率變化排名。綜合資金列表維持精簡金額，並在上方為每匹馬畫一條分段柱。main 上的計分版本升為 4。這筆已合入 main，尚未部署到伺服器。",
+        "features": [
+            "綜合資金列表顯示孖寶上、孖寶下和各池份額",
+        ],
+    },
+    {
+        "date": "2026-12-30",
         "version": "c5df581",
         "pr": 52,
         "status": "已合入 main，尚未部署",
@@ -665,13 +676,6 @@ RELEASES: list[dict[str, Any]] = [
 
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
-    {
-        "pr": 53,
-        "version": "8afd4b4",
-        "status": "未上線",
-        "title": "孖寶併入獨贏側計分，並收緊綜合資金列表",
-        "summary": "擬把孖寶池併入獨贏側，並調整綜合資金列表的孖寶上、孖寶下和彩池份額柱。尚未合入 main，因此仍是未上線。",
-    },
     {
         "pr": 15,
         "version": "e134cf3",
