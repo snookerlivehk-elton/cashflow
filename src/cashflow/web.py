@@ -607,6 +607,79 @@ PAGE_HTML = """<!DOCTYPE html>
     background: #fff; box-shadow: 0 0 0 3px #e08a3c;
   }
   .interval-node:disabled { opacity: 0.35; cursor: default; }
+  .section-tabs {
+    display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;
+    margin: 0 0 0.85rem;
+  }
+  .section-tabs button {
+    font: inherit; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--muted); padding: 0.38rem 0.7rem;
+    cursor: pointer; font-weight: 600; font-size: 0.82rem;
+  }
+  .section-tabs button.active {
+    background: var(--accent); color: #04140c; border-color: transparent;
+  }
+  .section-more { display: none; }
+  .section-more-menu {
+    display: none; flex-wrap: wrap; gap: 0.35rem; width: 100%;
+  }
+  .section-tabs.more-open .section-more-menu { display: flex; }
+  .live-overview-rows { display: flex; flex-direction: column; gap: 0.4rem; }
+  .live-overview-row {
+    display: grid; grid-template-columns: 8.4rem minmax(0, 1fr);
+    gap: 0.35rem 0.55rem; align-items: center;
+    padding: 0.4rem 0.5rem; border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.72);
+  }
+  .live-overview-label {
+    all: unset; cursor: pointer; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center;
+    min-height: 2rem; padding: 0.25rem 0.4rem; border-radius: 6px;
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    font-size: 0.76rem; font-weight: 700; text-align: center; line-height: 1.25;
+  }
+  .live-overview-picks { display: flex; flex-wrap: nowrap; gap: 0.22rem 0.4rem; min-width: 0; }
+  .live-overview-pick {
+    display: inline-flex; align-items: baseline; gap: 0.22rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-overview-pick .horse {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 1.55rem; height: 1.55rem; border-radius: 50%;
+    border: 1px solid var(--accent); color: var(--text); font-weight: 700; font-size: 0.82rem;
+  }
+  .live-overview-pick .horse.heat-hot { background: #c45c5c; border-color: #e08a8a; color: #fff; }
+  .live-overview-pick .horse.heat-mid { background: #c9a227; border-color: #e0c56a; color: #1a1404; }
+  .live-overview-pick .horse.heat-cold { background: #3d6f99; border-color: #7eabd0; color: #fff; }
+  .live-overview-legend {
+    display: flex; flex-wrap: wrap; gap: 0.35rem 0.7rem; align-items: center;
+    margin: 0 0 0.55rem; color: var(--muted); font-size: 0.74rem;
+  }
+  .live-overview-legend i {
+    display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 50%;
+    margin-right: 0.22rem; vertical-align: -0.05rem;
+  }
+  .live-overview-legend .heat-hot { background: #c45c5c; }
+  .live-overview-legend .heat-mid { background: #c9a227; }
+  .live-overview-legend .heat-cold { background: #3d6f99; }
+  .live-overview-pick .num { color: var(--muted); font-size: 0.74rem; }
+  .live-overview-pick .chg { font-size: 0.68rem; font-weight: 700; }
+  .live-overview-row .empty { padding: 0.15rem 0; margin: 0; }
+  @media (max-width: 640px) {
+    .live-overview-row { grid-template-columns: 1fr; }
+    .live-overview-label { justify-content: flex-start; }
+    .live-overview-picks { gap: 0.12rem 0.22rem; }
+    .live-overview-pick { gap: 0.12rem; }
+    .live-overview-pick .horse { width: 1.28rem; height: 1.28rem; font-size: 0.72rem; }
+    .live-overview-pick .num { font-size: 0.66rem; }
+  }
+  #histRaceChrome[hidden],
+  [data-section-tab][hidden] { display: none !important; }
+  @media (max-width: 640px) {
+    .section-more { display: inline-flex; }
+    .section-tabs button[data-more-item="1"]:not(.active) { display: none; }
+    .section-tabs.more-open .section-more-menu button[data-more-item="1"] { display: inline-flex; }
+  }
   @media (max-width: 420px) {
     .interval-rail-inner { height: 3.55rem; }
     .interval-node { width: 2.15rem; }
@@ -651,25 +724,33 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
     <div class="meta" id="meta"></div>
     <div class="flags" id="flags"></div>
-    <section class="panel" id="moneyListPanel">
+    <nav class="section-tabs" id="liveSectionTabs" aria-label="臨場分頁"></nav>
+    <section class="panel" id="liveOverviewPanel" data-section-tab="overview">
+      <h2>總覽</h2>
+      <p class="hint">各指數目前靠前的馬和數字。完整排名留在該指數分頁。點指數名稱可打開該分頁。</p>
+      <div class="cp-meta" id="liveOverviewMeta"></div>
+      <p class="live-overview-legend" id="liveOverviewLegend">馬號由熱到冷：<span><i class="heat-hot"></i>熱 ≤5</span><span><i class="heat-mid"></i>中 ≤12</span><span><i class="heat-cold"></i>冷</span></p>
+      <div id="liveOverview"><p class="empty">載入中…</p></div>
+    </section>
+    <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>綜合資金列表</h2>
       <p class="hint">每匹馬一行，金額由彩池總額和賠率估算。合計流入是全彩池流入，有組合賠率時包含連贏和位置Q。流入按最新一個突發時間格計算。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。封盤後停在封盤時的數字。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="intervalTopPanel">
+    <section class="panel" id="intervalTopPanel" data-section-tab="interval" hidden>
       <h2>區間資金指數</h2>
       <p class="hint">按最近一次彩池或賠率有變動的相鄰幀排名。全彩池流入＝獨贏側＋位置，有組合賠率時再加連贏和位置Q。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。缺少組合賠率時仍按獨贏側＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="rankPointsPanel">
+    <section class="panel" id="rankPointsPanel" data-section-tab="rank" hidden>
       <h2>累計名次指數</h2>
       <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。獨贏側是獨贏加孖寶。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按獨贏側＋位置。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
       <div class="cp-meta" id="rankPointsMeta"></div>
       <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="indexShortenPanel">
+    <section class="panel" id="indexShortenPanel" data-section-tab="shorten" hidden>
       <h2>落飛指數（參考）</h2>
       <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。比值＝現在獨贏／基準獨贏。只留兩幀獨贏都大於 1 且小於 999 的馬。分數＝1－比值。現在獨贏低於基準（落飛）才得正分，落飛越多分越高。等於基準得 0 分，不入正分榜，可列在表底，不給名次。高於基準（回飛）按幅度扣分，分數為負。中間某一段回飛，只要現在仍低於基準，累計仍算落飛。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。歷史命中率見歷史頁和統計頁的模擬投注。</p>
       <div class="cp-meta" id="indexShortenMeta"></div>
@@ -678,7 +759,7 @@ PAGE_HTML = """<!DOCTYPE html>
         <div id="indexShortenStats"><p class="empty">載入中…</p></div>
       </div>
     </section>
-    <section class="panel" id="indexGapPanel">
+    <section class="panel" id="indexGapPanel" data-section-tab="gap" hidden>
       <h2>位置追趕指數（參考）</h2>
       <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 或達到 999 的不進占比。累計差距＝位置占比－獨贏占比。分數只在累計差距比基準擴大時給出，等於擴大的幅度。不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。歷史命中率見歷史頁和統計頁的模擬投注。</p>
       <div class="cp-meta" id="indexGapMeta"></div>
@@ -687,7 +768,7 @@ PAGE_HTML = """<!DOCTYPE html>
         <div id="indexGapStats"><p class="empty">載入中…</p></div>
       </div>
     </section>
-    <section class="panel" id="rankCurvePanel">
+    <section class="panel" id="rankCurvePanel" data-section-tab="rankcurve" hidden>
       <h2>區間排名曲線</h2>
       <p class="hint">橫軸是節點 T-30…T-1／封盤，縱軸是該區間名次，第 1 名在頂。點上的金額是該區間合計，用來分辨名次跳動是否只是很少錢。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。</p>
       <div class="curve-tools">
@@ -702,21 +783,21 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="legend" id="rankCurveLegend"></div>
       <div id="nodeReplayBoard"></div>
     </section>
-    <section class="panel" id="checkpointPanel">
+    <section class="panel" id="checkpointPanel" data-section-tab="checkpoint" hidden>
       <h2>檢查點區間資金／排名</h2>
       <p class="hint">封盤前，T-N 表示距最新快照 N 分鐘，會隨時間移動；封盤後固定為封盤前 N 分鐘。每個分頁只排該區間的全彩池流入，累計金額只作參考，不是排序依據。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="cumRefPanel">
+    <section class="panel" id="cumRefPanel" data-section-tab="cum" hidden>
       <h2>累計資金參考</h2>
       <p class="hint">檢查點累計全彩池流入只作參考，不是臨場主排名。有組合賠率時累計包含連贏和位置Q；缺少組合賠率時仍是 ΔWIN＋ΔPLA。</p>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
       <div id="cumCpBoard"></div>
     </section>
-    <section class="panel" id="curvePanel">
+    <section class="panel" id="curvePanel" data-section-tab="curve" hidden>
       <h2>臨場累積流入曲線（參考）</h2>
       <p class="hint">ΔWIN 實線 · ΔPLA 虛線 · 這是累計金額曲線，不是區間排名曲線。封盤後可重播。</p>
       <div class="curve-tools">
@@ -730,17 +811,17 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="legend" id="curveLegend"></div>
       <div id="replayBoard"></div>
     </section>
-    <section class="panel" id="countPanel">
+    <section class="panel" id="countPanel" data-section-tab="burst" hidden>
       <h2>突發流入指數（參考）</h2>
       <p class="hint">參考用。次數按固定時間格內的全彩池流入金額門檻計算。全彩池流入＝獨贏側＋位置，有組合賠率時再加連贏和位置Q；獨贏側是獨贏加孖寶。缺少組合賠率時仍按獨贏側＋位置。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="liveAnomalyPanel">
+    <section class="panel" id="liveAnomalyPanel" data-section-tab="anomaly" hidden>
       <h2>即時流入異常（參考）</h2>
       <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、獨贏側、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏側＋位置。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="consensusPanel">
+    <section class="panel" id="consensusPanel" data-section-tab="consensus" hidden>
       <h2>綜合指數</h2>
       <p class="hint">六種排序按名次換分後加權：區間資金指數 30、累計名次指數 15、落飛指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。每種第 1 名 6 分，直到第 6 名 1 分。只列綜合分最高的 6 匹，跟著刷新更新。綜合指數名次按分數排列，市場熱門名次按當時獨贏賠率由熱到冷排列。</p>
       <div id="consensusBoard"><p class="empty">載入中…</p></div>
@@ -749,7 +830,8 @@ PAGE_HTML = """<!DOCTYPE html>
 
   <section class="view" id="view-history" hidden>
     <p class="hint" id="histHint">保留約 15 個賽馬日的曲線與數字</p>
-    <section class="panel" id="histReturnsPanel">
+    <nav class="section-tabs" id="histSectionTabs" aria-label="歷史分頁"></nav>
+    <section class="panel" id="histReturnsPanel" data-section-tab="returns">
       <h2>模擬投注回報</h2>
       <p class="hint" id="histReturnsHint">獨立歷史列表，不寫進即時排行。可揀選日期期間。結果以該期間的累計回報和累計回報率為主。累計回報率＝期間內淨回報合計／成本合計。未中成本照扣，可以是負數。落注名單用該場封盤時凍結的排名。取不到的場次標成未結算。歷史列表讀已存結算。</p>
       <div class="returns-tools">
@@ -788,10 +870,12 @@ PAGE_HTML = """<!DOCTYPE html>
       <div id="histReturnsBoard"><p class="empty">載入模擬投注回報…</p></div>
       <div id="histReturnsUnsettled"></div>
     </section>
-    <div class="day-nav" id="dayNav"></div>
-    <div class="scene-nav" id="histSceneNav"></div>
-    <div class="meta" id="histMeta"></div>
-    <section class="panel" id="histRankCurvePanel">
+    <div id="histRaceChrome" hidden>
+      <div class="day-nav" id="dayNav"></div>
+      <div class="scene-nav" id="histSceneNav"></div>
+      <div class="meta" id="histMeta"></div>
+    </div>
+    <section class="panel" id="histRankCurvePanel" data-section-tab="rankcurve" hidden>
       <h2>歷史區間排名曲線</h2>
       <p class="hint">點時間軸節點可回看該區間。節點是開始賠率、30'、15'、10'、5'、4'、3'、2'、1'、0'。橫軸同樣是這些節點，縱軸是該區間名次，第 1 名在頂。金額是該區間合計。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。沒有紀錄的節點不補。</p>
       <div class="interval-rail" id="histIntervalRail" role="tablist" aria-label="歷史區間節點"></div>
@@ -801,13 +885,13 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="legend" id="histRankCurveLegend"></div>
       <div id="histNodeReplayBoard"></div>
     </section>
-    <section class="panel" id="histRankPointsPanel">
+    <section class="panel" id="histRankPointsPanel" data-section-tab="rank" hidden>
       <h2>歷史累計名次指數</h2>
       <p class="hint">參考用，不是歷史主排名。計分與臨場累計名次指數相同：固定時間格按全彩池流入名次給分後加總，有組合賠率時包含連贏和位置Q，封盤後凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
       <div class="cp-meta" id="histRankPointsMeta"></div>
       <div id="histRankPointsBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
-    <section class="panel" id="histIndexShortenPanel">
+    <section class="panel" id="histIndexShortenPanel" data-section-tab="shorten" hidden>
       <h2>歷史落飛指數（參考）</h2>
       <p class="hint">參考用，不是歷史主排名。公式與臨場落飛指數相同：對基準累計，沒變 0 分不入正分榜，回飛扣分，封盤後凍結。歷史命中率見模擬投注回報。</p>
       <div class="cp-meta" id="histIndexShortenMeta"></div>
@@ -816,7 +900,7 @@ PAGE_HTML = """<!DOCTYPE html>
         <div id="histIndexShortenStats"><p class="empty">選擇賽馬日與場次</p></div>
       </div>
     </section>
-    <section class="panel" id="histIndexGapPanel">
+    <section class="panel" id="histIndexGapPanel" data-section-tab="gap" hidden>
       <h2>歷史位置追趕指數（參考）</h2>
       <p class="hint">參考用，不是歷史主排名。公式與臨場位置追趕指數相同：對基準累計，差距擴大才得分，不變或縮小都是 0 分不扣分，封盤後凍結。歷史命中率見模擬投注回報。</p>
       <div class="cp-meta" id="histIndexGapMeta"></div>
@@ -825,31 +909,31 @@ PAGE_HTML = """<!DOCTYPE html>
         <div id="histIndexGapStats"><p class="empty">選擇賽馬日與場次</p></div>
       </div>
     </section>
-    <section class="panel">
+    <section class="panel" id="histCheckpointPanel" data-section-tab="checkpoint" hidden>
       <h2>歷史檢查點區間資金／排名</h2>
       <p class="hint">T-N 表示封盤前 N 分鐘。每個分頁顯示該區間的排名與全彩池流入，不是累計金額排名。獨贏側是獨贏加孖寶。累計只作參考。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
-    <section class="panel">
+    <section class="panel" id="histCumPanel" data-section-tab="cum" hidden>
       <h2>歷史累計資金參考</h2>
       <p class="hint">累計全彩池流入只作參考，不是歷史檢查點的排序依據。獨贏側是獨贏加孖寶。有組合賠率時包含連贏和位置Q。</p>
       <div class="cp-tabs" id="histCumCpTabs"></div>
       <div class="cp-meta" id="histCumCpMeta"></div>
       <div id="histCumCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
-    <section class="panel">
+    <section class="panel" id="histCurvePanel" data-section-tab="curve" hidden>
       <h2>歷史曲線（累計參考）</h2>
       <canvas id="histCurveCanvas" width="900" height="220"></canvas>
       <div class="legend" id="histCurveLegend"></div>
     </section>
-    <section class="panel">
+    <section class="panel" id="histCountPanel" data-section-tab="burst" hidden>
       <h2>歷史突發流入指數（參考）</h2>
       <p class="hint">參考用，不是主排名。次數與大額都按該段全彩池流入金額門檻計算。有組合賠率時包含連贏和位置Q；缺少組合賠率時仍按 ΔWIN＋ΔPLA。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。有大額流入時顯示該筆金額。</p>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
-    <section class="panel" id="histConsensusPanel">
+    <section class="panel" id="histConsensusPanel" data-section-tab="consensus" hidden>
       <h2>綜合指數</h2>
       <p class="hint">與臨場相同的加權算法：區間資金指數 30、累計名次指數 15、落飛指數 20、位置追趕指數 20、累計資金 10、突發流入指數 5。按目前選中的賽馬日與場次計算。只列綜合分最高的 6 匹。綜合指數名次按分數排列，市場熱門名次按當時獨贏賠率由熱到冷排列。</p>
       <div id="histConsensusBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -861,20 +945,21 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="day-nav" id="statsDayNav"></div>
     <div class="scene-nav" id="statsSceneNav" aria-label="統計場次"></div>
     <div class="meta" id="statsMeta"></div>
-    <div class="stats-tabs" id="statsBoardTabs"></div>
-    <section class="panel" id="statsOverviewPanel">
+    <nav class="section-tabs" id="statsSectionTabs" aria-label="統計分頁"></nav>
+    <div class="stats-tabs" id="statsBoardTabs" data-section-tab="overview" hidden></div>
+    <section class="panel" id="statsOverviewPanel" data-section-tab="overview" hidden>
       <h2>指數總覽</h2>
       <p class="hint">每個指數一列。左邊是指數名稱，右邊由左到右是臨場前 6 名馬號。落飛指數只列正分馬。旁邊的小字是即時名次變動，上升為正。點名稱可看該指數的詳細數字。</p>
       <div class="cp-meta" id="statsOverviewMeta"></div>
       <div id="statsOverview"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="statsBoardPanel" hidden>
+    <section class="panel" id="statsBoardPanel" data-section-tab="overview" hidden>
       <h2 id="statsBoardTitle">累計名次指數</h2>
       <p class="hint" id="statsBoardHint">臨場顯示最新值。封盤前 T-N 距最新快照 N 分鐘，封盤後固定為封盤前 N 分鐘。檢查點用該節點時間之前的快照重算並保存。變動是相對上一檢查點：名次上升為正。</p>
       <div class="cp-meta" id="statsBoardMeta"></div>
       <div id="statsBoard"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="statsReturnsPanel">
+    <section class="panel" id="statsReturnsPanel" data-section-tab="returns">
       <h2>模擬投注回報</h2>
       <p class="hint" id="statsReturnsHint">可選每個檢查點。封盤（最後一幀）用封盤前最後一對有變動的快照，封盤（前1分鐘）用 T-1 至封盤的區間。未封盤或節點尚未固定的場次不結算。正分榜只取正分馬。綜合指數也列入可選回報。</p>
       <div class="returns-tools">
@@ -912,15 +997,16 @@ PAGE_HTML = """<!DOCTYPE html>
   <section class="view" id="view-ops" hidden>
     <p class="hint">輪詢失誤、間隔缺口與錯誤事件（供協調／代理覆盤，非消費端資訊）</p>
     <div class="ops-grid" id="opsCards"></div>
-    <section class="panel">
+    <nav class="section-tabs" id="opsSectionTabs" aria-label="運維分頁"></nav>
+    <section class="panel" id="opsGapsPanel" data-section-tab="gaps">
       <h2>臨場間隔缺口</h2>
       <div id="opsGaps"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel">
+    <section class="panel" id="opsEventsPanel" data-section-tab="events" hidden>
       <h2>最近事件</h2>
       <div id="opsEvents"><p class="empty">載入中…</p></div>
     </section>
-    <section class="panel" id="opsOverrides">
+    <section class="panel" id="opsOverrides" data-section-tab="overrides" hidden>
       <h2>進階覆寫</h2>
       <p class="hint">臨場預設純顯示；此處可暫改視窗／刷新節奏（除錯用，不影響後端 poller）</p>
       <div class="bar">
@@ -945,6 +1031,7 @@ PAGE_HTML = """<!DOCTYPE html>
 
   <section class="view" id="view-versions" hidden>
     <p class="hint">這裡列出已進入 main 的版本、日期和變更。未合入的改動另外標為未上線，不代表已經上線。</p>
+    <nav class="section-tabs" id="versionsSectionTabs" aria-label="版本分頁"></nav>
     <!--CHANGELOG_SECTION-->
   </section>
 
@@ -1016,7 +1103,97 @@ const state = {
   statsTimer: null,
   liveDateId: null,
   raceDates: {},
+  sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' },
+  sectionMoreOpen: {},
+  liveBoard: null,
+  liveRankPoints: null,
+  liveIndexBoards: null,
+  liveAnomalies: null,
+  liveConsensus: null,
+  liveOverviewPrev: {},
 };
+
+const SECTION_PAGES = {
+  live: {
+    nav: 'liveSectionTabs',
+    defaultTab: 'overview',
+    primary: ['overview', 'money'],
+    tabs: [
+      { id: 'overview', title: '總覽' },
+      { id: 'money', title: '綜合資金列表' },
+      { id: 'interval', title: '區間資金指數' },
+      { id: 'rank', title: '累計名次指數' },
+      { id: 'shorten', title: '落飛指數（參考）' },
+      { id: 'gap', title: '位置追趕指數（參考）' },
+      { id: 'rankcurve', title: '區間排名曲線' },
+      { id: 'checkpoint', title: '檢查點區間資金／排名' },
+      { id: 'cum', title: '累計資金參考' },
+      { id: 'curve', title: '臨場累積流入曲線（參考）' },
+      { id: 'burst', title: '突發流入指數（參考）' },
+      { id: 'anomaly', title: '即時流入異常（參考）' },
+      { id: 'consensus', title: '綜合指數' },
+    ],
+  },
+  history: {
+    nav: 'histSectionTabs',
+    defaultTab: 'returns',
+    primary: ['returns'],
+    tabs: [
+      { id: 'returns', title: '模擬投注回報' },
+      { id: 'rankcurve', title: '歷史區間排名曲線' },
+      { id: 'rank', title: '歷史累計名次指數' },
+      { id: 'shorten', title: '歷史落飛指數（參考）' },
+      { id: 'gap', title: '歷史位置追趕指數（參考）' },
+      { id: 'checkpoint', title: '歷史檢查點區間資金／排名' },
+      { id: 'cum', title: '歷史累計資金參考' },
+      { id: 'curve', title: '歷史曲線（累計參考）' },
+      { id: 'burst', title: '歷史突發流入指數（參考）' },
+      { id: 'consensus', title: '綜合指數' },
+    ],
+  },
+  stats: {
+    nav: 'statsSectionTabs',
+    defaultTab: 'returns',
+    primary: ['returns', 'overview'],
+    tabs: [
+      { id: 'returns', title: '模擬投注回報' },
+      { id: 'overview', title: '指數總覽' },
+    ],
+  },
+  ops: {
+    nav: 'opsSectionTabs',
+    defaultTab: 'gaps',
+    primary: ['gaps', 'events'],
+    tabs: [
+      { id: 'gaps', title: '臨場間隔缺口' },
+      { id: 'events', title: '最近事件' },
+      { id: 'overrides', title: '進階覆寫' },
+    ],
+  },
+  versions: {
+    nav: 'versionsSectionTabs',
+    defaultTab: 'current',
+    primary: ['current', 'releases'],
+    tabs: [
+      { id: 'current', title: '目前線上版本' },
+      { id: 'releases', title: '已上線版本' },
+      { id: 'merged', title: '已合入尚未部署' },
+      { id: 'unreleased', title: '未上線' },
+      { id: 'closed', title: '已關閉未合入' },
+    ],
+  },
+};
+
+function versionSectionId(tab) {
+  return 'changelog' + String(tab || '').replace(/^./, (ch) => ch.toUpperCase());
+}
+
+function sectionTabsFor(page) {
+  const spec = SECTION_PAGES[page];
+  if (!spec) return [];
+  if (page !== 'versions') return spec.tabs;
+  return spec.tabs.filter((tab) => $(versionSectionId(tab.id)));
+}
 
 function rememberRaceDate(dateId, raceDate) {
   if (dateId == null) return;
@@ -1103,6 +1280,116 @@ function showBanner(text, kind) {
   el.textContent = text;
 }
 
+function sectionTabOf(page) {
+  const spec = SECTION_PAGES[page];
+  if (!spec) return null;
+  const current = state.sectionTab[page];
+  const tabs = sectionTabsFor(page);
+  if (tabs.some((tab) => tab.id === current)) return current;
+  return spec.defaultTab;
+}
+
+function tagVersionSections() {
+  sectionTabsFor('versions').forEach((tab) => {
+    const el = $(versionSectionId(tab.id));
+    if (el) el.setAttribute('data-section-tab', tab.id);
+  });
+}
+
+function renderSectionTabs(page) {
+  const spec = SECTION_PAGES[page];
+  const nav = spec && $(spec.nav);
+  if (!nav) return;
+  const active = sectionTabOf(page);
+  const tabs = sectionTabsFor(page);
+  const primary = new Set(spec.primary || []);
+  const moreTabs = tabs.filter((tab) => !primary.has(tab.id));
+  const moreActive = moreTabs.some((tab) => tab.id === active);
+  const btn = (tab, moreItem) => {
+    const cls = tab.id === active ? 'active' : '';
+    const more = moreItem ? ' data-more-item="1"' : '';
+    return '<button type="button" data-section="' + tab.id + '" class="' + cls + '"' + more + '>'
+      + tab.title + '</button>';
+  };
+  let html = tabs.map((tab) => btn(tab, !primary.has(tab.id))).join('');
+  if (moreTabs.length) {
+    html += '<button type="button" class="section-more' + (moreActive ? ' active' : '')
+      + '" data-more="1" aria-expanded="' + (state.sectionMoreOpen[page] ? 'true' : 'false')
+      + '">更多</button>';
+    html += '<div class="section-more-menu">'
+      + moreTabs.map((tab) => btn(tab, true)).join('')
+      + '</div>';
+  }
+  nav.innerHTML = html;
+  nav.classList.toggle('more-open', !!state.sectionMoreOpen[page]);
+}
+
+function redrawSectionCharts(page, tab) {
+  if (page === 'live' && tab === 'rankcurve') applyNodeReplay(false);
+  if (page === 'live' && tab === 'curve') {
+    drawCurve('curveCanvas', 'curveLegend', state.curve, state.replayIndex);
+  }
+  if (page === 'history' && tab === 'rankcurve') applyNodeReplay(true);
+  if (page === 'history' && tab === 'curve') {
+    drawCurve('histCurveCanvas', 'histCurveLegend', state.histCurve, null);
+  }
+}
+
+function applySectionTabs(page) {
+  const spec = SECTION_PAGES[page];
+  if (!spec) return;
+  if (page === 'versions') tagVersionSections();
+  const active = sectionTabOf(page);
+  state.sectionTab[page] = active;
+  const view = $('view-' + page);
+  if (view) {
+    view.querySelectorAll('[data-section-tab]').forEach((el) => {
+      if (page === 'stats' && (el.id === 'statsOverviewPanel' || el.id === 'statsBoardPanel')) return;
+      el.hidden = el.getAttribute('data-section-tab') !== active;
+    });
+  }
+  if (page === 'history' && $('histRaceChrome')) {
+    $('histRaceChrome').hidden = active === 'returns';
+  }
+  if (page === 'stats') {
+    const onOverview = active === 'overview';
+    const overview = state.statsBoard === 'overview';
+    if ($('statsBoardTabs')) $('statsBoardTabs').hidden = !onOverview;
+    if ($('statsOverviewPanel')) $('statsOverviewPanel').hidden = !onOverview || !overview;
+    if ($('statsBoardPanel')) $('statsBoardPanel').hidden = !onOverview || overview;
+  }
+  renderSectionTabs(page);
+  redrawSectionCharts(page, active);
+}
+
+function setSectionTab(page, tabId) {
+  const spec = SECTION_PAGES[page];
+  if (!spec || !sectionTabsFor(page).some((tab) => tab.id === tabId)) return;
+  state.sectionTab[page] = tabId;
+  state.sectionMoreOpen[page] = false;
+  applySectionTabs(page);
+}
+
+function bindSectionTabs() {
+  Object.keys(SECTION_PAGES).forEach((page) => {
+    const nav = $(SECTION_PAGES[page].nav);
+    if (!nav || nav.dataset.bound) return;
+    nav.dataset.bound = '1';
+    nav.addEventListener('click', (ev) => {
+      const more = ev.target.closest('button[data-more]');
+      if (more) {
+        state.sectionMoreOpen[page] = !state.sectionMoreOpen[page];
+        renderSectionTabs(page);
+        return;
+      }
+      const btn = ev.target.closest('button[data-section]');
+      if (!btn) return;
+      setSectionTab(page, btn.getAttribute('data-section'));
+    });
+    applySectionTabs(page);
+  });
+}
+
 function setPage(page) {
   state.page = page;
   ['live', 'history', 'stats', 'ops', 'versions'].forEach((p) => {
@@ -1112,6 +1399,7 @@ function setPage(page) {
     b.classList.toggle('active', b.getAttribute('data-page') === page);
   });
   setQs({ page: page === 'live' ? null : page });
+  applySectionTabs(page);
   if (page === 'history') loadHistory();
   if (page === 'ops') loadOps();
   if (page === 'stats') loadStatsPage();
@@ -1210,6 +1498,7 @@ async function boot() {
   }
   syncOverrideControls();
   paintLiveTune();
+  bindSectionTabs();
   $('pageNav').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-page]');
     if (btn) setPage(btn.getAttribute('data-page'));
@@ -1343,6 +1632,13 @@ async function boot() {
       if (!btn) return;
       state.statsBoard = btn.getAttribute('data-board');
       renderStatsBoard();
+    });
+  }
+  if ($('liveOverview')) {
+    $('liveOverview').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-open-tab]');
+      if (!btn) return;
+      setSectionTab('live', btn.getAttribute('data-open-tab'));
     });
   }
   if ($('statsOverview')) {
@@ -1780,6 +2076,15 @@ function clearLiveSceneView() {
   if ($('cpMeta')) $('cpMeta').textContent = '';
   state.curve = null;
   state.checkpoints = null;
+  state.liveBoard = null;
+  state.liveRankPoints = null;
+  state.liveIndexBoards = null;
+  state.liveAnomalies = null;
+  state.liveConsensus = null;
+  state.liveOverviewPrev = {};
+  state.liveOverviewNext = {};
+  if ($('liveOverview')) $('liveOverview').innerHTML = '<p class="empty">載入中…</p>';
+  if ($('liveOverviewMeta')) $('liveOverviewMeta').textContent = '';
   state.cpLabel = null;
   state.cpLabelPinned = false;
   state.cpFetchSeq += 1;
@@ -2111,6 +2416,7 @@ async function loadMoneyList(seq, scene) {
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
     renderMoneyList(data);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
     $('moneyListBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
@@ -2126,21 +2432,27 @@ async function loadRankPoints(seq, scene) {
     const data = await res.json();
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    state.liveRankPoints = data;
     renderRankPoints('rankPointsBoard', 'rankPointsMeta', data);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
+    state.liveRankPoints = null;
     $('rankPointsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
+    renderLiveOverview();
   }
 }
 
 function fmtRatio(n) {
   if (n == null || Number.isNaN(Number(n))) return '—';
-  return Number(n).toFixed(4);
+  return Number(n).toFixed(2);
 }
 function fmtScore(n) {
   if (n == null || Number.isNaN(Number(n))) return '—';
-  return Number(n).toFixed(4);
+  const pts = Number(n) * 100;
+  const digits = Math.abs(pts) < 1 && pts !== 0 ? 2 : 1;
+  return pts.toFixed(digits);
 }
 
 function renderIndexRank(boardId, rows, showRatio) {
@@ -2151,7 +2463,7 @@ function renderIndexRank(boardId, rows, showRatio) {
     return;
   }
   const fin = histFinish(boardId);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>分數</th>'
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>分數（點）</th>'
     + (showRatio ? '<th>比值</th>' : '')
     + '<th>前6</th><th>獨贏</th></tr></thead><tbody>';
   rows.forEach((e) => {
@@ -2174,7 +2486,7 @@ function renderIndexStats(statsId, rows) {
     return;
   }
   const fin = histFinish(statsId);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計分數</th><th>正分前6次數</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計分數（點）</th><th>正分前6次數</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + (e.rank == null ? '—' : e.rank) + '</td><td>' + e.horse
       + '</td>' + finishCell(fin, e.horse) + '<td class="mono">' + fmtScore(e.cum_score) + '</td><td class="mono">'
@@ -2198,6 +2510,7 @@ function renderIndexBoard(metaId, boardId, statsId, block, data, valueKey, value
       meta.textContent = '參考 · ' + nowAt + firstAt
         + ' · 抽幀 ' + (block.sampled_frames || 0) + '/' + (block.scoring_snapshot_count || data.scoring_snapshot_count || 0)
         + '（固定時間格）'
+        + ' · 分數以點顯示，1 點＝1%'
         + frozen;
     }
   }
@@ -2237,13 +2550,17 @@ async function loadIndexBoards(seq, scene) {
     const data = await res.json();
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    state.liveIndexBoards = data;
     renderIndexBoards(data, false);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
+    state.liveIndexBoards = null;
     if ($('indexShortenBoard')) $('indexShortenBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('indexGapBoard')) $('indexGapBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('indexShortenMeta')) $('indexShortenMeta').textContent = '';
     if ($('indexGapMeta')) $('indexGapMeta').textContent = '';
+    renderLiveOverview();
   }
 }
 
@@ -2312,12 +2629,16 @@ async function loadConsensus(seq, scene) {
     const data = await res.json();
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    state.liveConsensus = data;
     renderConsensus('consensusBoard', data);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
+    state.liveConsensus = null;
     if ($('consensusBoard')) {
       $('consensusBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     }
+    renderLiveOverview();
   }
 }
 
@@ -2346,12 +2667,16 @@ async function loadAnomalies(seq, scene) {
     const data = await res.json();
     if (!liveLoadCurrent(seq, scene)) return;
     if (!res.ok) throw new Error(data.error || res.statusText);
+    state.liveAnomalies = data;
     renderCountBoard('countBoard', data.count_board || []);
     renderLiveAnomalies(data.live_board || []);
+    renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
+    state.liveAnomalies = null;
     $('countBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     $('liveAnomalyBoard').innerHTML = '<p class="empty">即時異常載入失敗</p>';
+    renderLiveOverview();
   }
 }
 
@@ -2903,9 +3228,11 @@ async function loadCheckpoints(seq, scene) {
     renderCumulativeCheckpoints('cumCpTabs', 'cumCpMeta', 'cumCpBoard', state.checkpoints, state.cpLabel);
     renderLiveIntervalBoard();
     applyNodeReplay(false);
+    renderLiveOverview();
   } catch (e) {
     if (!liveCheckpointCurrent(fetchId, scene)) return;
     state.checkpoints = null;
+    renderLiveOverview();
     $('cpTabs').innerHTML = '';
     $('cpMeta').textContent = '';
     $('cpBoard').innerHTML = '<p class="empty">尚無檢查點資料</p>';
@@ -3132,6 +3459,7 @@ async function load(live, opts) {
     }
   } finally {
     if (seq === state.loadSeq) {
+      commitLiveOverviewRanks();
       state.busy = false;
       if ($('reload')) $('reload').disabled = false;
     }
@@ -3146,7 +3474,167 @@ function oddsMove(t1, t2) {
   return { zh: '持平', cls: 'move-flat' };
 }
 
+function overviewTopRows(rows, opts) {
+  const positiveOnly = !!(opts && opts.positiveOnly);
+  const valueOf = (opts && opts.valueOf) || ((row) => row.rank);
+  return (rows || [])
+    .filter((row) => row && row.horse != null)
+    .filter((row) => Number(row.rank) >= 1 && Number(row.rank) <= 6)
+    .filter((row) => !positiveOnly || Number(valueOf(row)) > 0)
+    .slice()
+    .sort((a, b) => {
+      const ar = a.rank == null ? 99 : Number(a.rank);
+      const br = b.rank == null ? 99 : Number(b.rank);
+      return ar - br || Number(a.horse) - Number(b.horse);
+    })
+    .slice(0, 6);
+}
+
+function overviewChange(boardId, horse, rank) {
+  const prev = ((state.liveOverviewPrev || {})[boardId] || {})[String(horse)];
+  if (prev == null || rank == null) return '';
+  const delta = Number(prev) - Number(rank);
+  if (!delta) return '';
+  return '<span class="chg ' + (delta > 0 ? 'chg-up' : 'chg-down') + '">'
+    + (delta > 0 ? '+' : '') + delta + '</span>';
+}
+
+function rememberOverviewRanks(boardId, rows) {
+  const next = {};
+  (rows || []).forEach((row) => {
+    if (row && row.horse != null && row.rank != null) next[String(row.horse)] = Number(row.rank);
+  });
+  state.liveOverviewNext = state.liveOverviewNext || {};
+  state.liveOverviewNext[boardId] = next;
+}
+
+function commitLiveOverviewRanks() {
+  if (state.liveOverviewNext) state.liveOverviewPrev = state.liveOverviewNext;
+  state.liveOverviewNext = {};
+}
+
+function currentWinOdds(horse) {
+  const key = String(horse);
+  const rows = [];
+  if (state.liveBoard && Array.isArray(state.liveBoard.leaderboard)) rows.push(...state.liveBoard.leaderboard);
+  if (state.liveRankPoints && Array.isArray(state.liveRankPoints.leaderboard)) rows.push(...state.liveRankPoints.leaderboard);
+  const boards = state.liveIndexBoards || {};
+  if (boards.shorten && Array.isArray(boards.shorten.leaderboard)) rows.push(...boards.shorten.leaderboard);
+  if (boards.gap_widen && Array.isArray(boards.gap_widen.leaderboard)) rows.push(...boards.gap_widen.leaderboard);
+  if (state.liveConsensus && Array.isArray(state.liveConsensus.horses)) rows.push(...state.liveConsensus.horses);
+  if (state.liveAnomalies && Array.isArray(state.liveAnomalies.count_board)) rows.push(...state.liveAnomalies.count_board);
+  for (const row of rows) {
+    if (!row || String(row.horse) !== key) continue;
+    const odds = row.odds_win != null ? row.odds_win : row.odds_t2;
+    const n = Number(odds);
+    if (Number.isFinite(n) && n > 1 && n < 999) return n;
+  }
+  return null;
+}
+
+function winHeatBand(odds) {
+  const n = Number(odds);
+  if (!Number.isFinite(n) || n <= 1 || n >= 999) return '';
+  if (n <= 5) return 'heat-hot';
+  if (n <= 12) return 'heat-mid';
+  return 'heat-cold';
+}
+
+function liveCumulativeRows() {
+  const board = state.checkpoints;
+  if (!board || !board.frames || !board.frames.length) return [];
+  const label = state.cpLabel || board.latest_label || board.frames[board.frames.length - 1].label;
+  const frame = board.frames.find((f) => f.label === label) || board.frames[board.frames.length - 1];
+  return (frame && frame.cumulative_leaderboard) || [];
+}
+
+function renderLiveOverview() {
+  const box = $('liveOverview');
+  if (!box) return;
+  const shorten = state.liveIndexBoards && state.liveIndexBoards.shorten;
+  const gap = state.liveIndexBoards && state.liveIndexBoards.gap_widen;
+  const boards = [
+    {
+      id: 'consensus', tab: 'consensus', title: '綜合指數',
+      rows: overviewTopRows((state.liveConsensus && state.liveConsensus.horses) || []),
+      num: (row) => row.score == null ? '—' : String(row.score),
+    },
+    {
+      id: 'interval', tab: 'interval', title: '區間資金指數',
+      rows: overviewTopRows((state.liveBoard && state.liveBoard.leaderboard) || []),
+      num: (row) => moneyWan(row.delta_investment_est),
+    },
+    {
+      id: 'rank', tab: 'rank', title: '累計名次指數',
+      rows: overviewTopRows((state.liveRankPoints && state.liveRankPoints.leaderboard) || []),
+      num: (row) => row.points == null ? '—' : String(row.points),
+    },
+    {
+      id: 'shorten', tab: 'shorten', title: '落飛指數',
+      rows: overviewTopRows((shorten && shorten.leaderboard) || [], { positiveOnly: true, valueOf: (row) => row.score }),
+      num: (row) => fmtScore(row.score),
+    },
+    {
+      id: 'gap', tab: 'gap', title: '位置追趕指數',
+      rows: overviewTopRows((gap && gap.leaderboard) || [], { positiveOnly: true, valueOf: (row) => row.score }),
+      num: (row) => fmtScore(row.score),
+    },
+    {
+      id: 'cum', tab: 'cum', title: '累計資金參考',
+      rows: overviewTopRows(liveCumulativeRows()),
+      num: (row) => moneyWan(row.delta_investment_est),
+    },
+    {
+      id: 'burst', tab: 'burst', title: '突發流入指數',
+      rows: overviewTopRows(((state.liveAnomalies && state.liveAnomalies.count_board) || [])
+        .filter((row) => Number(row.event_count) > 0)),
+      num: (row) => (row.event_count == null ? '—' : String(row.event_count)),
+    },
+    {
+      id: 'anomaly', tab: 'anomaly', title: '即時流入異常',
+      rows: overviewTopRows(((state.liveAnomalies && state.liveAnomalies.live_board) || [])
+        .map((row, i) => Object.assign({ rank: i + 1 }, row))),
+      num: (row) => moneyWan(row.amount),
+    },
+  ];
+  const ready = state.liveBoard || state.liveConsensus || state.liveRankPoints;
+  if (!ready) {
+    box.innerHTML = '<p class="empty">載入中…</p>';
+    return;
+  }
+  if ($('liveOverviewMeta')) {
+    const life = state.lifecycle ? lifeZh(state.lifecycle) : '';
+    $('liveOverviewMeta').textContent = (state.scene != null ? ('場次 ' + state.scene) : '')
+      + (life ? (' · ' + life) : '')
+      + ' · 只列目前靠前馬號和數字 · 金額以萬 · 落飛和位置追趕以點，1 點＝1%';
+  }
+  let html = '<div class="live-overview-rows">';
+  boards.forEach((board) => {
+    html += '<div class="live-overview-row">'
+      + '<button type="button" class="live-overview-label" data-open-tab="' + board.tab + '">'
+      + board.title + '</button>';
+    if (!board.rows.length) {
+      html += '<p class="empty">尚無靠前馬號</p>';
+    } else {
+      html += '<div class="live-overview-picks">';
+      board.rows.forEach((row) => {
+        const heat = winHeatBand(currentWinOdds(row.horse));
+        html += '<span class="live-overview-pick"><span class="horse' + (heat ? (' ' + heat) : '') + '">' + row.horse + '</span>'
+          + '<span class="num">' + board.num(row) + '</span>'
+          + overviewChange(board.id, row.horse, row.rank)
+          + '</span>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    rememberOverviewRanks(board.id, board.rows);
+  });
+  html += '</div>';
+  box.innerHTML = html;
+}
+
 function render(data) {
+  state.liveBoard = data;
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
   if (data.scene_num != null) state.loadedScene = Number(data.scene_num);
   else state.loadedScene = Number(state.scene);
@@ -3205,6 +3693,7 @@ function render(data) {
         boardBox.innerHTML = '<p class="empty">尚無區間排名（需要 ≥2 幀快照）</p>';
       }
     }
+    renderLiveOverview();
     return;
   }
   const comboCol = rows.some((e) => e.delta_combo != null);
@@ -3234,6 +3723,7 @@ function render(data) {
   });
   html += '</tbody></table>';
   if (boardBox) boardBox.innerHTML = html;
+  renderLiveOverview();
 }
 
 function fmtMoney(n) {
@@ -3716,9 +4206,12 @@ function statsLagText(data) {
 
 function renderStatsBoard() {
   renderStatsTabs();
+  const onOverviewTab = sectionTabOf('stats') === 'overview';
   const overview = state.statsBoard === 'overview';
-  if ($('statsOverviewPanel')) $('statsOverviewPanel').hidden = !overview;
-  if ($('statsBoardPanel')) $('statsBoardPanel').hidden = overview;
+  if ($('statsBoardTabs')) $('statsBoardTabs').hidden = !onOverviewTab;
+  if ($('statsOverviewPanel')) $('statsOverviewPanel').hidden = !onOverviewTab || !overview;
+  if ($('statsBoardPanel')) $('statsBoardPanel').hidden = !onOverviewTab || overview;
+  if (!onOverviewTab) return;
   if (overview) {
     renderStatsOverview();
     return;
