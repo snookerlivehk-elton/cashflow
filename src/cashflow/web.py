@@ -638,7 +638,7 @@ PAGE_HTML = """<!DOCTYPE html>
     background: var(--panel); color: var(--text); border: 1px solid var(--line);
     font-size: 0.76rem; font-weight: 700; text-align: center; line-height: 1.25;
   }
-  .live-overview-picks { display: flex; flex-wrap: wrap; gap: 0.28rem 0.55rem; min-width: 0; }
+  .live-overview-picks { display: flex; flex-wrap: nowrap; gap: 0.22rem 0.4rem; min-width: 0; }
   .live-overview-pick {
     display: inline-flex; align-items: baseline; gap: 0.22rem;
     font-variant-numeric: tabular-nums;
@@ -654,6 +654,10 @@ PAGE_HTML = """<!DOCTYPE html>
   @media (max-width: 640px) {
     .live-overview-row { grid-template-columns: 1fr; }
     .live-overview-label { justify-content: flex-start; }
+    .live-overview-picks { gap: 0.12rem 0.22rem; }
+    .live-overview-pick { gap: 0.12rem; }
+    .live-overview-pick .horse { width: 1.28rem; height: 1.28rem; font-size: 0.72rem; }
+    .live-overview-pick .num { font-size: 0.66rem; }
   }
   #histRaceChrome[hidden],
   [data-section-tab][hidden] { display: none !important; }
@@ -2422,11 +2426,13 @@ async function loadRankPoints(seq, scene) {
 
 function fmtRatio(n) {
   if (n == null || Number.isNaN(Number(n))) return '—';
-  return Number(n).toFixed(4);
+  return Number(n).toFixed(2);
 }
 function fmtScore(n) {
   if (n == null || Number.isNaN(Number(n))) return '—';
-  return Number(n).toFixed(4);
+  const pts = Number(n) * 100;
+  const digits = Math.abs(pts) < 1 && pts !== 0 ? 2 : 1;
+  return pts.toFixed(digits);
 }
 
 function renderIndexRank(boardId, rows, showRatio) {
@@ -2437,7 +2443,7 @@ function renderIndexRank(boardId, rows, showRatio) {
     return;
   }
   const fin = histFinish(boardId);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>分數</th>'
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>分數（點）</th>'
     + (showRatio ? '<th>比值</th>' : '')
     + '<th>前6</th><th>獨贏</th></tr></thead><tbody>';
   rows.forEach((e) => {
@@ -2460,7 +2466,7 @@ function renderIndexStats(statsId, rows) {
     return;
   }
   const fin = histFinish(statsId);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計分數</th><th>正分前6次數</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計分數（點）</th><th>正分前6次數</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + (e.rank == null ? '—' : e.rank) + '</td><td>' + e.horse
       + '</td>' + finishCell(fin, e.horse) + '<td class="mono">' + fmtScore(e.cum_score) + '</td><td class="mono">'
@@ -2484,6 +2490,7 @@ function renderIndexBoard(metaId, boardId, statsId, block, data, valueKey, value
       meta.textContent = '參考 · ' + nowAt + firstAt
         + ' · 抽幀 ' + (block.sampled_frames || 0) + '/' + (block.scoring_snapshot_count || data.scoring_snapshot_count || 0)
         + '（固定時間格）'
+        + ' · 分數以點顯示，1 點＝1%'
         + frozen;
     }
   }
@@ -3508,7 +3515,7 @@ function renderLiveOverview() {
     {
       id: 'interval', tab: 'interval', title: '區間資金指數',
       rows: overviewTopRows((state.liveBoard && state.liveBoard.leaderboard) || []),
-      num: (row) => fmt(row.delta_investment_est),
+      num: (row) => moneyWan(row.delta_investment_est),
     },
     {
       id: 'rank', tab: 'rank', title: '累計名次指數',
@@ -3528,7 +3535,7 @@ function renderLiveOverview() {
     {
       id: 'cum', tab: 'cum', title: '累計資金參考',
       rows: overviewTopRows(liveCumulativeRows()),
-      num: (row) => fmt(row.delta_investment_est),
+      num: (row) => moneyWan(row.delta_investment_est),
     },
     {
       id: 'burst', tab: 'burst', title: '突發流入指數',
@@ -3540,7 +3547,7 @@ function renderLiveOverview() {
       id: 'anomaly', tab: 'anomaly', title: '即時流入異常',
       rows: overviewTopRows(((state.liveAnomalies && state.liveAnomalies.live_board) || [])
         .map((row, i) => Object.assign({ rank: i + 1 }, row))),
-      num: (row) => fmt(row.amount),
+      num: (row) => moneyWan(row.amount),
     },
   ];
   const ready = state.liveBoard || state.liveConsensus || state.liveRankPoints;
@@ -3552,7 +3559,7 @@ function renderLiveOverview() {
     const life = state.lifecycle ? lifeZh(state.lifecycle) : '';
     $('liveOverviewMeta').textContent = (state.scene != null ? ('場次 ' + state.scene) : '')
       + (life ? (' · ' + life) : '')
-      + ' · 只列目前靠前馬號和數字';
+      + ' · 只列目前靠前馬號和數字 · 金額以萬 · 落飛和位置追趕以點，1 點＝1%';
   }
   let html = '<div class="live-overview-rows">';
   boards.forEach((board) => {
