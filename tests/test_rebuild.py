@@ -56,7 +56,7 @@ def test_rebuild_dry_run_writes_nothing(tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["applied"] is False
     row = report["scenes"][0]
-    assert (row["old_version"], row["new_version"]) == (1, 3)
+    assert (row["old_version"], row["new_version"]) == (1, 4)
     assert _files(tmp_path) == before
 
 
@@ -71,13 +71,13 @@ def test_rebuild_apply_backs_up_and_is_idempotent(tmp_path, capsys):
     assert (backup / "returns" / "571.json").is_file()
 
     board = CheckpointBoardStore(tmp_path / "checkpoints").load(5, date_id=571)
-    assert board.scoring_version == 3
+    assert board.scoring_version == 4
     for frame in board.frames:
         assert frame.stat_boards["consensus"]["weights"] == dict(WEIGHTS)
-    assert ReturnStore(tmp_path / "returns").load(571)["races"]["5"]["scoring_version"] == 3
+    assert ReturnStore(tmp_path / "returns").load(571)["races"]["5"]["scoring_version"] == 4
     nodes = ReturnStore(tmp_path / "returns" / "checkpoints").load(571)["checkpoints"]
     assert len(nodes) == 9
-    assert all(n["races"]["5"]["scoring_version"] == 3 for n in nodes.values())
+    assert all(n["races"]["5"]["scoring_version"] == 4 for n in nodes.values())
 
     first = {k: v for k, v in _files(tmp_path).items() if not k.startswith("backups")}
     assert main(args) == 0

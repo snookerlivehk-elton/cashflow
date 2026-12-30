@@ -2685,7 +2685,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     '實際時間 ' + shortTime(checkpointSampleTime(frame)),
     off,
     staleSampleZh(frame),
-    board.scoring_version && board.scoring_version !== 3 ? '舊版計分' : '',
+    board.scoring_version && board.scoring_version !== 4 ? '舊版計分' : '',
     '區間ΔP ' + fmt(frame.delta_pool),
     '累計ΔP參考 ' + fmt(frame.cum_delta_pool),
   ].filter(Boolean).join(' · ');
@@ -3396,7 +3396,7 @@ function renderStatsOverview() {
 function statsLagText(data) {
   const lag = (data.nodes || []).filter((n) => n.lag_zh && n.reached !== false)
     .map((n) => (n.label_zh || n.label) + ' ' + n.lag_zh);
-  if (data.scoring_version && data.scoring_version !== 3) lag.unshift('舊版計分');
+  if (data.scoring_version && data.scoring_version !== 4) lag.unshift('舊版計分');
   return lag.length ? ' · ' + lag.join(' · ') : '';
 }
 
