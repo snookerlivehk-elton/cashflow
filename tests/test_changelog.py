@@ -12,6 +12,7 @@ from cashflow.changelog import (
     LIVE_VERSION,
     MERGED_NOT_DEPLOYED,
     RELEASES,
+    SCORING_VERSION_NOTE,
     UNRELEASED,
     changelog_payload,
 )
@@ -33,16 +34,18 @@ FORBIDDEN = (
 
 def test_changelog_lists_current_main_and_real_commits():
     payload = changelog_payload()
-    assert payload["current_version"] == "ce33695"
-    assert payload["live_version"] == "ce33695"
-    assert payload["main_version"] == "22ff6b9"
-    assert CURRENT_VERSION == "ce33695"
-    assert LIVE_VERSION == "ce33695"
-    assert payload["current"]["pr"] == 50
+    assert payload["current_version"] == "4c63276"
+    assert payload["live_version"] == "4c63276"
+    assert payload["main_version"] == "4c63276"
+    assert CURRENT_VERSION == "4c63276"
+    assert LIVE_VERSION == "4c63276"
+    assert payload["current"]["pr"] == 54
+    assert payload["current_date"] == "2026-12-30"
     versions = [item["version"] for item in RELEASES]
-    assert versions[0] == "ce33695"
-    assert "c5df581" not in versions
-    assert "22ff6b9" not in versions
+    assert versions[0] == "4c63276"
+    assert versions[1] == "22ff6b9"
+    assert versions[2] == "c5df581"
+    assert "ce33695" in versions
     assert len(versions) == len(set(versions))
     repo = Path(__file__).resolve().parents[1]
     for item in RELEASES:
@@ -54,24 +57,24 @@ def test_changelog_lists_current_main_and_real_commits():
             cwd=repo,
         )
         merged = subprocess.check_output(
-            ["git", "merge-base", "--is-ancestor", item["version"], "ce33695"],
+            ["git", "merge-base", "--is-ancestor", item["version"], "4c63276"],
             cwd=repo,
         )
         assert merged == b""
-    pending = {item["pr"]: item for item in MERGED_NOT_DEPLOYED}
-    assert set(pending) == {52, 53}
-    assert pending[53]["version"] == "22ff6b9"
-    assert pending[52]["version"] == "c5df581"
-    assert pending[53]["status"] == "已合入 main，尚未部署"
-    assert pending[52]["status"] == "已合入 main，尚未部署"
-    subprocess.check_call(
-        ["git", "merge-base", "--is-ancestor", "22ff6b9", "HEAD"],
-        cwd=repo,
-    )
-    subprocess.check_call(
-        ["git", "merge-base", "--is-ancestor", "c5df581", "HEAD"],
-        cwd=repo,
-    )
+    live_prs = {item["pr"]: item for item in RELEASES if item.get("pr") in {52, 53, 54}}
+    assert set(live_prs) == {52, 53, 54}
+    for item in live_prs.values():
+        assert item["date"] == "2026-12-30"
+        assert item["version"] in versions
+        assert "已合入 main，尚未部署" not in item.get("status", "")
+        assert "尚未部署到伺服器" not in item["summary"]
+    assert MERGED_NOT_DEPLOYED == []
+    assert payload["merged_not_deployed"] == []
+    assert "scoring_version 為 4" in SCORING_VERSION_NOTE
+    assert "572–575" in SCORING_VERSION_NOTE
+    assert "重建" in SCORING_VERSION_NOTE
+    assert "連贏和位置Q" in SCORING_VERSION_NOTE
+    assert payload["scoring_note"] == SCORING_VERSION_NOTE
     for word in ("封盤", "模擬投注", "市場熱門對照", "落飛", "回飛"):
         blob = json.dumps(payload, ensure_ascii=False)
         assert word in blob
@@ -83,21 +86,21 @@ def test_changelog_lists_current_main_and_real_commits():
 def test_unreleased_work_is_not_marked_live():
     payload = changelog_payload()
     live_versions = {item["version"] for item in payload["releases"]}
+    live_prs = {item["pr"] for item in payload["releases"] if item.get("pr")}
     open_prs = {item["pr"] for item in UNRELEASED}
+    assert 52 in live_prs
+    assert 53 in live_prs
+    assert 54 in live_prs
     assert 52 not in open_prs
     assert 53 not in open_prs
+    assert 54 not in open_prs
     assert {15, 13, 17, 21, 23, 24} <= open_prs
     for item in payload["unreleased"]:
         assert item["status"] == "未上線"
         assert item["pr"] not in {row.get("pr") for row in payload["releases"]}
         if item["pr"] in {15, 13, 17}:
             assert item["version"] not in live_versions
-    deployed = {item["pr"]: item for item in payload["merged_not_deployed"]}
-    assert set(deployed) == {52, 53}
-    for item in deployed.values():
-        assert item["status"] == "已合入 main，尚未部署"
-        assert "已上線" not in item["status"]
-        assert item["version"] not in live_versions
+    assert payload["merged_not_deployed"] == []
     assert payload["closed_unmerged"][0]["pr"] == 51
     assert "未合入" in payload["closed_unmerged"][0]["status"]
 
@@ -128,14 +131,22 @@ def test_versions_page_and_api(tmp_path):
         assert ">版本<" in page
         assert 'id="view-versions"' in page
         assert "changelogCurrent" in page
-        assert "ce33695" in page
+        assert "4c63276" in page
         assert "c5df581" in page
         assert "22ff6b9" in page
-        assert "尚未部署" in page
+        assert "已合入 main，尚未部署" not in page
+        assert "changelogMerged" not in page
         assert "未上線" in page
+        assert "已上線" in page
+        assert "PR 54" in page
         assert "PR 53" in page
         assert "PR 52" in page
         assert "目前線上版本" in page
+        assert "2026-12-30 · 4c63276 · PR 54 · 已上線" in page
+        assert "2026-12-30 · 22ff6b9 · PR 53 · 已上線" in page
+        assert "2026-12-30 · c5df581 · PR 52 · 已上線" in page
+        assert "scoring_version 為 4" in page
+        assert "572–575" in page
         assert "市場熱門對照" in page
         assert "模擬投注" in page
         assert "落飛" in page
@@ -150,12 +161,14 @@ def test_versions_page_and_api(tmp_path):
         res = conn.getresponse()
         payload = json.loads(res.read())
         assert res.status == 200
-        assert payload["current_version"] == "ce33695"
-        assert payload["releases"][0]["version"] == "ce33695"
-        assert payload["main_version"] == "22ff6b9"
-        assert any(item["pr"] == 52 and item["status"] == "已合入 main，尚未部署" for item in payload["merged_not_deployed"])
-        assert any(item["pr"] == 53 and item["status"] == "已合入 main，尚未部署" for item in payload["merged_not_deployed"])
-        assert all(item["pr"] not in {52, 53} for item in payload["unreleased"])
+        assert payload["current_version"] == "4c63276"
+        assert payload["releases"][0]["version"] == "4c63276"
+        assert payload["main_version"] == "4c63276"
+        assert payload["merged_not_deployed"] == []
+        assert any(item["pr"] == 52 for item in payload["releases"])
+        assert any(item["pr"] == 53 for item in payload["releases"])
+        assert any(item["pr"] == 54 for item in payload["releases"])
+        assert all(item["pr"] not in {52, 53, 54} for item in payload["unreleased"])
     finally:
         httpd.shutdown()
         state.stop_poller()
