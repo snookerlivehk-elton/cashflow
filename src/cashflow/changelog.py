@@ -9,13 +9,31 @@ from __future__ import annotations
 import html
 from typing import Any
 
-# Live ``main`` at the time this page was written. Handover notes record the
-# same commit as the version running on the server on 2026-12-30.
-CURRENT_VERSION = "ce33695"
+# Server version. Handover notes and the public site still match this commit.
+# Do not treat a later ``main`` commit as live until it is on the server.
+LIVE_VERSION = "ce33695"
+CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2026-12-30"
-SCORING_VERSION_NOTE = "計分版本 scoring_version 為 2。"
+SCORING_VERSION_NOTE = "線上計分版本 scoring_version 為 2。"
+
+# Merged to main, not yet on the server.
+MERGED_NOT_DEPLOYED: list[dict[str, Any]] = [
+    {
+        "date": "2026-12-30",
+        "version": "c5df581",
+        "pr": 52,
+        "status": "已合入 main，尚未部署",
+        "title": "連贏和位置Q 流入加入資金類指數",
+        "summary": "資金類指數在兩幀都有已存組合賠率時，把連贏和位置Q 流入加進 ΔWIN＋ΔPLA。缺少組合賠率的間隔仍只用 ΔWIN＋ΔPLA。落飛指數和位置追趕指數仍按賠率變化排名。main 上的計分版本升為 3。這筆已合入 main，尚未部署到伺服器。",
+        "features": [
+            "區間資金指數、累計名次指數、突發流入指數和累計資金參考可計入組合流入",
+            "綜合指數只因讀取這些名次而跟著變",
+        ],
+    },
+]
 
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
+# These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
     {
         "date": "2026-12-30",
@@ -649,17 +667,10 @@ RELEASES: list[dict[str, Any]] = [
 UNRELEASED: list[dict[str, Any]] = [
     {
         "pr": 53,
-        "version": "e4865bd",
+        "version": "8afd4b4",
         "status": "未上線",
-        "title": "臨場綜合資金列表顯示孖寶彩池和估算的孖寶上、孖寶下",
-        "summary": "擬在綜合資金列表顯示已保存的孖寶彩池，以及按獨贏賠率估算的孖寶上、孖寶下。只作展示，不進入正式指數。尚未合入 main。",
-    },
-    {
-        "pr": 52,
-        "version": "44629d6",
-        "status": "未上線",
-        "title": "連贏和位置Q 流入加入資金類指數",
-        "summary": "擬讓資金類指數在兩幀都有真實組合賠率時，把連贏和位置Q 流入算進去。落飛指數和位置追趕指數仍按賠率變化排名。尚未合入 main，也還缺下一個真實賽日的組合賠率。",
+        "title": "孖寶併入獨贏側計分，並收緊綜合資金列表",
+        "summary": "擬把孖寶池併入獨贏側，並調整綜合資金列表的孖寶上、孖寶下和彩池份額柱。尚未合入 main，因此仍是未上線。",
     },
     {
         "pr": 15,
@@ -717,16 +728,20 @@ CLOSED_UNMERGED: list[dict[str, Any]] = [
 
 def changelog_payload() -> dict[str, Any]:
     """JSON for the version page and tests."""
-    current = next(item for item in RELEASES if item["version"] == CURRENT_VERSION)
+    current = next(item for item in RELEASES if item["version"] == LIVE_VERSION)
+    main_head = MERGED_NOT_DEPLOYED[0] if MERGED_NOT_DEPLOYED else current
     return {
-        "current_version": CURRENT_VERSION,
+        "current_version": LIVE_VERSION,
+        "live_version": LIVE_VERSION,
+        "main_version": main_head["version"],
         "current_date": CURRENT_DATE,
         "scoring_note": SCORING_VERSION_NOTE,
         "current": current,
         "releases": RELEASES,
+        "merged_not_deployed": MERGED_NOT_DEPLOYED,
         "unreleased": UNRELEASED,
         "closed_unmerged": CLOSED_UNMERGED,
-        "source_note": "內容來自已進入 main 的提交、已合併的拉取請求，以及交接紀錄。未合入的改動列在未上線。",
+        "source_note": "已上線只列伺服器上的版本。已合入 main 但尚未部署的改動分開列出。未合入的改動列在未上線。",
     }
 
 
@@ -756,21 +771,32 @@ def _features(item: dict[str, Any]) -> str:
 
 def render_changelog_html() -> str:
     """Server-rendered version list so the page is readable without extra script."""
-    current = next(item for item in RELEASES if item["version"] == CURRENT_VERSION)
+    current = next(item for item in RELEASES if item["version"] == LIVE_VERSION)
     parts = [
         '<div class="ver-card current" id="changelogCurrent">',
-        "<h2>目前 main</h2>",
+        "<h2>目前線上版本</h2>",
         f'<p class="ver-meta">{_meta(current, live=True)}</p>',
         f"<p>{_esc(current['title'])}</p>",
         f"<p>{_esc(current['summary'])}</p>",
-        f"<p class=\"hint\">{_esc(SCORING_VERSION_NOTE)} 交接紀錄記載 2026-12-30 線上版本同為 {CURRENT_VERSION}。</p>",
+        f"<p class=\"hint\">{_esc(SCORING_VERSION_NOTE)} 只有伺服器上的版本標為已上線。目前線上版本是 {LIVE_VERSION}。</p>",
         "</div>",
-        '<section class="panel" id="changelogReleases">',
-        "<h2>已上線版本</h2>",
-        '<p class="hint">由新到舊。版本號是進入 main 的提交。有拉取請求編號的，是 GitHub 上記錄為已合併的項目。</p>',
+        '<section class="panel" id="changelogMerged">',
+        "<h2>已合入 main，尚未部署</h2>",
+        '<p class="hint">以下已進入 main，但還沒有部署到伺服器，不標為已上線。</p>',
     ]
+    for item in MERGED_NOT_DEPLOYED:
+        parts.append('<article class="ver-card pending">')
+        parts.append(f'<p class="ver-meta">{_meta(item, live=False)}</p>')
+        parts.append(f"<h3>{_esc(item['title'])}</h3>")
+        parts.append(f"<p>{_esc(item['summary'])}</p>")
+        parts.append(_features(item))
+        parts.append("</article>")
+    parts.append("</section>")
+    parts.append('<section class="panel" id="changelogReleases">')
+    parts.append("<h2>已上線版本</h2>")
+    parts.append('<p class="hint">由新到舊。只列伺服器上已有的版本。版本號是當時進入 main 的提交。</p>')
     for item in RELEASES:
-        current_cls = " current" if item["version"] == CURRENT_VERSION else ""
+        current_cls = " current" if item["version"] == LIVE_VERSION else ""
         parts.append(f'<article class="ver-card{current_cls}">')
         parts.append(f'<p class="ver-meta">{_meta(item, live=True)}</p>')
         parts.append(f"<h3>{_esc(item['title'])}</h3>")
