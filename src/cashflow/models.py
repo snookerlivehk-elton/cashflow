@@ -56,6 +56,23 @@ class OddsSnapshot:
     def pool_pla(self) -> float:
         return float(self.pool.get("PLA", 0.0))
 
+    @property
+    def pool_dbl(self) -> float:
+        """Saved 孖寶 pool. Missing or unusable values count as 0."""
+        raw = self.pool.get("DBL")
+        if raw is None or raw == "":
+            return 0.0
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            return 0.0
+        return value if value > 0 else 0.0
+
+    @property
+    def pool_win_side(self) -> float:
+        """Win-side pool used by money-flow indexes: 獨贏 + 孖寶."""
+        return self.pool_win + self.pool_dbl
+
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self) if self.combo is None else asdict(replace(self, combo=None))
         out.pop("combo", None)
