@@ -80,6 +80,7 @@ from .money_list import build_money_list
 from .finalize import FINALIZE_INTERVAL_SEC, finalize_pending_days
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
+from .changelog import changelog_payload, render_changelog_html
 
 log = logging.getLogger(__name__)
 
@@ -547,7 +548,20 @@ PAGE_HTML = """<!DOCTYPE html>
     border-color: #1f8a46;
     color: #1f8a46;
   }
+  .ver-card {
+    border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.72); padding: 0.8rem 0.9rem; margin: 0 0 0.7rem;
+  }
+  .ver-card.current { border-color: var(--accent); }
+  .ver-card.pending { border-color: #5a4a22; }
+  .ver-card h2, .ver-card h3 { margin: 0.15rem 0 0.35rem; font-size: 1rem; font-weight: 650; }
+  .ver-card p { margin: 0.25rem 0; }
+  .ver-card ul { margin: 0.35rem 0 0; padding-left: 1.15rem; color: var(--text); }
+  .ver-card li { margin: 0.15rem 0; }
+  .ver-meta { color: var(--muted); font-size: 0.8rem; margin: 0; }
+  .ver-card.pending .ver-meta { color: var(--warn); }
   @media (max-width: 420px) {
+    .ver-card { padding: 0.7rem 0.75rem; }
     .stats-overview-rows { padding: 0.32rem; gap: 0.28rem; }
     .stats-overview-row {
       grid-template-columns: 5.35rem minmax(0, 1fr) auto;
@@ -575,6 +589,7 @@ PAGE_HTML = """<!DOCTYPE html>
       <button type="button" data-page="history">歷史</button>
       <button type="button" data-page="stats">統計</button>
       <button type="button" data-page="ops">運維</button>
+      <button type="button" data-page="versions">版本</button>
     </nav>
   </div>
 
@@ -881,6 +896,11 @@ PAGE_HTML = """<!DOCTYPE html>
     <button type="button" class="action secondary" id="opsReload">刷新運維</button>
   </section>
 
+  <section class="view" id="view-versions" hidden>
+    <p class="hint">這裡列出已進入 main 的版本、日期和變更。未合入的改動另外標為未上線，不代表已經上線。</p>
+    <!--CHANGELOG_SECTION-->
+  </section>
+
   <footer id="disclaimer"></footer>
 </main>
 <script>
@@ -1037,7 +1057,7 @@ function showBanner(text, kind) {
 
 function setPage(page) {
   state.page = page;
-  ['live', 'history', 'stats', 'ops'].forEach((p) => {
+  ['live', 'history', 'stats', 'ops', 'versions'].forEach((p) => {
     $('view-' + p).hidden = p !== page;
   });
   [...$('pageNav').querySelectorAll('button')].forEach((b) => {
@@ -1284,7 +1304,7 @@ async function boot() {
   }
 
   const page = qsParam('page') || 'live';
-  if (page === 'history' || page === 'ops' || page === 'stats') setPage(page);
+  if (page === 'history' || page === 'ops' || page === 'stats' || page === 'versions') setPage(page);
   else {
     await refreshSceneStatus();
     if (qsParam('scene') != null && qsParam('scene') !== '') {
@@ -5156,6 +5176,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 self._json(200, state.ops_payload(date_id=date_id))
                 return
+            if path == "/api/changelog":
+                self._json(200, changelog_payload())
+                return
 
             self._json(404, {"error": "not found"})
 
@@ -5289,6 +5312,9 @@ def serve(
     finally:
         app.stop_poller()
         httpd.server_close()
+
+
+PAGE_HTML = PAGE_HTML.replace("<!--CHANGELOG_SECTION-->", render_changelog_html())
 
 
 def main() -> None:
