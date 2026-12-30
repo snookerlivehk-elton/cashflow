@@ -18,6 +18,7 @@ from .leaderboard import DISCLAIMER, race_state_for
 from .models import OddsSnapshot
 from .ranking import horse_sort_key
 from .sampling import BASELINE_PENDING_ZH, sample_grid
+from .double_pool import attach_double_display
 from .seal import effective_lifecycle, sealed_view
 
 HINT_ZH = (
@@ -77,6 +78,9 @@ def _combo_cell(before, after, key: str, pool: str, horse: str, threshold) -> di
 def build_money_list(
     snapshots: list[OddsSnapshot],
     combos: list[Mapping[str, Any]] | Callable[[str], list[Mapping[str, Any]]] | None = None,
+    *,
+    previous_snapshots: list[OddsSnapshot] | None = None,
+    last_scene: int | None = None,
 ) -> dict[str, Any]:
     snaps, seal = sealed_view(snapshots)
     life = effective_lifecycle(snaps, seal)
@@ -96,14 +100,19 @@ def build_money_list(
         "empty_reason": None,
         "hint_zh": HINT_ZH,
         "disclaimer": DISCLAIMER,
+        "double": None,
     }
     if not snaps:
         out["empty_reason"] = "尚無快照"
-        return out
+        return attach_double_display(
+            out, snaps, previous_snaps=previous_snapshots, last_scene=last_scene
+        )
     grid = sample_grid(snaps, seal=seal)
     if grid.start is None:
         out["empty_reason"] = BASELINE_PENDING_ZH
-        return out
+        return attach_double_display(
+            out, snaps, previous_snaps=previous_snapshots, last_scene=last_scene
+        )
     scope = snaps[: grid.end + 1]
 
     bucket = None
@@ -123,6 +132,13 @@ def build_money_list(
 
     win_now = implied_investments(now.win, now.pool_win)
     pla_now = implied_investments(now.pla, now.pool_pla)
+    out["pools"] = {
+        "WIN": now.pool_win,
+        "PLA": now.pool_pla,
+        "QIN": now.pool.get("QIN"),
+        "QPL": now.pool.get("QPL"),
+        "DBL": now.pool_dbl or None,
+    }
 
     if callable(combos):
         combos = combos(bucket[0].fetched_at if bucket else now.fetched_at)
@@ -161,4 +177,12 @@ def build_money_list(
         })
     rows.sort(key=lambda r: (-(r["total"]["inflow"] or 0.0), r["odds_win"], horse_sort_key(r["horse"])))
     out["rows"] = rows
-    return out
+    before = bucket[0] if bucket else None
+    return attach_double_display(
+        out,
+        scope,
+        previous_snaps=previous_snapshots,
+        last_scene=last_scene,
+        before=before,
+        now=now,
+    )
