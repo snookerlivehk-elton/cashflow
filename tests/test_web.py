@@ -470,6 +470,23 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert 'id="reload"' in PAGE_HTML
     assert "function setSectionTab(" in PAGE_HTML
     assert "function applySectionTabs(" in PAGE_HTML
+    assert "function clearHistSceneView(" in PAGE_HTML
+    assert "function histLoadCurrent(" in PAGE_HTML
+    assert "histSceneSeq" in PAGE_HTML
+    assert "histLoadCurrent(seq, dateId, scene)" in PAGE_HTML
+    assert "觀察指引，不是保證命中" in PAGE_HTML
+    assert "查看最近已存賽日" in PAGE_HTML
+    assert 'id="histMoneyListPanel"' in PAGE_HTML
+    assert "金額由彩池和賠率估算，不是官方單馬投注額。" in PAGE_HTML
+    assert "連贏和位置Q 沒有真實組合賠率時只顯示彩池總額" in PAGE_HTML
+    assert "不補造每匹馬份額" in PAGE_HTML
+    hist_load = PAGE_HTML[
+        PAGE_HTML.find("async function loadHistScene()") : PAGE_HTML.find("async function loadOps()")
+    ]
+    assert "clearHistSceneView()" in hist_load
+    assert hist_load.count("histLoadCurrent(seq, dateId, scene)") >= 6
+    assert "if (!state.histFinish) await loadHistScene()" not in PAGE_HTML
+    assert "histMeta').innerHTML +=" not in PAGE_HTML
 
 
 def test_stats_survives_partial_checkpoint_and_concurrent_reads(tmp_path):
