@@ -47,6 +47,7 @@ def test_leaderboard_from_retest(load_fixture):
     text = format_leaderboard_text(board)
     assert "臨場大額流入" in text
     assert "estimated from WIN+PLA" in text
+    assert "QIN+QPL when stored" in text
 
 
 def test_odds_lag_confidence_low(load_fixture):

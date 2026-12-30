@@ -4,7 +4,8 @@ Per scene, store ranking boards at fixed offsets before post:
 T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1 (minutes) and SEALED (封盤).
 
 Primary record at each node is THAT interval's money flow:
-ΔWIN, ΔPLA, combined amount, and rank for every horse with usable odds.
+ΔWIN, ΔPLA, 連贏 and 位置Q when stored, combined amount, and rank
+for every horse with usable odds. Missing combo odds keep ΔWIN＋ΔPLA.
 Cumulative amount is stored only as a reference and is not the sort key.
 
 Never mark a frame as missed — if the poller did not hit the exact second,
@@ -22,6 +23,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
+from .combo_inflow import combo_delta, combo_ready
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount, score_horse
 from .scoring_version import SCORING_VERSION, record_scoring_version
@@ -55,16 +57,18 @@ INTERVAL_START_LABEL = "late_window_start"
 class CheckpointHorse:
     rank: int
     horse: str
-    delta_investment_est: float  # interval combined ΔWIN + w·ΔPLA (sort key)
+    delta_investment_est: float  # interval combined inflow (sort key)
     share_of_delta_pool: float | None
     odds: float | None
     confidence: str
     odds_t0: float | None = None  # WIN odds at late-window start (optional)
     delta_win: float | None = None  # interval ΔWIN
     delta_pla: float | None = None  # interval ΔPLA
+    delta_combo: float | None = None  # interval Δ連贏+Δ位置Q when stored
     cum_combined: float | None = None  # cumulative reference, not the sort key
     cum_win: float | None = None
     cum_pla: float | None = None
+    cum_combo: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -76,6 +80,11 @@ class CheckpointHorse:
             ),
             "delta_pla": (
                 None if self.delta_pla is None else round(self.delta_pla, 2)
+            ),
+            **(
+                {}
+                if self.delta_combo is None
+                else {"delta_combo": round(self.delta_combo, 2)}
             ),
             "share_of_delta_pool": (
                 None
@@ -90,6 +99,11 @@ class CheckpointHorse:
             ),
             "cum_win": None if self.cum_win is None else round(self.cum_win, 2),
             "cum_pla": None if self.cum_pla is None else round(self.cum_pla, 2),
+            **(
+                {}
+                if self.cum_combo is None
+                else {"cum_combo": round(self.cum_combo, 2)}
+            ),
         }
 
 
@@ -103,7 +117,7 @@ class CheckpointFrame:
     within_tolerance: bool
     tolerance_sec: float
     lifecycle: str | None
-    delta_pool: float  # interval pool ΔWIN+ΔPLA
+    delta_pool: float  # interval pool inflow
     leaderboard: list[CheckpointHorse]
     flags: list[str] = field(default_factory=list)
     source_index: int | None = None
@@ -112,6 +126,7 @@ class CheckpointFrame:
     cum_delta_pool: float = 0.0
     delta_pool_win: float = 0.0
     delta_pool_pla: float = 0.0
+    delta_pool_combo: float | None = None
     cumulative_leaderboard: list[CheckpointHorse] = field(default_factory=list)
     stat_boards: dict[str, Any] | None = None
     lag_sec: float | None = None
@@ -129,6 +144,11 @@ class CheckpointFrame:
             "delta_pool": round(self.delta_pool, 2),
             "delta_pool_win": round(self.delta_pool_win, 2),
             "delta_pool_pla": round(self.delta_pool_pla, 2),
+            **(
+                {}
+                if self.delta_pool_combo is None
+                else {"delta_pool_combo": round(self.delta_pool_combo, 2)}
+            ),
             "cum_delta_pool": round(self.cum_delta_pool, 2),
             "interval_from": self.interval_from,
             "interval_from_t": self.interval_from_t,
@@ -168,6 +188,11 @@ class CheckpointFrame:
             cum_delta_pool=float(data.get("cum_delta_pool") or 0.0),
             delta_pool_win=float(data.get("delta_pool_win") or 0.0),
             delta_pool_pla=float(data.get("delta_pool_pla") or 0.0),
+            delta_pool_combo=(
+                None
+                if data.get("delta_pool_combo") is None
+                else float(data["delta_pool_combo"])
+            ),
             cumulative_leaderboard=cum_board,
             stat_boards=data.get("stat_boards"),
             lag_sec=None if data.get("lag_sec") is None else float(data["lag_sec"]),
@@ -209,7 +234,7 @@ class CheckpointBoard:
             "rank_curve": build_rank_curve(self.frames),
             "disclaimer": (
                 "checkpoint interval ranks from nearest/interpolated samples; "
-                "sort key is this interval's ΔWIN+ΔPLA; cumulative is reference only; "
+                "sort key is this interval's money inflow; cumulative is reference only; "
                 "never marked missed — estimated ΔI, not official per-horse investment"
             ),
         }
@@ -249,6 +274,9 @@ class _CumPoint:
     cum_pla: dict[str, float] = field(default_factory=dict)
     pool_pla: float = 0.0
     odds_pla: dict[str, float] = field(default_factory=dict)
+    cum_combo: dict[str, float] = field(default_factory=dict)
+    pool_combo: float = 0.0
+    combo_used: bool = False
 
 
 def _label_for_offset(minutes: int) -> str:
@@ -282,11 +310,16 @@ def _combined_cum(
     cum_pla: dict[str, float],
     *,
     pla_weight: float = PLA_SCORE_WEIGHT,
+    cum_combo: dict[str, float] | None = None,
 ) -> dict[str, float]:
-    horses = set(cum_win) | set(cum_pla)
+    combo = cum_combo or {}
+    horses = set(cum_win) | set(cum_pla) | set(combo)
     return {
         h: combined_amount(
-            cum_win.get(h, 0.0), cum_pla.get(h, 0.0), pla_weight=pla_weight
+            cum_win.get(h, 0.0),
+            cum_pla.get(h, 0.0),
+            pla_weight=pla_weight,
+            delta_combo=combo.get(h, 0.0),
         )
         for h in horses
     }
@@ -307,6 +340,9 @@ def build_cumulative_series(
 
     cum_win: dict[str, float] = {}
     cum_pla: dict[str, float] = {}
+    cum_combo: dict[str, float] = {}
+    pool_combo = 0.0
+    combo_used = False
     points: list[_CumPoint] = [
         _CumPoint(
             t=snaps[0].fetched_at,
@@ -321,6 +357,9 @@ def build_cumulative_series(
             cum_pla={},
             pool_pla=snaps[0].pool_pla,
             odds_pla=dict(snaps[0].pla),
+            cum_combo={},
+            pool_combo=0.0,
+            combo_used=False,
         )
     ]
 
@@ -331,7 +370,9 @@ def build_cumulative_series(
                 _CumPoint(
                     t=t2.fetched_at,
                     dt=parse_fetched_at(t2.fetched_at),
-                    cum=_combined_cum(cum_win, cum_pla, pla_weight=pla_weight),
+                    cum=_combined_cum(
+                        cum_win, cum_pla, pla_weight=pla_weight, cum_combo=cum_combo
+                    ),
                     odds=dict(t2.win),
                     lifecycle=t2.lifecycle,
                     pool_win=t2.pool_win,
@@ -341,6 +382,9 @@ def build_cumulative_series(
                     cum_pla=dict(cum_pla),
                     pool_pla=t2.pool_pla,
                     odds_pla=dict(t2.pla),
+                    cum_combo=dict(cum_combo),
+                    pool_combo=pool_combo,
+                    combo_used=combo_used,
                 )
             )
             continue
@@ -363,11 +407,19 @@ def build_cumulative_series(
                     cum_pla[h.horse] = (
                         cum_pla.get(h.horse, 0.0) + h.delta_investment_est
                     )
+        d_combo, d_pool_combo = combo_delta(t1, t2)
+        if combo_ready(t1, t2) and "field_changed" not in flags:
+            combo_used = True
+            pool_combo += d_pool_combo
+            for horse, amount in d_combo.items():
+                cum_combo[horse] = cum_combo.get(horse, 0.0) + amount
         points.append(
             _CumPoint(
                 t=t2.fetched_at,
                 dt=parse_fetched_at(t2.fetched_at),
-                cum=_combined_cum(cum_win, cum_pla, pla_weight=pla_weight),
+                cum=_combined_cum(
+                    cum_win, cum_pla, pla_weight=pla_weight, cum_combo=cum_combo
+                ),
                 odds=dict(t2.win),
                 lifecycle=attribution_lifecycle(t2.lifecycle),
                 pool_win=t2.pool_win,
@@ -377,6 +429,9 @@ def build_cumulative_series(
                 cum_pla=dict(cum_pla),
                 pool_pla=t2.pool_pla,
                 odds_pla=dict(t2.pla),
+                cum_combo=dict(cum_combo),
+                pool_combo=pool_combo,
+                combo_used=combo_used,
             )
         )
     return points
@@ -425,10 +480,11 @@ def sample_at(
             w = (target - left.dt).total_seconds() / span
             cum_win = _interp_dicts(left.cum_win, right.cum_win, w)
             cum_pla = _interp_dicts(left.cum_pla, right.cum_pla, w)
+            cum_combo = _interp_dicts(left.cum_combo, right.cum_combo, w)
             fused = _CumPoint(
                 t=target.isoformat(),
                 dt=target,
-                cum=_combined_cum(cum_win, cum_pla),
+                cum=_combined_cum(cum_win, cum_pla, cum_combo=cum_combo),
                 odds=_interp_dicts(left.odds, right.odds, w),
                 lifecycle=right.lifecycle if w >= 0.5 else left.lifecycle,
                 pool_win=_lerp(left.pool_win, right.pool_win, w),
@@ -438,6 +494,9 @@ def sample_at(
                 cum_pla=cum_pla,
                 pool_pla=_lerp(left.pool_pla, right.pool_pla, w),
                 odds_pla=_interp_dicts(left.odds_pla, right.odds_pla, w),
+                cum_combo=cum_combo,
+                pool_combo=_lerp(left.pool_combo, right.pool_combo, w),
+                combo_used=left.combo_used or right.combo_used,
             )
             return fused, "interpolate", 0.0, True
     if best_i < len(points) - 1:
@@ -448,10 +507,11 @@ def sample_at(
             w = (target - left.dt).total_seconds() / span
             cum_win = _interp_dicts(left.cum_win, right.cum_win, w)
             cum_pla = _interp_dicts(left.cum_pla, right.cum_pla, w)
+            cum_combo = _interp_dicts(left.cum_combo, right.cum_combo, w)
             fused = _CumPoint(
                 t=target.isoformat(),
                 dt=target,
-                cum=_combined_cum(cum_win, cum_pla),
+                cum=_combined_cum(cum_win, cum_pla, cum_combo=cum_combo),
                 odds=_interp_dicts(left.odds, right.odds, w),
                 lifecycle=right.lifecycle if w >= 0.5 else left.lifecycle,
                 pool_win=_lerp(left.pool_win, right.pool_win, w),
@@ -461,6 +521,9 @@ def sample_at(
                 cum_pla=cum_pla,
                 pool_pla=_lerp(left.pool_pla, right.pool_pla, w),
                 odds_pla=_interp_dicts(left.odds_pla, right.odds_pla, w),
+                cum_combo=cum_combo,
+                pool_combo=_lerp(left.pool_combo, right.pool_combo, w),
+                combo_used=left.combo_used or right.combo_used,
             )
             return fused, "interpolate", 0.0, True
 
@@ -511,6 +574,9 @@ def _horse_from_dict(row: dict[str, Any]) -> CheckpointHorse:
         delta_pla=(
             None if row.get("delta_pla") is None else float(row["delta_pla"])
         ),
+        delta_combo=(
+            None if row.get("delta_combo") is None else float(row["delta_combo"])
+        ),
         cum_combined=(
             None
             if row.get("cum_combined") is None
@@ -518,11 +584,14 @@ def _horse_from_dict(row: dict[str, Any]) -> CheckpointHorse:
         ),
         cum_win=None if row.get("cum_win") is None else float(row["cum_win"]),
         cum_pla=None if row.get("cum_pla") is None else float(row["cum_pla"]),
+        cum_combo=(
+            None if row.get("cum_combo") is None else float(row["cum_combo"])
+        ),
     )
 
 
 def _rank_rows(
-    rows: list[tuple[str, float, float, float, float | None, Any, float | None, float | None, float, float, float]],
+    rows: list[tuple],
     *,
     top_n: int,
 ) -> list[CheckpointHorse]:
@@ -530,9 +599,10 @@ def _rank_rows(
     if top_n and top_n > 0:
         rows = rows[:top_n]
     board: list[CheckpointHorse] = []
-    for i, (horse, di, dw, dp, share, sig, odds_now, odds_t0, cum, cw, cp) in enumerate(
-        rows, start=1
-    ):
+    for i, row in enumerate(rows, start=1):
+        horse, di, dw, dp, share, sig, odds_now, odds_t0, cum, cw, cp = row[:11]
+        dc = row[11] if len(row) > 11 else None
+        cc = row[12] if len(row) > 12 else None
         board.append(
             CheckpointHorse(
                 rank=i,
@@ -544,9 +614,11 @@ def _rank_rows(
                 odds_t0=odds_t0,
                 delta_win=dw,
                 delta_pla=dp,
+                delta_combo=dc,
                 cum_combined=cum,
                 cum_win=cw,
                 cum_pla=cp,
+                cum_combo=cc,
             )
         )
     return board
@@ -569,31 +641,33 @@ def _rank_frame(
     start_pool_pla: float = 0.0,
     interval_from: str = INTERVAL_START_LABEL,
 ) -> CheckpointFrame:
-    """Rank THIS interval's ΔWIN+ΔPLA. Cumulative amounts are reference only."""
+    """Rank THIS interval's money inflow. Cumulative amounts are reference only."""
     interval_pool_win = sample.pool_win - prev.pool_win
     interval_pool_pla = sample.pool_pla - prev.pool_pla
-    interval_pool = interval_pool_win + PLA_SCORE_WEIGHT * interval_pool_pla
+    interval_pool_combo = sample.pool_combo - prev.pool_combo
+    combo_used = bool(sample.combo_used or prev.combo_used)
+    interval_pool = (
+        interval_pool_win + PLA_SCORE_WEIGHT * interval_pool_pla + interval_pool_combo
+    )
     cum_pool_win = sample.pool_win - start_pool
     cum_pool_pla = sample.pool_pla - start_pool_pla
-    cum_pool = cum_pool_win + PLA_SCORE_WEIGHT * cum_pool_pla
+    cum_pool = cum_pool_win + PLA_SCORE_WEIGHT * cum_pool_pla + sample.pool_combo
     duration = max(abs(offset_sec), 1.0)
     board_flags = [f for f in sample.flags if f not in {"closed"}]
-    interval_scored: list[
-        tuple[str, float, float, float, float | None, Any, float | None, float | None, float, float, float]
-    ] = []
-    cum_scored: list[
-        tuple[str, float, float, float, float | None, Any, float | None, float | None, float, float, float]
-    ] = []
+    interval_scored: list[tuple] = []
+    cum_scored: list[tuple] = []
     horses = usable_horses(sample) or usable_horses(prev)
     for horse in horses:
         cw = sample.cum_win.get(horse, 0.0)
         cp = sample.cum_pla.get(horse, 0.0)
         cum = sample.cum.get(horse)
         if cum is None:
-            cum = combined_amount(cw, cp)
+            cum = combined_amount(cw, cp, delta_combo=sample.cum_combo.get(horse, 0.0))
         dw = cw - prev.cum_win.get(horse, 0.0)
         dp = cp - prev.cum_pla.get(horse, 0.0)
-        di = combined_amount(dw, dp)
+        cc = sample.cum_combo.get(horse, 0.0)
+        dc = cc - prev.cum_combo.get(horse, 0.0)
+        di = combined_amount(dw, dp, delta_combo=dc)
         if min_abs_delta_i and abs(di) < min_abs_delta_i:
             # Full-field boards keep every usable-odds horse; a positive
             # threshold only drops noise when a caller asks for it.
@@ -613,7 +687,11 @@ def _rank_frame(
             board_flags=board_flags,
         )
         interval_scored.append(
-            (horse, di, dw, dp, share, sig, odds_now, odds_t0, cum, cw, cp)
+            (
+                horse, di, dw, dp, share, sig, odds_now, odds_t0, cum, cw, cp,
+                dc if combo_used else None,
+                cc if combo_used else None,
+            )
         )
         cum_share = (cum / cum_pool) if abs(cum_pool) >= 1e-9 else None
         cum_sig = score_horse(
@@ -626,7 +704,11 @@ def _rank_frame(
             board_flags=board_flags,
         )
         cum_scored.append(
-            (horse, cum, cw, cp, cum_share, cum_sig, odds_now, odds_t0, cum, cw, cp)
+            (
+                horse, cum, cw, cp, cum_share, cum_sig, odds_now, odds_t0, cum, cw, cp,
+                cc if combo_used else None,
+                cc if combo_used else None,
+            )
         )
 
     return CheckpointFrame(
@@ -647,6 +729,7 @@ def _rank_frame(
         cum_delta_pool=cum_pool,
         delta_pool_win=interval_pool_win,
         delta_pool_pla=interval_pool_pla,
+        delta_pool_combo=interval_pool_combo if combo_used else None,
         cumulative_leaderboard=_rank_rows(cum_scored, top_n=top_n),
     )
 

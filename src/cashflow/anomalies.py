@@ -1,9 +1,10 @@
 """Sudden inflow events from fixed time buckets.
 
-Ranks horses by how often one time bucket's ΔWIN+ΔPLA reaches an
-absolute money threshold. The threshold follows the nominal poll gap and
-scales when the actual gap differs. A large-inflow warning is the same
-interval exceeding four times that scaled threshold.
+Ranks horses by how often one time bucket's money inflow reaches an
+absolute money threshold. Inflow is ΔWIN+ΔPLA, plus 連贏 and 位置Q when
+both frames have stored combination odds. The threshold follows the
+nominal poll gap and scales when the actual gap differs. A large-inflow
+warning is the same interval exceeding four times that scaled threshold.
 
 Curves, checkpoints, and the cumulative leaderboard are not inputs.
 The trigger is not a ratio of the horse's own recent baseline.
@@ -15,6 +16,7 @@ from datetime import timedelta
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
+from .combo_inflow import combo_delta, combo_ready
 from .leaderboard import race_state_for
 from .lifecycle import (
     cadence_for_minutes_to_post,
@@ -27,7 +29,8 @@ from .sampling import LATE_BUCKET_SEC, SamplePoint, sample_grid
 from .seal import attribution_lifecycle, effective_lifecycle, sealed_view, through_seal
 
 DISCLAIMER = (
-    "estimated from WIN+PLA pool + odds; not official per-horse investment"
+    "estimated from WIN+PLA (+QIN+QPL when stored) pool + odds; "
+    "not official per-horse investment"
 )
 
 # Intervals longer than this are too coarse to call a jump "sudden".
@@ -59,14 +62,14 @@ BURST_THRESHOLDS_ZH = (
 )
 COUNT_HINT_ZH = (
     "由基準幀到現在（直至封盤），按突發流入指數排名。"
-    "突發指一個固定時間格內該馬 ΔWIN+ΔPLA 達到該時段的金額門檻。"
+    "突發指一個固定時間格內該馬全彩池流入（ΔWIN+ΔPLA，有組合賠率時加連贏和位置Q）達到該時段的金額門檻。"
     + BURST_THRESHOLDS_ZH
     + "同一段金額超過該門檻 4 倍，另記大額流入。"
     "門檻是絕對金額，不是該馬自己基數的比例。此榜不是累積金額排名。"
 )
 LIVE_HINT_ZH = (
-    "最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、合計，"
-    "以及是否大額流入、獨贏賠率有沒有落飛。最新一段不再達標就會下榜。"
+    "最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、連贏和位置Q、合計，"
+    "以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是 ΔWIN＋ΔPLA。最新一段不再達標就會下榜。"
 )
 
 
@@ -172,7 +175,7 @@ def scaled_threshold(nominal_sec: float, actual_sec: float) -> float:
 def _interval_rows(
     t1: OddsSnapshot, t2: OddsSnapshot
 ) -> dict[str, Any] | None:
-    """Per-horse ΔWIN+ΔPLA for one adjacent raw pair, or None if unusable."""
+    """Per-horse inflow for one adjacent raw pair, or None if unusable."""
     life = attribution_lifecycle(t2.lifecycle or t1.lifecycle)
     if not should_attribute(life):
         return None
@@ -190,27 +193,33 @@ def _interval_rows(
     if "field_changed" in flags or "odds_lag" in flags or "sealed" in flags:
         return None
 
+    combo_by, _ = combo_delta(t1, t2)
+    combo_used = combo_ready(t1, t2)
     win_by = {h.horse: h for h in (win_d.horses if win_d else [])}
     pla_by = {h.horse: h for h in (pla_d.horses if pla_d else [])}
-    horses = sorted(set(win_by) | set(pla_by), key=_horse_key)
+    horses = sorted(set(win_by) | set(pla_by) | set(combo_by), key=_horse_key)
     duration = _duration_sec(t1.fetched_at, t2.fetched_at)
     rows: dict[str, dict[str, float]] = {}
     field_inflow = 0.0
     for horse in horses:
         dw = win_by[horse].delta_investment_est if horse in win_by else 0.0
         dp = pla_by[horse].delta_investment_est if horse in pla_by else 0.0
-        # Same combined amount as interval ranking: signed ΔWIN+ΔPLA.
-        inflow = combined_amount(dw, dp)
+        dc = combo_by.get(horse, 0.0) if combo_used else 0.0
+        # Same combined amount as interval ranking.
+        inflow = combined_amount(dw, dp, delta_combo=dc)
         field_inflow += max(inflow, 0.0)
         odds_t1 = t1.win.get(horse)
         odds_t2 = t2.win.get(horse)
-        rows[horse] = {
+        row = {
             "delta_win": dw,
             "delta_pla": dp,
             "inflow": inflow,
             "odds_win_t1": odds_t1 if odds_t1 is not None else 0.0,
             "odds_win_t2": odds_t2 if odds_t2 is not None else 0.0,
         }
+        if combo_used:
+            row["delta_combo"] = dc
+        rows[horse] = row
     if field_inflow <= 0:
         return None
     return {
@@ -292,6 +301,11 @@ def build_anomaly_boards(
                     "t": row["t2"],
                     "delta_win": round(cur["delta_win"], 2),
                     "delta_pla": round(cur["delta_pla"], 2),
+                    **(
+                        {}
+                        if "delta_combo" not in cur
+                        else {"delta_combo": round(cur["delta_combo"], 2)}
+                    ),
                     "amount": round(amount, 2),
                     "threshold": round(threshold, 2),
                     "nominal_gap_sec": nominal,
