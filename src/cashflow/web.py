@@ -363,12 +363,14 @@ PAGE_HTML = """<!DOCTYPE html>
   .pool-key::before { content: ""; display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.25rem; border-radius: 2px; vertical-align: -1px; }
   .pool-chart-plot { display: flex; align-items: flex-end; gap: 0.35rem; min-height: 92px; overflow-x: auto; }
   .pool-chart-col { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; min-width: 1.6rem; font-size: 0.68rem; color: var(--muted); }
-  .pool-chart-bars { display: flex; align-items: flex-end; gap: 1px; height: 76px; }
-  .pool-bar { display: block; width: 5px; border-radius: 1px 1px 0 0; }
+  .pool-chart-bars { display: flex; flex-direction: column-reverse; justify-content: flex-start; width: 14px; height: 88px; }
+  .pool-bar { display: block; width: 14px; }
   .pool-win, .pool-key.pool-win::before { background: #5b8def; }
   .pool-pla, .pool-key.pool-pla::before { background: #3cb371; }
+  .pool-qin, .pool-key.pool-qin::before { background: #d8c27a; }
+  .pool-qpl, .pool-key.pool-qpl::before { background: repeating-linear-gradient(135deg, #c46b4a 0 3px, #f0d2c8 3px 6px); }
   .pool-up, .pool-key.pool-up::before { background: #e0a23a; }
-  .pool-down, .pool-key.pool-down::before { background: #c46b4a; }
+  .pool-down, .pool-key.pool-down::before { background: #8d6bb8; }
   .money-list th, .money-list td { text-align: right; padding: 0.28rem 0.42rem; font-size: 0.82rem; }
   .money-list th:first-child, .money-list td.ml-horse { text-align: left; }
   .ml-num { display: block; font-size: 1.1rem; font-weight: 700; }
@@ -1935,47 +1937,47 @@ function comboCell(label, cell) {
   const flow = cell.inflow == null ? '' : ' · ' + moneyFlow(cell.inflow);
   return moneyCell(label, pct(cell.share), change + flow, cell);
 }
-function poolShare(money, pool) {
-  if (money == null || !pool) return null;
-  return money / pool;
+function comboMoney(cell, pool) {
+  if (!cell || cell.share == null || !pool) return 0;
+  return cell.share / 2 * pool;
+}
+function horsePoolParts(row, pools) {
+  return [
+    ['獨贏', 'win', row.win && row.win.money || 0],
+    ['位置', 'pla', row.pla && row.pla.money || 0],
+    ['連贏', 'qin', comboMoney(row.qin, pools.QIN)],
+    ['位置Q', 'qpl', comboMoney(row.qpl, pools.QPL)],
+    ['孖寶上', 'up', row.dbl_up && row.dbl_up.money || 0],
+    ['孖寶下', 'down', row.dbl_down && row.dbl_down.money || 0],
+  ].filter((part) => part[2] > 0);
 }
 function renderPoolChart(rows, pools) {
   const items = (rows || []).slice().sort((a, b) => Number(a.horse) - Number(b.horse));
   if (!items.length) return '';
-  const series = [
-    ['獨贏', 'win', pools.win],
-    ['位置', 'pla', pools.pla],
-    ['孖寶上', 'up', pools.up],
-    ['孖寶下', 'down', pools.down],
-  ].filter((item) => item[2]);
-  if (!series.length) return '';
+  const partsByHorse = items.map((row) => horsePoolParts(row, pools || {}));
+  const legend = [];
+  partsByHorse.forEach((parts) => parts.forEach((part) => {
+    if (!legend.some((item) => item[1] === part[1])) legend.push(part);
+  }));
+  if (!legend.length) return '';
   let max = 0;
-  items.forEach((row) => {
-    series.forEach((item) => {
-      const money = item[1] === 'win' ? row.win && row.win.money
-        : item[1] === 'pla' ? row.pla && row.pla.money
-        : item[1] === 'up' ? row.dbl_up && row.dbl_up.money
-        : row.dbl_down && row.dbl_down.money;
-      const share = poolShare(money, item[2]);
-      if (share != null && share > max) max = share;
-    });
+  partsByHorse.forEach((parts) => {
+    const total = parts.reduce((sum, part) => sum + part[2], 0);
+    if (total > max) max = total;
   });
   if (max <= 0) max = 1;
-  let html = '<div class="pool-chart" aria-label="各彩池占比">';
-  html += '<div class="pool-chart-legend">' + series.map((item) => '<span class="pool-key pool-' + item[1] + '">' + item[0] + '占比</span>').join('') + '</div>';
+  let html = '<div class="pool-chart" aria-label="每匹馬一條彩池分布">';
+  html += '<div class="pool-chart-legend">' + legend.map((item) => '<span class="pool-key pool-' + item[1] + '">' + item[0] + '</span>').join('') + '</div>';
   html += '<div class="pool-chart-plot">';
-  items.forEach((row) => {
-    html += '<div class="pool-chart-col"><div class="pool-chart-bars">';
-    series.forEach((item) => {
-      const money = item[1] === 'win' ? row.win && row.win.money
-        : item[1] === 'pla' ? row.pla && row.pla.money
-        : item[1] === 'up' ? row.dbl_up && row.dbl_up.money
-        : row.dbl_down && row.dbl_down.money;
-      const share = poolShare(money, item[2]) || 0;
-      const h = Math.max(2, Math.round(share / max * 72));
-      html += '<i class="pool-bar pool-' + item[1] + '" style="height:' + h + 'px" title="' + item[0] + ' ' + Math.round(share * 100) + '%"></i>';
+  items.forEach((row, index) => {
+    const parts = partsByHorse[index];
+    const total = parts.reduce((sum, part) => sum + part[2], 0);
+    html += '<div class="pool-chart-col"><div class="pool-chart-bars" title="' + row.horse + '">';
+    parts.forEach((part) => {
+      const h = Math.max(1, Math.round(part[2] / max * 84));
+      html += '<i class="pool-bar pool-' + part[1] + '" style="height:' + h + 'px" title="' + part[0] + ' ' + moneyWan(part[2]) + '"></i>';
     });
-    html += '</div><span>' + row.horse + '</span></div>';
+    html += '</div><span>' + row.horse + '</span><span class="mono">' + moneyWan(total) + '</span></div>';
   });
   return html + '</div></div>';
 }
@@ -2005,7 +2007,7 @@ function renderMoneyList(data) {
   const showDown = !!dbl.has_down;
   const winPool = rows.reduce((sum, row) => sum + (row.win && row.win.money || 0), 0);
   const plaPool = rows.reduce((sum, row) => sum + (row.pla && row.pla.money || 0), 0);
-  let html = renderPoolChart(rows, { win: winPool, pla: plaPool, up: dbl.up_pool, down: dbl.down_pool });
+  let html = renderPoolChart(rows, data.pools || { QIN: null, QPL: null });
   html += '<table class="money-list"><thead><tr><th>馬</th><th>獨贏</th><th>位置</th>'
     + (showUp ? '<th>孖寶上</th>' : '')
     + (showDown ? '<th>孖寶下</th>' : '')

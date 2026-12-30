@@ -131,5 +131,7 @@ def test_display_stays_out_of_official_scoring():
     assert "孖寶上（估算）" not in PAGE_HTML
     assert "<th>孖寶上</th>" in PAGE_HTML
     assert "金額單位：萬" in PAGE_HTML
+    assert "pool-chart-bars" in PAGE_HTML
+    assert "每匹馬一條彩池分布" in PAGE_HTML
     assert "孖T" not in PAGE_HTML
     assert "pool.DT" not in PAGE_HTML

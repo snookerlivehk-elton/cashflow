@@ -132,6 +132,13 @@ def build_money_list(
 
     win_now = implied_investments(now.win, now.pool_win)
     pla_now = implied_investments(now.pla, now.pool_pla)
+    out["pools"] = {
+        "WIN": now.pool_win,
+        "PLA": now.pool_pla,
+        "QIN": now.pool.get("QIN"),
+        "QPL": now.pool.get("QPL"),
+        "DBL": now.pool_dbl or None,
+    }
 
     if callable(combos):
         combos = combos(bucket[0].fetched_at if bucket else now.fetched_at)
