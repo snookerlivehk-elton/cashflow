@@ -162,7 +162,13 @@ def sealed_view(snapshots: list[OddsSnapshot]) -> tuple[list[OddsSnapshot], Seal
     if state.sealed and anchor is not None and last is not None and last != anchor:
         final = snaps[last]
         for i in range(anchor, last):
-            snaps[i] = replace(snaps[i], win=final.win, pla=final.pla, pool=final.pool)
+            snaps[i] = replace(
+                snaps[i],
+                win=final.win,
+                pla=final.pla,
+                pool=final.pool,
+                combo=final.combo if final.combo is not None else snaps[i].combo,
+            )
     return snaps, state
 
 
