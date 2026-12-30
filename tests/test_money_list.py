@@ -70,3 +70,24 @@ def test_recent_combos_cross_read_chunks(tmp_path):
 
 def test_empty_list():
     assert build_money_list([])["empty_reason"] == "尚無快照"
+
+
+def test_money_list_shows_amounts_in_wan():
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from cashflow.web import PAGE_HTML
+
+    section = PAGE_HTML[PAGE_HTML.index("function moneyWan("):PAGE_HTML.index("async function loadMoneyList")]
+    assert "fmt(" not in section
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    js = section[:section.index("function moneyCell(")]
+    cases = "moneyWan(34800), moneyFlow(124837), moneyFlow(-5677), moneyWan(99), moneyFlow(-42), moneyFlow(0.2), moneyWan(100), moneyWan(null), moneyWan(7030474)"
+    out = subprocess.run([node, "-e", js + f"console.log(JSON.stringify([{cases}]))"],
+                         capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == ["3.5", "+12.5", "-0.6", "0", "0", "0", "0", "—", "703"]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -16,6 +16,18 @@ class Lifecycle(str, Enum):
     SEALED = "SEALED"
     CLOSED = "CLOSED"
     SKIP = "SKIP"
+
+
+@dataclass(frozen=True)
+class ComboMoney:
+    """Per-horse 連贏 and 位置Q money for one frame. Never written to snapshots."""
+
+    money: dict[str, dict[str, float]]
+    pools: dict[str, float]
+
+    @property
+    def total(self) -> float:
+        return sum(self.pools.values())
 
 
 @dataclass(frozen=True)
@@ -34,6 +46,7 @@ class OddsSnapshot:
     lifecycle: str = Lifecycle.SKIP.value
     stagnant_win_frames: int = 0
     raw_meta: dict[str, Any] = field(default_factory=dict)
+    combo: ComboMoney | None = field(default=None, compare=False, repr=False)
 
     @property
     def pool_win(self) -> float:
@@ -43,8 +56,27 @@ class OddsSnapshot:
     def pool_pla(self) -> float:
         return float(self.pool.get("PLA", 0.0))
 
+    @property
+    def pool_dbl(self) -> float:
+        """Saved 孖寶 pool. Missing or unusable values count as 0."""
+        raw = self.pool.get("DBL")
+        if raw is None or raw == "":
+            return 0.0
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            return 0.0
+        return value if value > 0 else 0.0
+
+    @property
+    def pool_win_side(self) -> float:
+        """Win-side pool used by money-flow indexes: 獨贏 + 孖寶."""
+        return self.pool_win + self.pool_dbl
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out = asdict(self) if self.combo is None else asdict(replace(self, combo=None))
+        out.pop("combo", None)
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> OddsSnapshot:
@@ -126,6 +158,7 @@ class LeaderboardEntry:
     score: float | None = None
     delta_win: float | None = None
     delta_pla: float | None = None
+    delta_combo: float | None = None
 
 
 @dataclass
@@ -144,6 +177,7 @@ class Leaderboard:
     message: str | None = None
     delta_pool_win: float | None = None
     delta_pool_pla: float | None = None
+    delta_pool_combo: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -166,6 +200,11 @@ class Leaderboard:
                     ),
                     "delta_pla": (
                         None if e.delta_pla is None else round(e.delta_pla, 2)
+                    ),
+                    **(
+                        {}
+                        if e.delta_combo is None
+                        else {"delta_combo": round(e.delta_combo, 2)}
                     ),
                     "share_of_delta_pool": (
                         None
@@ -197,6 +236,8 @@ class Leaderboard:
             out["delta_pool_win"] = round(self.delta_pool_win, 2)
         if self.delta_pool_pla is not None:
             out["delta_pool_pla"] = round(self.delta_pool_pla, 2)
+        if self.delta_pool_combo is not None:
+            out["delta_pool_combo"] = round(self.delta_pool_combo, 2)
         if self.race_state:
             out["race_state"] = self.race_state
         if self.message:

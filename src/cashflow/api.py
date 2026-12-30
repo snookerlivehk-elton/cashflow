@@ -16,7 +16,7 @@ from .ranking import PLA_SCORE_WEIGHT
 
 API_VERSION = "v1"
 SEALED_ZH = "封盤"
-SCORE_BASIS = "delta_win + pla_weight * delta_pla"
+SCORE_BASIS = "delta_win + delta_pla + delta_qin + delta_qpl"
 API_KEY_ENV = "CASHFLOW_API_KEY"
 API_KEY_HEADER = "X-API-Key"
 

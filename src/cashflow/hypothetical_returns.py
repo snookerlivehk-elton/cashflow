@@ -583,9 +583,11 @@ def _archived_scenes(store: JsonlSnapshotStore, date_id: int) -> dict[int, list[
     except Exception:  # noqa: BLE001 - an unreadable archive leaves stored records as they are
         return {}
     return {
-        scene: mark_recording_ended(snaps)
-        if snaps and is_legacy_tail(snaps[-1]) and not resolve_seal(snaps).sealed
-        else snaps
+        scene: store.combos.attach(
+            mark_recording_ended(snaps)
+            if snaps and is_legacy_tail(snaps[-1]) and not resolve_seal(snaps).sealed
+            else snaps
+        )
         for scene, snaps in scenes.items()
     }
 

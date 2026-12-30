@@ -2,7 +2,8 @@
 
 One JSONL file per race under ``data/combos/{date_id}_scene{n}.jsonl``. Each
 row shares ``fetched_at`` with its snapshot and carries the QIN and QPL pool
-totals. Older race days are gzipped. Nothing here is used for scoring.
+totals. Older race days are gzipped. ``combo_inflow`` turns stored rows into
+per-horse money for the money-flow indexes. Missing rows are not invented.
 """
 
 from __future__ import annotations

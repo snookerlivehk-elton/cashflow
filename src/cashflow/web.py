@@ -23,13 +23,13 @@ from .api import (
     wrap_curves,
     wrap_history,
     wrap_anomalies,
-    wrap_consensus,
-    wrap_index_boards,
     wrap_leaderboard,
-    wrap_money_list,
-    wrap_rank_points,
     wrap_ops,
     wrap_replay,
+    wrap_consensus,
+    wrap_index_boards,
+    wrap_money_list,
+    wrap_rank_points,
 )
 from .anomalies import build_anomaly_boards
 from .client import J18Client
@@ -84,6 +84,7 @@ from .money_list import build_money_list
 from .finalize import FINALIZE_INTERVAL_SEC, finalize_pending_days
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
+from .changelog import changelog_payload, render_changelog_html
 
 log = logging.getLogger(__name__)
 
@@ -374,7 +375,20 @@ PAGE_HTML = """<!DOCTYPE html>
   .overlap-table th, .overlap-table td { white-space: nowrap; padding: 0.4rem 0.5rem; }
   .overlap-table th:first-child, .overlap-table td:first-child { text-align: left; }
   .sort-toggle { font-size: 0.78rem; margin: 0 0 0.5rem; }
-  .money-list th, .money-list td { text-align: right; padding: 0.4rem 0.6rem; }
+  .pool-chart { margin: 0.2rem 0 0.7rem; }
+  .pool-chart-legend { display: flex; flex-wrap: wrap; gap: 0.55rem; font-size: 0.72rem; color: var(--muted); margin-bottom: 0.35rem; }
+  .pool-key::before { content: ""; display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.25rem; border-radius: 2px; vertical-align: -1px; }
+  .pool-chart-plot { display: flex; align-items: flex-end; gap: 0.35rem; min-height: 92px; overflow-x: auto; }
+  .pool-chart-col { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; min-width: 1.6rem; font-size: 0.68rem; color: var(--muted); }
+  .pool-chart-bars { display: flex; flex-direction: column-reverse; justify-content: flex-start; width: 14px; height: 88px; }
+  .pool-bar { display: block; width: 14px; }
+  .pool-win, .pool-key.pool-win::before { background: #5b8def; }
+  .pool-pla, .pool-key.pool-pla::before { background: #3cb371; }
+  .pool-qin, .pool-key.pool-qin::before { background: #d8c27a; }
+  .pool-qpl, .pool-key.pool-qpl::before { background: repeating-linear-gradient(135deg, #c46b4a 0 3px, #f0d2c8 3px 6px); }
+  .pool-up, .pool-key.pool-up::before { background: #e0a23a; }
+  .pool-down, .pool-key.pool-down::before { background: #8d6bb8; }
+  .money-list th, .money-list td { text-align: right; padding: 0.28rem 0.42rem; font-size: 0.82rem; }
   .money-list th:first-child, .money-list td.ml-horse { text-align: left; }
   .ml-num { display: block; font-size: 1.1rem; font-weight: 700; }
   .ml-main { display: block; }
@@ -389,7 +403,7 @@ PAGE_HTML = """<!DOCTYPE html>
     .money-list, .money-list tbody { display: block; }
     .money-list tr { display: grid; grid-template-columns: 3.6rem 1fr 1fr; border-bottom: 1px solid var(--line); }
     .money-list td { border-bottom: none; padding: 0.3rem 0.4rem; font-size: 0.82rem; }
-    .money-list td.ml-horse { grid-row: span 3; }
+    .money-list td.ml-horse { grid-row: span 8; }
     .money-list td.ml-total { grid-column: span 2; }
     .money-list td.ml-total .ml-main, .money-list td.ml-total .ml-sub { display: inline; }
     .money-list td.ml-cell::before { content: attr(data-label); display: block; font-size: 0.66rem; color: var(--muted); }
@@ -550,7 +564,20 @@ PAGE_HTML = """<!DOCTYPE html>
     border-color: #1f8a46;
     color: #1f8a46;
   }
+  .ver-card {
+    border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.72); padding: 0.8rem 0.9rem; margin: 0 0 0.7rem;
+  }
+  .ver-card.current { border-color: var(--accent); }
+  .ver-card.pending { border-color: #5a4a22; }
+  .ver-card h2, .ver-card h3 { margin: 0.15rem 0 0.35rem; font-size: 1rem; font-weight: 650; }
+  .ver-card p { margin: 0.25rem 0; }
+  .ver-card ul { margin: 0.35rem 0 0; padding-left: 1.15rem; color: var(--text); }
+  .ver-card li { margin: 0.15rem 0; }
+  .ver-meta { color: var(--muted); font-size: 0.8rem; margin: 0; }
+  .ver-card.pending .ver-meta { color: var(--warn); }
   @media (max-width: 420px) {
+    .ver-card { padding: 0.7rem 0.75rem; }
     .stats-overview-rows { padding: 0.32rem; gap: 0.28rem; }
     .stats-overview-row {
       grid-template-columns: 5.35rem minmax(0, 1fr) auto;
@@ -571,13 +598,14 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">最近一次有變動的間隔的 ΔWIN＋ΔPLA 排名 · 池子和賠率都沒變時保留上一輪排序 · 封盤後只留封盤前最後一個有變動的間隔 · 節點回放仍從 T-30 到封盤</p>
+      <p class="sub">最近一次有變動的間隔的全彩池流入排名。獨贏側是獨贏加孖寶，有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。節點回放仍從 T-30 到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
       <button type="button" data-page="history">歷史</button>
       <button type="button" data-page="stats">統計</button>
       <button type="button" data-page="ops">運維</button>
+      <button type="button" data-page="versions">版本</button>
     </nav>
   </div>
 
@@ -589,19 +617,19 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="flags" id="flags"></div>
     <section class="panel" id="moneyListPanel">
       <h2>綜合資金列表</h2>
-      <p class="hint help">顯示每匹馬的獨贏和位置金額、流入，以及連贏和位置Q 占比。金額由彩池總額和賠率估算。時間窗是<strong>最新一個突發時間格</strong>，與突發流入指數相同，由基準幀起計算；<strong>封盤</strong>後停在封盤時的數字。排名規則：按<strong>合計流入</strong>由大到小，相同則獨贏賠率較低的在前。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。</p>
+      <p class="hint help">顯示每匹馬的獨贏和位置金額、全彩池流入，以及連贏和位置Q 占比。金額由彩池總額和賠率估算。時間窗是<strong>最新一個突發時間格</strong>，與突發流入指數相同，由基準幀起計算；<strong>封盤</strong>後停在封盤時的數字。排名規則：按<strong>合計全彩池流入</strong>由大到小，相同則獨贏賠率較低的在前。合計全彩池流入是獨贏側＋位置，有組合賠率時包含連贏和位置Q；缺少組合賠率時仍按獨贏側＋位置。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。有孖寶資料時另列孖寶上和孖寶下的估算金額。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="intervalTopPanel">
       <h2>區間資金指數</h2>
-      <p class="hint help">顯示<strong>最近一次有變動的相鄰幀</strong>每一匹有可用賠率的馬的 ΔWIN、ΔPLA 與合計，包括零與負流入。時間窗是最近一次獨贏池、位置池或賠率有變動的相鄰兩張快照；新快照若池子和賠率都沒變，排序保持上一輪。<strong>封盤</strong>後只留封盤前最後一個有變動的間隔，不加總。排名規則：按該間隔 <strong>ΔWIN＋ΔPLA</strong> 合計由大到小，名次 1 在最上。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。</p>
+      <p class="hint help">顯示<strong>最近一次有變動的相鄰幀</strong>每一匹有可用賠率的馬的全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）、獨贏側、ΔPLA，包括零與負流入。缺少組合賠率時合計仍是獨贏側＋位置。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。時間窗是最近一次彩池或賠率有變動的相鄰兩張快照；新快照若池子和賠率都沒變，排序保持上一輪。<strong>封盤</strong>後只留封盤前最後一個有變動的間隔，不加總。排名規則：按該間隔<strong>全彩池流入</strong>合計由大到小，名次 1 在最上。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="rankPointsPanel">
       <h2>累計名次指數</h2>
-      <p class="hint help">顯示各馬<strong>累計名次指數</strong>，參考用，不取代區間資金指數。時間窗由<strong>基準幀</strong>起，到<strong>封盤</strong>為止，按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。只計已結束的格子，封盤時補上最後一格；獨贏池、位置池、獨贏賠率、位置賠率都沒變的格子不計分。排名規則：每一格按 <strong>ΔWIN＋ΔPLA</strong> 排全場名次，第 1 名 8 分直到第 8 名 1 分，第 9 名及之後 0 分，再把各格分數加總；分數高的在前。金額相同時馬號小的排前，名次不並列。已沒有獨贏賠率的馬不列出。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
+      <p class="hint help">顯示各馬<strong>累計名次指數</strong>，參考用，不取代區間資金指數。時間窗由<strong>基準幀</strong>起，到<strong>封盤</strong>為止，按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。只計已結束的格子，封盤時補上最後一格；各彩池和賠率都沒變的格子不計分；缺少組合賠率的格子仍按獨贏側＋位置。獨贏側是獨贏加孖寶。排名規則：每一格按<strong>全彩池流入</strong>（獨贏側＋位置，有組合賠率時加連贏和位置Q）排全場名次，第 1 名 8 分直到第 8 名 1 分，第 9 名及之後 0 分，再把各格分數加總；分數高的在前。金額相同時馬號小的排前，名次不並列。已沒有獨贏賠率的馬不列出。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
       <div class="cp-meta" id="rankPointsMeta"></div>
       <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
     </section>
@@ -640,14 +668,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="checkpointPanel">
       <h2>檢查點區間資金／排名</h2>
-      <p class="hint help">顯示所選檢查點<strong>該區間</strong>的每馬 ΔWIN、ΔPLA 與合計（T-30…T-1／封盤）。時間窗是上一節點到該節點；T-30 從晚窗起點起算，預設約開跑前 45 分鐘。封盤前，T-N 表示距最新快照 N 分鐘，會隨時間移動；封盤後固定為封盤前 N 分鐘。排名規則：只按該區間 <strong>ΔWIN＋ΔPLA</strong> 由大到小，列出全場有可用賠率的馬。累計金額只作參考，不是排序依據。</p>
+      <p class="hint help">顯示所選檢查點<strong>該區間</strong>的每馬全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）、獨贏側、ΔPLA（T-30…T-1／封盤）。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。時間窗是上一節點到該節點；T-30 從晚窗起點起算，預設約開跑前 45 分鐘。封盤前，T-N 表示距最新快照 N 分鐘，會隨時間移動；封盤後固定為封盤前 N 分鐘。排名規則：只按該區間<strong>全彩池流入</strong>由大到小，列出全場有可用賠率的馬。累計金額只作參考，不是排序依據。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="cumRefPanel">
       <h2>累計資金參考</h2>
-      <p class="hint help">顯示由晚窗起點累積到所選檢查點的累計 ΔWIN＋ΔPLA，只作參考，不是臨場主排名。時間窗是晚窗起點到所選節點（T-30…T-1／封盤）；尚未封盤時錨點是目前最後一幀。排名規則：按累計合計由大到小，列出全場有可用賠率的馬。</p>
+      <p class="hint help">顯示由晚窗起點累積到所選檢查點的累計全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）。獨贏側是獨贏加孖寶。只作參考，不是臨場主排名。時間窗是晚窗起點到所選節點（T-30…T-1／封盤）；尚未封盤時錨點是目前最後一幀。排名規則：按累計合計由大到小，列出全場有可用賠率的馬。</p>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
       <div id="cumCpBoard"></div>
@@ -668,12 +696,12 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="countPanel">
       <h2>突發流入指數（參考）</h2>
-      <p class="hint help">參考用。顯示每匹馬的<strong>突發流入指數</strong>、大額流入次數、大額金額，以及最新獨贏／位置賠率。時間窗由<strong>基準幀到現在，直至封盤</strong>，按與累計名次指數相同的固定時間格計算。排名規則：按<strong>突發次數</strong>由多到少，次數相同則大額次數較多者在前；不是累積金額，也不是區間主排名。突發指一個固定時間格內該馬 ΔWIN＋ΔPLA 達到該時段的金額門檻。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一格超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。已沒有獨贏賠率的馬不列出。</p>
+      <p class="hint help">參考用。顯示每匹馬的<strong>突發流入指數</strong>、大額流入次數、大額金額，以及最新獨贏／位置賠率。時間窗由<strong>基準幀到現在，直至封盤</strong>，按與累計名次指數相同的固定時間格計算。排名規則：按<strong>突發次數</strong>由多到少，次數相同則大額次數較多者在前；不是累積金額，也不是區間主排名。突發指一個固定時間格內該馬全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）達到該時段的金額門檻。獨贏側是獨贏加孖寶。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一格超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。已沒有獨贏賠率的馬不列出。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
       <h2>即時流入異常（參考）</h2>
-      <p class="hint help">參考用。顯示<strong>最新一個固定時間格</strong>剛達到突發金額門檻的馬，並列出時間、ΔWIN、ΔPLA、合計，以及是否大額流入、獨贏賠率有沒有落飛。時間窗只看最新一個已結束的時間格。這不是金額排名：依<strong>馬號</strong>列出；最新一段不再達標就會下榜。</p>
+      <p class="hint help">參考用。顯示<strong>最新一個固定時間格</strong>剛達到突發金額門檻的馬，並列出時間、獨贏側、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。時間窗只看最新一個已結束的時間格，直至<strong>封盤</strong>。合計是全彩池流入：獨贏側＋位置，有組合賠率時加連贏和位置Q；缺少組合賠率時合計仍是獨贏側＋位置。獨贏側是獨贏加孖寶。達標條件與突發流入指數相同。這不是金額排名：依<strong>馬號</strong>列出；最新一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="consensusPanel">
@@ -744,7 +772,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histRankPointsPanel">
       <h2>歷史累計名次指數</h2>
-      <p class="hint">參考用，不是歷史主排名。計分與臨場累計名次指數相同：固定時間格按名次給分後加總，封盤後凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
+      <p class="hint">參考用，不是歷史主排名。計分與臨場累計名次指數相同：固定時間格按全彩池流入名次給分後加總，有組合賠率時包含連贏和位置Q，封盤後凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
       <div class="cp-meta" id="histRankPointsMeta"></div>
       <div id="histRankPointsBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
@@ -768,14 +796,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史檢查點區間資金／排名</h2>
-      <p class="hint">T-N 表示封盤前 N 分鐘。每個分頁顯示該區間的排名與 ΔWIN／ΔPLA，不是累計金額排名。累計只作參考。</p>
+      <p class="hint">T-N 表示封盤前 N 分鐘。每個分頁顯示該區間的排名與全彩池流入，不是累計金額排名。獨贏側是獨贏加孖寶。累計只作參考。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel">
       <h2>歷史累計資金參考</h2>
-      <p class="hint">累計 ΔWIN＋ΔPLA 只作參考，不是歷史檢查點的排序依據。</p>
+      <p class="hint">累計全彩池流入只作參考，不是歷史檢查點的排序依據。獨贏側是獨贏加孖寶。有組合賠率時包含連贏和位置Q。</p>
       <div class="cp-tabs" id="histCumCpTabs"></div>
       <div class="cp-meta" id="histCumCpMeta"></div>
       <div id="histCumCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -787,7 +815,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史突發流入指數（參考）</h2>
-      <p class="hint">參考用，不是主排名。次數與大額都按該段金額門檻計算。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。有大額流入時顯示該筆金額。</p>
+      <p class="hint">參考用，不是主排名。次數與大額都按該段全彩池流入金額門檻計算。有組合賠率時包含連贏和位置Q；缺少組合賠率時仍按 ΔWIN＋ΔPLA。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。有大額流入時顯示該筆金額。</p>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel" id="histConsensusPanel">
@@ -882,6 +910,11 @@ PAGE_HTML = """<!DOCTYPE html>
       </div>
     </section>
     <button type="button" class="action secondary" id="opsReload">刷新運維</button>
+  </section>
+
+  <section class="view" id="view-versions" hidden>
+    <p class="hint">這裡列出已進入 main 的版本、日期和變更。未合入的改動另外標為未上線，不代表已經上線。</p>
+    <!--CHANGELOG_SECTION-->
   </section>
 
   <footer id="disclaimer"></footer>
@@ -1040,7 +1073,7 @@ function showBanner(text, kind) {
 
 function setPage(page) {
   state.page = page;
-  ['live', 'history', 'stats', 'ops'].forEach((p) => {
+  ['live', 'history', 'stats', 'ops', 'versions'].forEach((p) => {
     $('view-' + p).hidden = p !== page;
   });
   [...$('pageNav').querySelectorAll('button')].forEach((b) => {
@@ -1287,7 +1320,7 @@ async function boot() {
   }
 
   const page = qsParam('page') || 'live';
-  if (page === 'history' || page === 'ops' || page === 'stats') setPage(page);
+  if (page === 'history' || page === 'ops' || page === 'stats' || page === 'versions') setPage(page);
   else {
     await refreshSceneStatus();
     if (qsParam('scene') != null && qsParam('scene') !== '') {
@@ -1759,11 +1792,14 @@ async function scrubReplay(index) {
       $('replayBoard').innerHTML = '<p class="empty">此時間點無正流入</p>';
       return;
     }
-    let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>賠率</th></tr></thead><tbody>';
+    const comboCol = rows.some((e) => e.delta_combo != null);
+    let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>獨贏側</th><th>ΔPLA</th>'
+      + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>賠率</th></tr></thead><tbody>';
     rows.forEach((e) => {
       html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
         + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
-        + '</td><td>' + fmt(e.delta_pla) + '</td><td>'
+        + '</td><td>' + fmt(e.delta_pla) + '</td>'
+        + (comboCol ? '<td>' + fmt(e.delta_combo) + '</td>' : '') + '<td>'
         + fmtOdds(e.odds) + '</td></tr>';
     });
     html += '</tbody></table>';
@@ -1848,11 +1884,14 @@ function renderLiveAnomalies(rows) {
     box.innerHTML = '<p class="empty">最新一段沒有達到突發金額門檻</p>';
     return;
   }
-  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>大額</th><th>獨贏落飛</th></tr></thead><tbody>';
+  const comboCol = rows.some((e) => e.delta_combo != null);
+  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>獨贏側</th><th>ΔPLA</th>'
+    + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>大額</th><th>獨贏落飛</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.horse + '</td><td>' + shortTime(e.t) + '</td><td class="mono">'
       + fmt(e.amount) + '</td><td class="mono">'
-      + fmt(e.delta_win) + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>'
+      + fmt(e.delta_win) + '</td><td class="mono">' + fmt(e.delta_pla) + '</td>'
+      + (comboCol ? '<td class="mono">' + fmt(e.delta_combo) + '</td>' : '') + '<td>'
       + (e.large_inflow ? ('是 ' + fmt(e.amount)) : '否') + '</td><td>'
       + (e.win_odds_shortened ? '是' : '否') + '</td></tr>';
   });
@@ -1909,9 +1948,17 @@ function moneyMark(mark) {
   if (mark === 'burst') return '<span class="ml-mark ml-burst">突發</span>';
   return '';
 }
+function moneyWan(n) {
+  if (n == null || Number.isNaN(n)) return '—';
+  const x = Number(n);
+  const wan = Math.round(Math.abs(x) / 1000) / 10;
+  if (!wan) return '0';
+  const text = wan.toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+  return (x < 0 ? '-' : '') + text;
+}
 function moneyFlow(n) {
   if (n == null) return '—';
-  return (n > 0 ? '+' : '') + fmt(n);
+  return (Math.round(n) > 0 ? '+' : '') + moneyWan(n);
 }
 function moneyCell(label, main, sub, cell, extra) {
   const mark = cell && cell.mark;
@@ -1926,32 +1973,90 @@ function comboCell(label, cell) {
   const flow = cell.inflow == null ? '' : ' · ' + moneyFlow(cell.inflow);
   return moneyCell(label, pct(cell.share), change + flow, cell);
 }
+function comboMoney(cell, pool) {
+  if (!cell || cell.share == null || !pool) return 0;
+  return cell.share / 2 * pool;
+}
+function horsePoolParts(row, pools) {
+  return [
+    ['獨贏', 'win', row.win && row.win.money || 0],
+    ['位置', 'pla', row.pla && row.pla.money || 0],
+    ['連贏', 'qin', comboMoney(row.qin, pools.QIN)],
+    ['位置Q', 'qpl', comboMoney(row.qpl, pools.QPL)],
+    ['孖寶上', 'up', row.dbl_up && row.dbl_up.money || 0],
+    ['孖寶下', 'down', row.dbl_down && row.dbl_down.money || 0],
+  ].filter((part) => part[2] > 0);
+}
+function renderPoolChart(rows, pools) {
+  const items = (rows || []).slice().sort((a, b) => Number(a.horse) - Number(b.horse));
+  if (!items.length) return '';
+  const partsByHorse = items.map((row) => horsePoolParts(row, pools || {}));
+  const legend = [];
+  partsByHorse.forEach((parts) => parts.forEach((part) => {
+    if (!legend.some((item) => item[1] === part[1])) legend.push(part);
+  }));
+  if (!legend.length) return '';
+  let max = 0;
+  partsByHorse.forEach((parts) => {
+    const total = parts.reduce((sum, part) => sum + part[2], 0);
+    if (total > max) max = total;
+  });
+  if (max <= 0) max = 1;
+  let html = '<div class="pool-chart" aria-label="每匹馬一條彩池分布">';
+  html += '<div class="pool-chart-legend">' + legend.map((item) => '<span class="pool-key pool-' + item[1] + '">' + item[0] + '</span>').join('') + '</div>';
+  html += '<div class="pool-chart-plot">';
+  items.forEach((row, index) => {
+    const parts = partsByHorse[index];
+    const total = parts.reduce((sum, part) => sum + part[2], 0);
+    html += '<div class="pool-chart-col"><div class="pool-chart-bars" title="' + row.horse + '">';
+    parts.forEach((part) => {
+      const h = Math.max(1, Math.round(part[2] / max * 84));
+      html += '<i class="pool-bar pool-' + part[1] + '" style="height:' + h + 'px" title="' + part[0] + ' ' + moneyWan(part[2]) + '"></i>';
+    });
+    html += '</div><span>' + row.horse + '</span><span class="mono">' + moneyWan(total) + '</span></div>';
+  });
+  return html + '</div></div>';
+}
 function renderMoneyList(data) {
   const box = $('moneyListBoard');
   const meta = $('moneyListMeta');
   if (!box) return;
   const rows = (data && data.rows) || [];
   const win = data && data.window;
+  const dbl = (data && data.double) || {};
   meta.textContent = [
+    '金額單位：萬',
     data && data.sealed ? '已封盤' : '',
     win ? '區間 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2) : '',
-    data && data.threshold ? '突發門檻 ' + fmt(data.threshold) + ' · 大額超過 ' + fmt(data.large_threshold) : '',
+    data && data.threshold ? '突發門檻 ' + moneyWan(data.threshold) + ' · 大額超過 ' + moneyWan(data.large_threshold) : '',
     win && !data.threshold ? '間隔過長，不標突發' : '',
     rows.length && !data.has_combos ? '尚無連贏和位置Q 組合賠率' : '',
+    dbl.up_pool != null ? '孖寶 ' + moneyWan(dbl.up_pool) : '',
+    dbl.down_pool != null ? '上關孖寶 ' + moneyWan(dbl.down_pool) : '',
   ].filter(Boolean).join(' · ');
   if (!rows.length) {
     box.innerHTML = '<p class="empty">' + ((data && data.empty_reason) || '尚無資金資料') + '</p>';
     return;
   }
   const combos = !!data.has_combos;
-  let html = '<table class="money-list"><thead><tr><th>馬 · 賠率</th><th>獨贏</th><th>位置</th><th>合計流入</th>'
-    + (combos ? '<th>連贏占比</th><th>位置Q 占比</th>' : '') + '</tr></thead><tbody>';
+  const showUp = !!dbl.has_up;
+  const showDown = !!dbl.has_down;
+  const winPool = rows.reduce((sum, row) => sum + (row.win && row.win.money || 0), 0);
+  const plaPool = rows.reduce((sum, row) => sum + (row.pla && row.pla.money || 0), 0);
+  let html = renderPoolChart(rows, data.pools || { QIN: null, QPL: null });
+  html += '<table class="money-list"><thead><tr><th>馬</th><th>獨贏</th><th>位置</th>'
+    + (showUp ? '<th>孖寶上</th>' : '')
+    + (showDown ? '<th>孖寶下</th>' : '')
+    + '<th>合計</th>'
+    + (combos ? '<th>連贏%</th><th>位置Q%</th>' : '') + '</tr></thead><tbody>';
   rows.forEach((row) => {
     html += '<tr><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
       + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
-      + moneyCell('獨贏', fmt(row.win.money), moneyFlow(row.win.inflow), row.win)
-      + moneyCell('位置', fmt(row.pla.money), moneyFlow(row.pla.inflow), row.pla)
-      + moneyCell('合計流入', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
+      + moneyCell('獨贏', moneyWan(row.win.money), moneyFlow(row.win.inflow), row.win)
+      + moneyCell('位置', moneyWan(row.pla.money), moneyFlow(row.pla.inflow), row.pla)
+      + (showUp ? moneyCell('孖寶上', moneyWan(row.dbl_up && row.dbl_up.money), moneyFlow(row.dbl_up && row.dbl_up.inflow), row.dbl_up) : '')
+      + (showDown ? moneyCell('孖寶下', moneyWan(row.dbl_down && row.dbl_down.money), moneyFlow(row.dbl_down && row.dbl_down.inflow), row.dbl_down) : '')
+      + moneyCell('合計', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
       + (combos ? comboCell('連贏', row.qin) + comboCell('位置Q', row.qpl) : '')
       + '</tr>';
   });
@@ -2231,11 +2336,14 @@ function renderIntervalTable(rows, emptyText, fin) {
   if (!rows || !rows.length) {
     return '<p class="empty">' + (emptyText || '此區間尚無可用賠率馬匹') + '</p>';
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔區間ΔP</th><th>累計參考</th><th>賠率</th></tr></thead><tbody>';
+  const comboCol = rows.some((e) => e.delta_combo != null);
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>區間合計</th><th>獨贏側</th><th>ΔPLA</th>'
+    + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>佔區間ΔP</th><th>累計參考</th><th>賠率</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td class="mono">'
       + fmt(e.delta_investment_est) + '</td><td class="mono">' + fmt(e.delta_win)
-      + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>' + pct(e.share_of_delta_pool)
+      + '</td><td class="mono">' + fmt(e.delta_pla) + '</td>'
+      + (comboCol ? '<td class="mono">' + fmt(e.delta_combo) + '</td>' : '') + '<td>' + pct(e.share_of_delta_pool)
       + '</td><td class="mono">' + fmt(e.cum_combined) + '</td><td>'
       + fmtOdds(e.odds) + '</td></tr>';
   });
@@ -2613,7 +2721,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     '實際時間 ' + shortTime(checkpointSampleTime(frame)),
     off,
     staleSampleZh(frame),
-    board.scoring_version === 1 ? '舊版計分' : '',
+    board.scoring_version && board.scoring_version !== 4 ? '舊版計分' : '',
     '區間ΔP ' + fmt(frame.delta_pool),
     '累計ΔP參考 ' + fmt(frame.cum_delta_pool),
   ].filter(Boolean).join(' · ');
@@ -2644,11 +2752,15 @@ function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLab
     return;
   }
   const fin = histFinish(boardId);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計合計</th><th>ΔWIN</th><th>ΔPLA</th></tr></thead><tbody>';
+  const comboCol = rows.some((e) => e.delta_combo != null || e.cum_combo != null);
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計合計</th><th>獨贏側</th><th>ΔPLA</th>'
+    + (comboCol ? '<th>連贏+位置Q</th>' : '') + '</tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td>'
       + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
-      + '</td><td>' + fmt(e.delta_pla) + '</td></tr>';
+      + '</td><td>' + fmt(e.delta_pla) + '</td>'
+      + (comboCol ? '<td>' + fmt(e.cum_combo != null ? e.cum_combo : e.delta_combo) + '</td>' : '')
+      + '</tr>';
   });
   html += '</tbody></table>';
   box.innerHTML = html;
@@ -2787,7 +2899,7 @@ function render(data) {
   $('meta').innerHTML =
     '<span>狀態 <strong>' + lifeLabel + '</strong></span>' +
     '<span>Δ合計 <strong class="mono">' + fmt(data.delta_pool) + '</strong></span>' +
-    (data.delta_pool_win != null ? '<span>ΔWIN <strong class="mono">' + fmt(data.delta_pool_win) + '</strong></span>' : '') +
+    (data.delta_pool_win != null ? '<span>獨贏側 <strong class="mono">' + fmt(data.delta_pool_win) + '</strong></span>' : '') +
     (data.delta_pool_pla != null ? '<span>ΔPLA <strong class="mono">' + fmt(data.delta_pool_pla) + '</strong></span>' : '');
   // Consumer board: hide flags that are pure tech noise; keep meaningful ones
   const noisy = new Set(['need_more_snapshots']);
@@ -2796,7 +2908,7 @@ function render(data) {
     ? flags.map((f) => '<span>' + f + '</span>').join('')
     : '';
   $('disclaimer').textContent = data.disclaimer
-    || 'estimated from WIN+PLA pool + odds; not official per-horse investment';
+    || 'estimated from WIN+PLA (+QIN+QPL when stored) pool + odds; not official per-horse investment';
   const boardBox = $('board');
   const metaBox = $('liveIntervalMeta');
   const win = data.window || {};
@@ -2820,8 +2932,11 @@ function render(data) {
     }
     return;
   }
+  const comboCol = rows.some((e) => e.delta_combo != null);
   let html = '<table><thead><tr>'
-    + '<th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>賠率動向</th>'
+    + '<th>#</th><th>馬</th><th>區間合計</th><th>獨贏側</th><th>ΔPLA</th>'
+    + (comboCol ? '<th>Δ連贏+位置Q</th>' : '')
+    + '<th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>賠率動向</th>'
     + '</tr></thead><tbody>';
   rows.forEach((e) => {
     const odds = (e.odds_t1 != null && e.odds_t2 != null)
@@ -2835,6 +2950,7 @@ function render(data) {
       + '<td class="mono">' + fmt(e.delta_investment_est) + '</td>'
       + '<td class="mono">' + fmt(e.delta_win) + '</td>'
       + '<td class="mono">' + fmt(e.delta_pla) + '</td>'
+      + (comboCol ? '<td class="mono">' + fmt(e.delta_combo) + '</td>' : '')
       + '<td class="mono">' + rate + '</td>'
       + '<td>' + pct(e.share_of_delta_pool) + '</td>'
       + '<td>' + odds + '</td>'
@@ -3316,7 +3432,7 @@ function renderStatsOverview() {
 function statsLagText(data) {
   const lag = (data.nodes || []).filter((n) => n.lag_zh && n.reached !== false)
     .map((n) => (n.label_zh || n.label) + ' ' + n.lag_zh);
-  if (data.scoring_version === 1) lag.unshift('舊版計分');
+  if (data.scoring_version && data.scoring_version !== 4) lag.unshift('舊版計分');
   return lag.length ? ' · ' + lag.join(' · ') : '';
 }
 
@@ -3747,7 +3863,7 @@ def leaderboard_payload(
                 "leaderboard": [],
                 "flags": ["need_more_snapshots"],
                 "disclaimer": (
-                    "estimated from WIN+PLA pool + odds; "
+                    "estimated from WIN+PLA (+QIN+QPL when stored) pool + odds; "
                     "not official per-horse investment"
                 ),
                 "snapshot_count": len(snaps),
@@ -3815,22 +3931,51 @@ def index_boards_payload(
     return payload
 
 
+def meeting_last_scene(
+    store: JsonlSnapshotStore,
+    date_id: int | None,
+    *,
+    scene_count: int | None = None,
+    known_scenes: list[int] | None = None,
+) -> int | None:
+    """Last race of the day, when the meeting length or stored scenes are known."""
+    if scene_count:
+        return int(scene_count)
+    if date_id is not None:
+        scenes = store.scenes_for(int(date_id))
+        if scenes:
+            return max(scenes)
+    if known_scenes:
+        return max(int(n) for n in known_scenes)
+    return None
+
+
 def money_list_payload(
     store: JsonlSnapshotStore,
     *,
     scene: int,
     date_id: int | None = None,
+    last_scene: int | None = None,
 ) -> dict[str, Any]:
     """Combined per-horse money list for the live page."""
     snaps = store.load_scene(scene, date_id=date_id)
     if date_id is None and snaps and snaps[-1].date_id is not None:
         date_id = snaps[-1].date_id
         snaps = [s for s in snaps if s.date_id == date_id]
+    previous = []
+    if scene > 1:
+        previous = store.load_scene(scene - 1, date_id=date_id)
+        if date_id is not None:
+            previous = [s for s in previous if s.date_id == date_id]
+    if last_scene is None:
+        last_scene = meeting_last_scene(store, date_id)
     combo_store = ComboStore(default_combo_dir(store.path))
     resolved = date_id
     payload = build_money_list(
         snaps,
         (lambda since: combo_store.load_recent(resolved, scene, since)) if resolved is not None else None,
+        previous_snapshots=previous,
+        last_scene=last_scene,
     )
     payload["scene_num"] = scene
     payload["date_id"] = date_id
@@ -4981,8 +5126,24 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 except (TypeError, ValueError):
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
+                resolved_date = request_date_id(state, date_id)
+                poller_count = None
+                if (
+                    resolved_date is not None
+                    and state.poller.date_id is not None
+                    and int(resolved_date) == int(state.poller.date_id)
+                ):
+                    poller_count = state.poller.scene_count
                 self._json(200, money_list_payload(
-                    state.store, scene=scene, date_id=request_date_id(state, date_id)
+                    state.store,
+                    scene=scene,
+                    date_id=resolved_date,
+                    last_scene=meeting_last_scene(
+                        state.store,
+                        resolved_date,
+                        scene_count=poller_count,
+                        known_scenes=state.scenes,
+                    ),
                 ))
                 return
             if path == "/api/rank-points":
@@ -5102,6 +5263,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(400, {"error": "invalid date_id"})
                     return
                 self._json(200, state.ops_payload(date_id=date_id))
+                return
+            if path == "/api/changelog":
+                self._json(200, changelog_payload())
                 return
 
             self._json(404, {"error": "not found"})
@@ -5236,6 +5400,9 @@ def serve(
     finally:
         app.stop_poller()
         httpd.server_close()
+
+
+PAGE_HTML = PAGE_HTML.replace("<!--CHANGELOG_SECTION-->", render_changelog_html())
 
 
 def main() -> None:

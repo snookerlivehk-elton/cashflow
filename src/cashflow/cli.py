@@ -121,6 +121,8 @@ def cmd_replay(args: argparse.Namespace) -> int:
     for scene in scenes:
         scene_snaps = [s for s in snaps if s.scene_num == scene]
         scene_snaps.sort(key=lambda s: s.fetched_at)
+        if args.scene is None:
+            scene_snaps = store.combos.attach(scene_snaps)
         if len(scene_snaps) < 2:
             continue
         board = build_live_leaderboard(
@@ -405,7 +407,7 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cashflow",
-        description="臨場大額資金流入排行 (ΔWIN+ΔPLA)",
+        description="臨場大額資金流入排行 (ΔWIN+ΔPLA，有組合賠率時加連贏和位置Q)",
     )
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)

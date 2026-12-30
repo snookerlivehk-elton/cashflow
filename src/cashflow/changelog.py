@@ -1,0 +1,830 @@
+"""Version history shown on the 版本 page.
+
+Entries are seeded from commits that landed on ``main`` and from handover notes.
+Open pull requests are listed separately and are not treated as live.
+"""
+
+from __future__ import annotations
+
+import html
+from typing import Any
+
+# Server version. Handover notes and the public site still match this commit.
+# Do not treat a later ``main`` commit as live until it is on the server.
+LIVE_VERSION = "ce33695"
+CURRENT_VERSION = LIVE_VERSION
+CURRENT_DATE = "2026-12-30"
+SCORING_VERSION_NOTE = "線上計分版本 scoring_version 為 2。"
+
+# Merged to main, not yet on the server.
+MERGED_NOT_DEPLOYED: list[dict[str, Any]] = [
+    {
+        "date": "2026-12-30",
+        "version": "22ff6b9",
+        "pr": 53,
+        "status": "已合入 main，尚未部署",
+        "title": "孖寶併入獨贏側計分，並收緊綜合資金列表",
+        "summary": "資金流入指數在保留連贏和位置Q 的同時，把孖寶池併入獨贏側，孖寶不單獨計分。落飛指數和位置追趕指數仍按賠率變化排名。綜合資金列表維持精簡金額，並在上方為每匹馬畫一條分段柱。main 上的計分版本升為 4。這筆已合入 main，尚未部署到伺服器。",
+        "features": [
+            "綜合資金列表顯示孖寶上、孖寶下和各池份額",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "c5df581",
+        "pr": 52,
+        "status": "已合入 main，尚未部署",
+        "title": "連贏和位置Q 流入加入資金類指數",
+        "summary": "資金類指數在兩幀都有已存組合賠率時，把連贏和位置Q 流入加進 ΔWIN＋ΔPLA。缺少組合賠率的間隔仍只用 ΔWIN＋ΔPLA。落飛指數和位置追趕指數仍按賠率變化排名。main 上的計分版本升為 3。這筆已合入 main，尚未部署到伺服器。",
+        "features": [
+            "區間資金指數、累計名次指數、突發流入指數和累計資金參考可計入組合流入",
+            "綜合指數只因讀取這些名次而跟著變",
+        ],
+    },
+]
+
+# Newest first. ``pr`` is set only when GitHub records that pull request as merged.
+# These commits are on the server, through the live version.
+RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2026-12-30",
+        "version": "ce33695",
+        "pr": 50,
+        "title": "綜合資金列表金額改用萬顯示",
+        "summary": "綜合資金列表的金額改用「萬」顯示並保留兩位小數，例如 34,800 顯示為 3.48萬。小於 100 的金額仍保留整數。只改這張列表的顯示，其他頁面、接口數值和計分不變。",
+        "features": [
+            "獨贏、位置、流入，以及列表上方的突發和大額門檻，都用萬顯示",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "b64d834",
+        "pr": 49,
+        "title": "賠率用語改為落飛和回飛",
+        "summary": "畫面用語改為落飛和回飛。落飛是獨贏賠率下跌，回飛是獨贏賠率上升。臨場、歷史和統計頁的指數名稱、說明、綜合指數分項和模擬投注都改用這套用語。計分和內部鍵名不變。",
+        "features": [
+            "賠率動向顯示落飛、持平、回飛",
+            "即時流入異常改標獨贏落飛",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "74020ca",
+        "pr": 48,
+        "title": "臨場頁新增綜合資金列表",
+        "summary": "臨場頁最上方新增綜合資金列表，每匹馬一行，同時看獨贏、位置、合計流入，以及連贏和位置Q 的占比與變化。金額由彩池總額和賠率估算。列表只供參考，不進入正式指數。封盤後停在封盤時的數字。",
+        "features": [
+            "流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」",
+            "已保存組合賠率時才顯示連贏和位置Q 欄",
+            "新增 /api/money-list",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "ef2b2d3",
+        "pr": 47,
+        "title": "保存連贏和位置Q 組合賠率",
+        "summary": "每次輪詢寫入快照時，另外保存連贏和位置Q 的組合賠率、彩池總額和時間。原有快照格式不變。正式指數和權重不變。",
+        "features": [
+            "組合資料寫到 data/combos/",
+            "新增 cashflow combos 讀回某場組合賠率",
+            "超過保留期的賽日會壓縮保存",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "fbf997d",
+        "pr": 46,
+        "title": "加入候選指數、唯讀評估和參考資料",
+        "summary": "每個檢查點另外保存候選指數，供之後評估。新增唯讀指令 cashflow evaluate，比較候選指數、正式指數和市場熱門對照。候選指數不出現在模擬投注頁。正式指數、綜合指數權重和突發門檻不變。",
+        "features": [
+            "綜合指數下方顯示各指數頭 3 名重疊",
+            "累計名次指數加入「T-30 後」參考欄",
+            "騎練、檔位、評分和近績保存為參考資料，不參與計分",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "1cd0102",
+        "pr": 45,
+        "title": "改用市場熱門名稱",
+        "summary": "模擬投注的對照改稱市場熱門對照，綜合指數旁改稱市場熱門名次。說明寫明指數名次按分數排列，市場熱門名次按當時獨贏賠率由熱到冷排列。桌面寬度下模擬投注表不再需要橫向捲動。",
+        "features": [
+            "市場熱門對照取代舊的對照名稱",
+            "市場熱門名次取代舊的名次名稱",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "40aa1cc",
+        "pr": 44,
+        "title": "修正榜面並補上市場對照和歷史賽果",
+        "summary": "統計總覽和選馬接口的落飛指數只列正分馬。封盤分成「封盤（最後一幀）」和「封盤（前1分鐘）」。歷史頁各榜顯示官方賽果名次。綜合指數權重和突發門檻不變。",
+        "features": [
+            "檢查點標明封盤前相對最新快照，封盤後固定為封盤前 N 分鐘",
+            "歷史頁讀取唯讀的官方賽果",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "e1b4857",
+        "pr": 42,
+        "title": "模擬投注加入命中率和市場對照",
+        "summary": "模擬投注表加入命中率、樣本數和市場熱門對照。含退出馬的注碼退回。封盤獨贏賠率與官方最終賠率不符的場次標為資料不完整，可以勾選排除。",
+        "features": [
+            "保存退出馬和官方最終獨贏賠率",
+            "賠率已消失的馬移出累計名次和突發流入榜",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "19a4566",
+        "pr": 41,
+        "title": "長期保存檢查點、賽果和模擬投注",
+        "summary": "原始快照和曲線仍保留最近 15 個賽日，刪除前先壓縮。檢查點、官方賽果和模擬投注改為長期保存。背景會為已結束的賽日寫入這些紀錄。計分不變。",
+        "features": [
+            "過期快照壓縮到 data/archive/snapshots/",
+            "原始快照已刪除的賽日，仍可從檢查點或壓縮快照補算模擬投注",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "6b574c6",
+        "pr": 40,
+        "title": "移除累計資金參考下的殘留載入列",
+        "summary": "臨場頁累計資金參考下方不再一直顯示「載入中…」。檢查點累計表不變。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "e63d512",
+        "pr": 39,
+        "title": "修正封盤判定、基準和抽樣，並加入計分版本",
+        "summary": "封盤改為開跑後獨贏池和位置池都靜止 90 秒才確認。尾段小於最終兩池合計 0.5% 的調整不移動封盤錨點。落飛指數和位置追趕指數改用彩池達到門檻的基準幀。累計名次和突發流入改按固定時間格計分。新紀錄的計分版本為 2。綜合指數權重不變。",
+        "features": [
+            "新增 scoring_version，舊紀錄標為舊版計分",
+            "新增 cashflow rebuild，可重建舊賽日",
+            "T-15 至 T-5、T-5 至 T-3 的 30 秒突發門檻分別調為 $40,000 和 $60,000",
+        ],
+    },
+    {
+        "date": "2026-12-30",
+        "version": "dd1e371",
+        "pr": 38,
+        "title": "只輪詢實際場次，並顯示賽日日期",
+        "summary": "輪詢只處理該賽日實際存在的場次，避免不存在的場次拖慢其他場。每個賽日編號旁顯示日期，例如 575 · 2026-12-29。手機上的歷史和統計賽日按鈕改為可橫向捲動。",
+        "features": [
+            "臨場和運維顯示賽日日期",
+            "輪詢節奏本身不變",
+        ],
+    },
+    {
+        "date": "2026-12-29",
+        "version": "c15399f",
+        "pr": 30,
+        "title": "回報文案改為模擬投注",
+        "summary": "歷史頁和統計頁的回報標題、說明和空狀態改稱模擬投注。接口路徑和內部名稱不變。",
+        "features": [
+            "畫面統一使用模擬投注",
+        ],
+    },
+    {
+        "date": "2026-12-29",
+        "version": "d94aa48",
+        "pr": 29,
+        "title": "賽果不完整時重新讀取官方結果",
+        "summary": "已存賽果若場數不足，或缺少名次和派彩，模擬投注結算前會重新讀取馬會官方賽果。完整檔案繼續沿用，已結算場次不會被覆寫。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-29",
+        "version": "265f704",
+        "pr": 37,
+        "title": "檢查點寫入改為先寫暫存再取代",
+        "summary": "檢查點和曲線先寫入暫存檔再取代正式檔，避免統計頁讀到寫到一半的檔案。讀取失敗時會從快照重建。統計刷新失敗時保留上一輪總覽。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-29",
+        "version": "8e73605",
+        "pr": 36,
+        "title": "撤銷兩段區間對照榜",
+        "summary": "撤銷稍早加入的兩段區間資金指數對照榜。臨場頁回到只顯示區間資金指數。封盤後跳場的修正保留。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-29",
+        "version": "9a38af9",
+        "pr": 35,
+        "title": "短暫加入兩段區間對照榜",
+        "summary": "臨場頁曾在區間資金指數旁加入兩段區間資金指數，把最近兩個有變動的間隔加總。統計、綜合指數和選馬接口仍用單一段區間。這項顯示隨後由下一筆紀錄撤銷。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-29",
+        "version": "4362b14",
+        "pr": 34,
+        "title": "封盤後不再連續跳兩場",
+        "summary": "正在看的場次封盤後，仍跳到下一場未結束的賽事，並停在該場。不會因為沿用上一場的封盤狀態而立刻再跳一次。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-29",
+        "version": "109297d",
+        "pr": 33,
+        "title": "手動回到已封盤場次時先停留",
+        "summary": "手動點回已封盤場次時先停留。封盤未滿 5 分鐘不跳走；滿 5 分鐘後若仍停在該場，再跳到下一場。封盤已超過 5 分鐘後才點回，打開時也不立刻跳走。",
+        "features": [
+            "場次狀態加入封盤時間，供頁面判斷停留時間",
+        ],
+    },
+    {
+        "date": "2026-12-29",
+        "version": "a465e00",
+        "pr": 32,
+        "title": "快照沒有變動時保留區間排名",
+        "summary": "區間資金指數停在最近一次彩池或賠率有變動的間隔。新快照若內容相同，不再把全場流入清成零。臨場、統計總覽和選馬接口使用同一排名。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-27",
+        "version": "5e85a33",
+        "pr": 31,
+        "title": "統計總覽可複製選馬接口",
+        "summary": "統計頁指數總覽每一列加上複製按鈕，複製該指數的選馬接口地址。地址只帶指數和場次，預設使用最新賽日。",
+        "features": [
+            "新增 /api/v1/picks",
+        ],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "f34fdc6",
+        "pr": 28,
+        "title": "統計頁切換賽日後重載封盤模擬投注",
+        "summary": "統計頁更換賽日後，重新載入該日目前檢查點和彩池的模擬投注。上一天的較晚回應不會蓋掉目前表格。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "03e0b7c",
+        "pr": 27,
+        "title": "統計頁賽日與 T-5 回報修正",
+        "summary": "統計頁更換賽日後，標題和總覽跟隨所選賽日。T-5 等檢查點的模擬投注補上區間資金指數。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "3a7f62b",
+        "pr": 25,
+        "title": "統計總覽馬號改為圓形標記",
+        "summary": "統計總覽的馬號改為圓形標記，樣式接近參考畫面。同一版本也納入統計總覽的後續排列調整。",
+        "features": [
+            "統計總覽以指數列顯示頭幾匹馬號",
+        ],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "f991b8e",
+        "pr": None,
+        "title": "統計總覽改為指數列，並加入綜合指數回報",
+        "summary": "統計總覽改為每個指數一列。封盤模擬投注加入綜合指數。這筆提交直接進入 main，沒有對應的已合併拉取請求編號。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "918c6ca",
+        "pr": None,
+        "title": "統計總覽改為六張卡片",
+        "summary": "統計總覽改為六張卡片，不另標 1 至 6 的名次，手機改為直向排列。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "5970627",
+        "pr": None,
+        "title": "統計頁新增指數總覽",
+        "summary": "統計頁新增指數總覽，列出各指數目前靠前的馬號和即時名次變化。這筆提交直接進入 main。",
+        "features": [
+            "統計總覽成為統計頁的預設內容",
+        ],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "be8ef2e",
+        "pr": None,
+        "title": "榜面改用指數名稱",
+        "summary": "畫面上的排名榜改稱指數。後來落飛指數再改用現名。這筆提交直接進入 main；內容與仍開啟的拉取請求 24 相同。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "36f7bc7",
+        "pr": None,
+        "title": "綜合排名改稱綜合指數",
+        "summary": "畫面把綜合排名的舊稱改為綜合指數。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "7bbf4bb",
+        "pr": None,
+        "title": "檢查點改為一次計分",
+        "summary": "檢查點節點改為一次計分，封盤日的模擬投注可以正常回應。這筆提交直接進入 main；內容與仍開啟的拉取請求 23 相同。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "fe6a782",
+        "pr": None,
+        "title": "進行中場次按鈕加上光暈",
+        "summary": "臨場、近開和開跑中的場次按鈕加上可見光暈。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "1c59b96",
+        "pr": None,
+        "title": "未封盤場次保留檢查點回報",
+        "summary": "檢查點模擬投注保持可見，尚未封盤的場次不再重建。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "242bd7b",
+        "pr": None,
+        "title": "新增統計頁",
+        "summary": "新增統計頁，顯示檢查點分數、已鎖定節點，以及各檢查點的模擬投注。這筆提交直接進入 main。",
+        "features": [
+            "網站由臨場、歷史、運維擴為包含統計頁",
+        ],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "8748610",
+        "pr": None,
+        "title": "綜合指數缺賠率時沿用上一幀",
+        "summary": "綜合指數的馬若最新一幀沒有賠率，改用最後一次可用賠率。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "118b461",
+        "pr": None,
+        "title": "綜合指數下方顯示分項名次",
+        "summary": "綜合指數的馬號下方顯示賠率和各指數名次。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "496132a",
+        "pr": None,
+        "title": "臨場和歷史加入綜合指數",
+        "summary": "臨場頁和歷史頁加入加權綜合排名，當時尚未使用綜合指數這個名稱。這筆提交直接進入 main。",
+        "features": [
+            "綜合排名按各指數名次加權",
+        ],
+    },
+    {
+        "date": "2026-12-26",
+        "version": "00b0b2a",
+        "pr": 20,
+        "title": "排名曲線按鈕顯示線條顏色",
+        "summary": "排名曲線的選馬按鈕底部加上色條，顏色與該馬曲線相同。臨場和歷史都適用。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-24",
+        "version": "cbb6801",
+        "pr": None,
+        "title": "模擬投注可按日期範圍看累計回報",
+        "summary": "歷史頁的模擬投注可選日期範圍，查看期間累計回報。這筆提交直接進入 main。當時畫面尚未改用模擬投注這個名稱。",
+        "features": [
+            "開始日期和結束日期篩選",
+        ],
+    },
+    {
+        "date": "2026-12-24",
+        "version": "c8837a0",
+        "pr": None,
+        "title": "忽略過期的模擬投注回應",
+        "summary": "歷史頁更改篩選後，較早送出的回報結果不會蓋掉目前表格。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-24",
+        "version": "2c27823",
+        "pr": None,
+        "title": "歷史回報表可在窄螢幕捲動",
+        "summary": "歷史頁回報表在窄螢幕可以橫向捲動。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-24",
+        "version": "810d225",
+        "pr": None,
+        "title": "歷史頁加入封盤模擬投注",
+        "summary": "歷史頁按封盤時的指數名次，計算並保存模擬投注回報。這筆提交直接進入 main。當時畫面尚未改用模擬投注這個名稱。",
+        "features": [
+            "獨贏、位置、連贏、位置Q 按指數名單結算",
+        ],
+    },
+    {
+        "date": "2026-12-23",
+        "version": "6c05464",
+        "pr": None,
+        "title": "落飛和位置追趕統計改為固定抽樣",
+        "summary": "落飛指數和位置追趕指數的統計維持固定間隔抽樣，0 分不給名次。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-23",
+        "version": "08ad239",
+        "pr": None,
+        "title": "新增落飛指數和位置追趕指數",
+        "summary": "新增從基準幀累計到當下的落飛指數和位置追趕指數，只作參考。落飛越多分數越高。這筆提交直接進入 main。",
+        "features": [
+            "兩個指數封盤後凍結",
+        ],
+    },
+    {
+        "date": "2026-12-23",
+        "version": "5798998",
+        "pr": None,
+        "title": "新增累計名次指數",
+        "summary": "新增按相鄰時間格排名再累加分數的參考榜，後來定名為累計名次指數。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-23",
+        "version": "141166b",
+        "pr": None,
+        "title": "早期突發門檻調高",
+        "summary": "開跑前較早時段的突發流入門檻調高到 100,000。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-23",
+        "version": "3428249",
+        "pr": None,
+        "title": "臨場檢查點跟隨刷新",
+        "summary": "臨場檢查點節點跟隨最新樣本刷新，並統一賠率顯示格式。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-23",
+        "version": "09f5780",
+        "pr": None,
+        "title": "臨場榜留在目前賽日",
+        "summary": "臨場各榜留在目前賽日，接近封盤時重新整理。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-21",
+        "version": "6dfb689",
+        "pr": None,
+        "title": "排名曲線預設顯示前 6 匹",
+        "summary": "排名曲線預設只畫旁邊排名的前 6 匹，排名表仍列出全場。切換歷史場次時重設選馬。這筆合併直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-21",
+        "version": "e52d32e",
+        "pr": None,
+        "title": "突發榜顯示大額金額",
+        "summary": "突發流入榜顯示超過門檻的大額金額。這筆合併直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-21",
+        "version": "dd753d9",
+        "pr": None,
+        "title": "場次按鈕對準目前顯示的場次",
+        "summary": "場次按鈕的高亮改為目前畫面上的場次，避免歷史頁已切場但按鈕仍停在舊場。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-21",
+        "version": "c4a1b57",
+        "pr": None,
+        "title": "突發流入改按金額門檻",
+        "summary": "突發流入改按間隔長短對應的金額門檻計算，不再用相對自身基線的跳升。這筆提交直接進入 main。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-21",
+        "version": "caaa8e6",
+        "pr": None,
+        "title": "臨場改按相鄰快照排名，並保留 15 個賽日",
+        "summary": "臨場流入改按每一次相鄰快照排名。原始資料保留由約 10 個賽日增至 15 個賽日。這筆提交直接進入 main。",
+        "features": [
+            "保留期內保存全部場次快照，方便重建曲線",
+        ],
+    },
+    {
+        "date": "2026-12-20",
+        "version": "0d9d107",
+        "pr": 19,
+        "title": "臨場輪詢再加密",
+        "summary": "T-30 至 T-15 改為每 15 秒，其後依序為 10 秒、5 秒，T-3 至封盤每 2 秒。2 秒下限改為按單場快照計算。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-20",
+        "version": "5020d48",
+        "pr": 16,
+        "title": "排名榜列出全場",
+        "summary": "排名榜列出每一匹有可用賠率的馬，不再只列部分名次。零流入和負流入也列出。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-20",
+        "version": "e992165",
+        "pr": 18,
+        "title": "檢查點改按區間排名，並可回放名次曲線",
+        "summary": "主要紀錄改為 T-30 至封盤各檢查點區間的資金和名次。累計金額只作參考。臨場和歷史可按節點回放，並畫出區間排名曲線。",
+        "features": [
+            "區間排名曲線以名次 1 在最上",
+        ],
+    },
+    {
+        "date": "2026-12-20",
+        "version": "ce4b02e",
+        "pr": 14,
+        "title": "每場按自身節奏輪詢，並新增突發流入榜",
+        "summary": "開盤後每一場按自身間隔輪詢。新增突發流入榜和即時流入異常，只作參考。其後突發改為絕對金額門檻。",
+        "features": [
+            "開盤至 T-120 每場每 5 分鐘輪詢",
+            "T-120 至 T-30 每場每 2 分鐘輪詢",
+        ],
+    },
+    {
+        "date": "2026-12-19",
+        "version": "a62803e",
+        "pr": 12,
+        "title": "已有賠率時提前結束休市",
+        "summary": "即使上游仍標示未開跑，只要當日已有獨贏、位置賠率和彩池，且最後一場尚未結束，就視為賽日進行中，不再誤顯示休市。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-17",
+        "version": "1c660f9",
+        "pr": 11,
+        "title": "臨場頁改為只供顯示",
+        "summary": "臨場頁拿掉視窗、自動刷新和重新載入。這些調整改放到運維頁的進階覆寫，不影響後端輪詢。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-17",
+        "version": "6751100",
+        "pr": 10,
+        "title": "新增場次列、歷史頁和運維頁",
+        "summary": "臨場改用場次按鈕，不再使用下拉選單。新增歷史頁查看已存賽日，以及運維頁查看輪詢事件和間隔缺口。",
+        "features": [
+            "休市和封盤狀態更清楚",
+        ],
+    },
+    {
+        "date": "2026-12-17",
+        "version": "8e0c9ac",
+        "pr": 9,
+        "title": "新增 J18 接口說明文件",
+        "summary": "新增簡體中文的 J18 資金流接口說明，方便對接 /api/v1。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-17",
+        "version": "3b613bd",
+        "pr": 8,
+        "title": "新增 /api/v1 拉取接口",
+        "summary": "新增給 J18 使用的 /api/v1 接口，包括健康檢查、賽日、場次、排名、曲線、檢查點和回放。網頁本身的接口維持開放。",
+        "features": [
+            "health、meeting、scenes、leaderboard、curves、checkpoints、replay",
+        ],
+    },
+    {
+        "date": "2026-12-17",
+        "version": "637f2b1",
+        "pr": 7,
+        "title": "排名改為獨贏加位置，並保存多個賽日",
+        "summary": "臨場排名改為 ΔWIN＋ΔPLA。曲線把獨贏和位置分開畫。檢查點使用封盤一詞。原始快照開始保留多個賽日。",
+        "features": [
+            "位置權重為 1.0，位置流入不打折",
+        ],
+    },
+    {
+        "date": "2026-12-17",
+        "version": "83b4d14",
+        "pr": 6,
+        "title": "輪詢節奏加密",
+        "summary": "按距開跑時間加密輪詢：較早每 5 分鐘或 2 分鐘，接近開跑後逐步加密到封盤前每 2 秒。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-17",
+        "version": "336a1d4",
+        "pr": 5,
+        "title": "新增檢查點排名",
+        "summary": "新增 T-30、T-15、T-10、T-5、T-4、T-3、T-2、T-1 和封盤的檢查點榜。缺樣本時取最近一幀或內插。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-17",
+        "version": "c78284f",
+        "pr": 4,
+        "title": "新增臨場累積流入曲線和回放",
+        "summary": "新增約最近 45 分鐘的每匹馬累積流入曲線，以及賽後回放。曲線資料另外保存。",
+        "features": [
+            "新增 /api/curves 和 /api/replay",
+        ],
+    },
+    {
+        "date": "2026-12-17",
+        "version": "eea985b",
+        "pr": 3,
+        "title": "休市休眠和按開跑時間輪詢",
+        "summary": "休市時降低輪詢。賽日中按距開跑時間調整讀取頻率，並從場次資料讀取開跑時間。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-16",
+        "version": "8eff0bc",
+        "pr": 2,
+        "title": "加入伺服器熱更新流程",
+        "summary": "加入推送到 main 後嘗試熱更新伺服器的流程。目前該流程因未設定主機資料而不會成功，上線仍靠手動熱更新。",
+        "features": [],
+    },
+    {
+        "date": "2026-12-16",
+        "version": "bdba473",
+        "pr": 1,
+        "title": "臨場獨贏資金流入排名初版",
+        "summary": "第一版從 J18 讀取賠率和彩池，按獨贏占比估算每匹馬流入並排名。網頁可自動刷新，封盤後顯示已封盤並跳到下一場。",
+        "features": [
+            "命令列和網頁介面",
+            "封盤後軟刷新仍回傳最後排名",
+        ],
+    },
+    {
+        "date": "2026-12-16",
+        "version": "d40cb00",
+        "pr": None,
+        "title": "初始提交",
+        "summary": "程式庫初始提交。這筆提交直接進入 main。",
+        "features": [],
+    },
+]
+
+# Open or otherwise not live. Status text must not describe these as already online.
+UNRELEASED: list[dict[str, Any]] = [
+    {
+        "pr": 15,
+        "version": "e134cf3",
+        "status": "未上線",
+        "title": "各榜說明和 J18 拉取",
+        "summary": "擬為臨場各榜加上繁體中文說明，並新增數個拉取接口。交接時仍在等待審閱，尚未合入目前的 main。",
+    },
+    {
+        "pr": 13,
+        "version": "3b2563b",
+        "status": "未上線",
+        "title": "早期的榜面說明",
+        "summary": "只涵蓋少數榜面說明，已被拉取請求 15 取代。仍開啟，未合入 main。",
+    },
+    {
+        "pr": 17,
+        "version": "6d2f5b5",
+        "status": "未上線",
+        "title": "突發榜標記大熱和累計前四",
+        "summary": "這項功能已放棄，分支與 main 衝突，沒有合入。",
+    },
+    {
+        "pr": 23,
+        "version": "7bbf4bb",
+        "status": "未上線",
+        "title": "統計頁和檢查點回報",
+        "summary": "拉取請求仍開啟，因為目標分支不是 main。其最新提交 7bbf4bb 已在 main 歷史中，不是另一套尚未上線的統計頁。",
+    },
+    {
+        "pr": 24,
+        "version": "a376261",
+        "status": "未上線",
+        "title": "榜名改為指數名稱",
+        "summary": "拉取請求仍開啟。其內容已以 36f7bc7、be8ef2e 進入 main，後來又改用落飛指數。",
+    },
+    {
+        "pr": 21,
+        "version": "0a90d49",
+        "status": "未上線",
+        "title": "早期的綜合指數",
+        "summary": "綜合指數的早期版本，主要內容已進入 main。仍開啟，剩下的撤銷提交沒有合入。當時權重與現行不同。",
+    },
+]
+
+CLOSED_UNMERGED: list[dict[str, Any]] = [
+    {
+        "pr": 51,
+        "status": "已關閉，未合入",
+        "title": "所有指數改用全彩池流入",
+        "summary": "這項改動已關閉，沒有合入 main。位置流入本來就沒有打折。它會把落飛指數和位置追趕指數改為按流入計分，兩個指數因此幾乎相同。",
+    },
+]
+
+
+def changelog_payload() -> dict[str, Any]:
+    """JSON for the version page and tests."""
+    current = next(item for item in RELEASES if item["version"] == LIVE_VERSION)
+    main_head = MERGED_NOT_DEPLOYED[0] if MERGED_NOT_DEPLOYED else current
+    return {
+        "current_version": LIVE_VERSION,
+        "live_version": LIVE_VERSION,
+        "main_version": main_head["version"],
+        "current_date": CURRENT_DATE,
+        "scoring_note": SCORING_VERSION_NOTE,
+        "current": current,
+        "releases": RELEASES,
+        "merged_not_deployed": MERGED_NOT_DEPLOYED,
+        "unreleased": UNRELEASED,
+        "closed_unmerged": CLOSED_UNMERGED,
+        "source_note": "已上線只列伺服器上的版本。已合入 main 但尚未部署的改動分開列出。未合入的改動列在未上線。",
+    }
+
+
+def _esc(value: Any) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def _meta(item: dict[str, Any], *, live: bool) -> str:
+    bits = [_esc(item.get("date") or "")]
+    bits.append(_esc(item.get("version") or ""))
+    if item.get("pr"):
+        bits.append("PR " + _esc(item["pr"]))
+    if live:
+        bits.append("已上線")
+    elif item.get("status"):
+        bits.append(_esc(item["status"]))
+    return " · ".join(bit for bit in bits if bit)
+
+
+def _features(item: dict[str, Any]) -> str:
+    rows = item.get("features") or []
+    if not rows:
+        return ""
+    lis = "".join(f"<li>{_esc(row)}</li>" for row in rows)
+    return f"<ul>{lis}</ul>"
+
+
+def render_changelog_html() -> str:
+    """Server-rendered version list so the page is readable without extra script."""
+    current = next(item for item in RELEASES if item["version"] == LIVE_VERSION)
+    parts = [
+        '<div class="ver-card current" id="changelogCurrent">',
+        "<h2>目前線上版本</h2>",
+        f'<p class="ver-meta">{_meta(current, live=True)}</p>',
+        f"<p>{_esc(current['title'])}</p>",
+        f"<p>{_esc(current['summary'])}</p>",
+        f"<p class=\"hint\">{_esc(SCORING_VERSION_NOTE)} 只有伺服器上的版本標為已上線。目前線上版本是 {LIVE_VERSION}。</p>",
+        "</div>",
+        '<section class="panel" id="changelogMerged">',
+        "<h2>已合入 main，尚未部署</h2>",
+        '<p class="hint">以下已進入 main，但還沒有部署到伺服器，不標為已上線。</p>',
+    ]
+    for item in MERGED_NOT_DEPLOYED:
+        parts.append('<article class="ver-card pending">')
+        parts.append(f'<p class="ver-meta">{_meta(item, live=False)}</p>')
+        parts.append(f"<h3>{_esc(item['title'])}</h3>")
+        parts.append(f"<p>{_esc(item['summary'])}</p>")
+        parts.append(_features(item))
+        parts.append("</article>")
+    parts.append("</section>")
+    parts.append('<section class="panel" id="changelogReleases">')
+    parts.append("<h2>已上線版本</h2>")
+    parts.append('<p class="hint">由新到舊。只列伺服器上已有的版本。版本號是當時進入 main 的提交。</p>')
+    for item in RELEASES:
+        current_cls = " current" if item["version"] == LIVE_VERSION else ""
+        parts.append(f'<article class="ver-card{current_cls}">')
+        parts.append(f'<p class="ver-meta">{_meta(item, live=True)}</p>')
+        parts.append(f"<h3>{_esc(item['title'])}</h3>")
+        parts.append(f"<p>{_esc(item['summary'])}</p>")
+        parts.append(_features(item))
+        parts.append("</article>")
+    parts.append("</section>")
+    parts.append('<section class="panel" id="changelogUnreleased">')
+    parts.append("<h2>未上線</h2>")
+    parts.append('<p class="hint">以下仍開啟或尚未合入 main，不代表已經上線。</p>')
+    for item in UNRELEASED:
+        parts.append('<article class="ver-card pending">')
+        parts.append(f'<p class="ver-meta">{_meta(item, live=False)}</p>')
+        parts.append(f"<h3>{_esc(item['title'])}</h3>")
+        parts.append(f"<p>{_esc(item['summary'])}</p>")
+        parts.append("</article>")
+    parts.append("</section>")
+    parts.append('<section class="panel" id="changelogClosed">')
+    parts.append("<h2>已關閉未合入</h2>")
+    for item in CLOSED_UNMERGED:
+        parts.append('<article class="ver-card pending">')
+        parts.append(f'<p class="ver-meta">{_meta(item, live=False)}</p>')
+        parts.append(f"<h3>{_esc(item['title'])}</h3>")
+        parts.append(f"<p>{_esc(item['summary'])}</p>")
+        parts.append("</article>")
+    parts.append("</section>")
+    return "\n".join(parts)

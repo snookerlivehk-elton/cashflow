@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .checkpoint_stats import CHECKPOINT_LABELS, attach_stat_boards
+from .combo_inflow import ComboMoneyIndex
 from .checkpoint_store import CheckpointBoardStore
 from .checkpoints import (
     CHECKPOINT_OFFSETS_MIN,
@@ -57,8 +58,10 @@ def _load_day(store_path: Path, date_id: int) -> tuple[dict[int, list[OddsSnapsh
                 continue
             snap = OddsSnapshot.from_dict(row)
             scenes.setdefault(snap.scene_num, []).append(snap)
-        for snaps in scenes.values():
+        combos = ComboMoneyIndex(store_path)
+        for scene, snaps in scenes.items():
             snaps.sort(key=lambda s: s.fetched_at)
+            scenes[scene] = combos.attach(snaps)
         return scenes
 
     if store_path.is_file():

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 LEGACY_SCORING_VERSION = 1
-SCORING_VERSION = 2
+SCORING_VERSION = 4
 LEGACY_SCORING_ZH = "舊版計分"
 
 

@@ -196,7 +196,10 @@ def test_http_endpoints(tmp_path):
         assert "封盤前最後一個有變動的間隔" in html
         assert "該區間" in html
         assert "晚窗起點到所選節點" in html
-        assert "ΔWIN＋ΔPLA" in html
+        assert "全彩池流入" in html
+        assert "孖寶" in html
+        assert "合計全彩池流入</strong>由大到小" in html
+        assert "該間隔<strong>全彩池流入</strong>合計" in html
         assert "基準幀到現在，直至封盤" in html
         assert "突發次數" in html
         assert "最新一個固定時間格" in html
@@ -217,7 +220,7 @@ def test_http_endpoints(tmp_path):
         assert 'class="hint help"' in money_help
         assert "最新一個突發時間格" in money_help
         assert "封盤" in money_help
-        assert "合計流入</strong>由大到小" in money_help
+        assert "合計全彩池流入</strong>由大到小" in money_help
         assert "/api/anomalies" in html
         assert "/api/rank-points" in html
         assert "落飛指數" in html

@@ -192,7 +192,7 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert isinstance(money["sealed"], bool)
         assert "has_combos" in money
         assert "封盤" in money["hint_zh"]
-        assert "合計流入" in money["hint_zh"]
+        assert "合計全彩池流入" in money["hint_zh"]
         conn.request("GET", "/api/v1/money-list?scene=x")
         res = conn.getresponse()
         res.read()
@@ -466,6 +466,9 @@ def test_j18_docs_cover_anomaly_pull():
     assert "market_rank" in text
     assert "late_points" in text
     assert "overlap" in text
+    assert "delta_combo" in text
+    assert "全彩池流入" in text
+    assert "delta_win + pla_weight" not in text
     assert "封盤" in text
     assert "密封" not in text
     assert "10000、2 分钟" not in text
