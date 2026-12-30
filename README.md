@@ -1,6 +1,6 @@
 # cashflow — 臨場節點資金排名 (MVP)
 
-Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The live board ranks the full field by the latest interval whose WIN pool, PLA pool, or odds changed (**ΔWIN + ΔPLA**). If a newer snapshot repeats the same pools and odds, the previous ranking stays. After 封盤 it keeps the last changed interval at or before 封盤 and does not sum later frames. Checkpoint nodes **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤** remain for replay. Cumulative amount is reference only. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
+Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (implied-share attribution). The live board ranks the full field by the latest interval whose pools or odds changed (**ΔWIN + ΔPLA**, plus 連贏 and 位置Q when both frames have stored combination odds). Missing combo odds keep ΔWIN＋ΔPLA. If a newer snapshot repeats the same pools and odds, the previous ranking stays. After 封盤 it keeps the last changed interval at or before 封盤 and does not sum later frames. Checkpoint nodes **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1, 封盤** remain for replay. Cumulative amount is reference only. 落飛指數 and 位置追趕指數 stay ranked by odds change. Lifecycle-aware polling; CLI + web UI with confidence flags (`odds_lag`, `field_changed`, `at_post`, `sealed` / 封盤).
 
 > Estimates only — not official per-horse investment.
 
@@ -50,7 +50,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
-Live board copy: **區間資金指數** is the ΔWIN+ΔPLA of the latest adjacent snapshot interval that changed; **檢查點區間資金／排名** is each T-N / 封盤 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
+Live board copy: **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (ΔWIN + ΔPLA, plus 連贏 and 位置Q when stored); **檢查點區間資金／排名** is each T-N / 封盤 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
@@ -73,7 +73,7 @@ Live board copy: **區間資金指數** is the ΔWIN+ΔPLA of the latest adjacen
 
 ### J18 pull API (`/api/v1`)
 
-Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoint builders as the UI. Ranking amount = **ΔWIN + ΔPLA**; each horse also exposes `delta_win` / `delta_pla`. Leaderboard and checkpoint frames list every horse with usable odds (including zero / negative inflow). 封盤 = `lifecycle=SEALED` / `race_state=sealed` / `sealed=true`.
+Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoint builders as the UI. Ranking amount = **ΔWIN + ΔPLA**, plus 連贏 and 位置Q when combination odds are stored; each horse also exposes `delta_win` / `delta_pla`, and `delta_combo` when combo inflow is used. Leaderboard and checkpoint frames list every horse with usable odds (including zero / negative inflow). 封盤 = `lifecycle=SEALED` / `race_state=sealed` / `sealed=true`.
 
 | Route | Purpose |
 | --- | --- |
@@ -233,7 +233,7 @@ Non-money reference data (jockey, trainer, draw, weight, rating, form) is kept u
 
 ### 連贏 and 位置Q combination odds
 
-Each poll also writes the rank endpoint's `qin_list` and `qpl_list` to `data/combos/{date_id}_scene{n}.jsonl`, with the snapshot's `fetched_at` and the QIN and QPL pool totals. Race days past the retention window are gzipped and kept. These rows are not used for scoring. The live page's 綜合資金列表 shows each horse's share of these combinations and its change over the latest burst bucket.
+Each poll also writes the rank endpoint's `qin_list` and `qpl_list` to `data/combos/{date_id}_scene{n}.jsonl`, with the snapshot's `fetched_at` and the QIN and QPL pool totals. Race days past the retention window are gzipped and kept. Money-flow indexes add each horse's 連贏 and 位置Q inflow to ΔWIN+ΔPLA when both frames have a stored combination row. Each combination's money is split evenly between its two horses, so the field total equals the pool. Missing combo odds are not invented; those intervals stay on ΔWIN＋ΔPLA. 落飛指數 and 位置追趕指數 stay ranked by odds change. The live page's 綜合資金列表 shows each horse's share of these combinations and its change over the latest burst bucket.
 
 ```bash
 cashflow combos --store data/snapshots.jsonl --date-id 575 --scene 1 [--json]
@@ -243,7 +243,7 @@ cashflow combos --store data/snapshots.jsonl --date-id 575 --scene 1 [--json]
 
 Per scene, compact JSON under `data/checkpoints/` holds ranking frames at **T-30, T-15, T-10, T-5, T-4, T-3, T-2, T-1** (minutes before post) and **封盤** (internal label `SEALED`; pool stopped). Same post-time axis as the continuous late-window curve — **not** limited to the curve’s downsampled points.
 
-Primary sort at each node is **that interval’s** ΔWIN+ΔPLA for every horse with usable odds. Each horse also stores interval ΔWIN, ΔPLA, combined amount, interval rank, and cumulative amount as reference only. The rank curve uses node on x and interval rank on y (rank 1 at the top), with the interval amount kept visible. The live and history rank curves default to the top 6 horses from the ranking shown with that chart; the user can pick which horses to draw. Ranking tables still list the full field.
+Primary sort at each node is **that interval’s** money inflow for every horse with usable odds. Each horse also stores interval ΔWIN, ΔPLA, combined amount, interval rank, and cumulative amount as reference only. The rank curve uses node on x and interval rank on y (rank 1 at the top), with the interval amount kept visible. The live and history rank curves default to the top 6 horses from the ranking shown with that chart; the user can pick which horses to draw. Ranking tables still list the full field.
 
 Each frame: label, interval start, timestamp used, full-field interval ranks, share of interval ΔP, odds, confidence, plus a cumulative reference board.
 
@@ -270,7 +270,7 @@ UI: live top board is the latest adjacent-snapshot interval; after 封盤 it fre
 
 Reference board only. It does not replace 區間資金指數, and it does not change sudden-inflow thresholds or `PLA_SCORE_WEIGHT`.
 
-From the baseline frame (see below), each fixed, clock-aligned time bucket is ranked by ΔWIN+ΔPLA: 5 minutes before T-120, 2 minutes from T-120 to T-30, and 30 seconds from T-30 to 封盤. Each bucket uses its last frame, and only finished buckets count; 封盤 adds the final partial bucket. Rank 1 gets 8 points, rank 2 gets 7, … rank 8 gets 1, rank 9 and after get 0. Equal amounts rank the smaller horse number first. Unchanged buckets are skipped.
+From the baseline frame (see below), each fixed, clock-aligned time bucket is ranked by money inflow (ΔWIN+ΔPLA, plus 連贏 and 位置Q when stored): 5 minutes before T-120, 2 minutes from T-120 to T-30, and 30 seconds from T-30 to 封盤. Each bucket uses its last frame, and only finished buckets count; 封盤 adds the final partial bucket. Rank 1 gets 8 points, rank 2 gets 7, … rank 8 gets 1, rank 9 and after get 0. Equal amounts rank the smaller horse number first. Unchanged buckets are skipped.
 
 ### 落飛指數 / 位置追趕指數
 
@@ -285,7 +285,7 @@ Stats count positive-score top 6 entries on the same fixed time buckets. Checkpo
 
 Reference boards only. Computed on the same fixed time buckets from the baseline frame through 封盤. Ranking is **event count**.
 
-- **突發流入指數:** an event is one bucket whose ΔWIN+ΔPLA reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. The 30-second buckets use 40,000 from T-15 to T-5 and 60,000 from T-5 to T-3. Over 4× that threshold is 大額流入.
+- **突發流入指數:** an event is one bucket whose money inflow reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. Inflow includes 連贏 and 位置Q when combination odds are stored. The 30-second buckets use 40,000 from T-15 to T-5 and 60,000 from T-5 to T-3. Over 4× that threshold is 大額流入. Thresholds are unchanged pending real next-race-day combo data.
 - **即時流入異常:** horses whose latest bucket reaches that money threshold.
 
 Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).
@@ -302,7 +302,7 @@ cashflow results --store data/snapshots.jsonl
 
 ### Scoring version and rebuild
 
-Checkpoints and 模擬投注 records carry `scoring_version` (currently 2; older records count as 1). Online reads keep version 1 records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
+Checkpoints and 模擬投注 records carry `scoring_version` (currently 3; unversioned records count as 1). Online reads keep older records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
 
 ```bash
 cashflow rebuild --date-id 572          # dry run: show differences
@@ -336,7 +336,8 @@ src/cashflow/
   hypothetical_returns.py  # 封盤-frozen $10 hypothetical returns
   rank_points.py       # time-bucket rank points (reference board)
   index_boards.py      # baseline 落飛指數 / 位置追趕指數 (reference boards)
-  leaderboard.py       # ΔWIN+ΔPLA ranking + text/JSON
+  combo_inflow.py      # per-horse 連贏/位置Q money for scoring
+  leaderboard.py       # money-inflow ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1
   cli.py
@@ -347,6 +348,6 @@ railway.toml
 ## Notes
 
 - Attributes **WIN and PLA** (`pool.WIN` / `pool.PLA` + odds); do not use `raceTotal*` as WIN delta.
-- Late rank = ΔWIN + ΔPLA (weight 1.0). Optional backup `PLA_SCORE_WEIGHT = 0.5` is a code constant/comment only — not a UI/env knob.
+- Late rank = ΔWIN + ΔPLA + Δ連贏 + Δ位置Q when combo odds are stored; every pool at full weight. `PLA_SCORE_WEIGHT` stays 1.0.
 - Unit tests never call the live API.
 - Informal j18 endpoints; throttle ≥2s globally; single process.

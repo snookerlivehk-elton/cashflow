@@ -567,7 +567,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">最近一次有變動的間隔的 ΔWIN＋ΔPLA 排名 · 池子和賠率都沒變時保留上一輪排序 · 封盤後只留封盤前最後一個有變動的間隔 · 節點回放仍從 T-30 到封盤</p>
+      <p class="sub">最近一次有變動的間隔的全彩池流入排名 · 池子和賠率都沒變時保留上一輪排序 · 封盤後只留封盤前最後一個有變動的間隔 · 節點回放仍從 T-30 到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -582,7 +582,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
     <div class="board-help" id="liveBoardHelp">
       <h2>怎麼看這些表</h2>
-      <p><strong>綜合資金列表</strong>把每匹馬的估算金額和最新一個突發時間格的流入放在同一行。區間資金指數看<strong>最近一次有變動的間隔</strong>的資金變化：按該段相鄰幀的 ΔWIN＋ΔPLA 排序。新快照若池子和賠率都沒變，保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。</p>
+      <p><strong>綜合資金列表</strong>把每匹馬的估算金額和最新一個突發時間格的流入放在同一行。區間資金指數看<strong>最近一次有變動的間隔</strong>的資金變化：按該段相鄰幀的全彩池流入排序，有組合賠率時包含連贏和位置Q。新快照若池子和賠率都沒變，保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。</p>
       <p><strong>區間資金指數</strong>是這一小段裡每匹馬進了多少錢，可用來找剛剛突然湧入的冷馬，以及獨贏或位置哪一邊比較熱。<strong>檢查點區間資金／排名</strong>可切換 T-30…封盤，比較各檢查點區間誰在吸金。<strong>累計資金參考</strong>是從臨場起點累積到檢查點的金額，只作對照。</p>
     </div>
     <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
@@ -590,19 +590,19 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="flags" id="flags"></div>
     <section class="panel" id="moneyListPanel">
       <h2>綜合資金列表</h2>
-      <p class="hint">每匹馬一行，金額由彩池總額和賠率估算。流入按最新一個突發時間格計算。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。封盤後停在封盤時的數字。</p>
+      <p class="hint">每匹馬一行，金額由彩池總額和賠率估算。合計流入是全彩池流入，有組合賠率時包含連贏和位置Q。流入按最新一個突發時間格計算。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。封盤後停在封盤時的數字。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="intervalTopPanel">
       <h2>區間資金指數</h2>
-      <p class="hint help">按<strong>最近一次獨贏池、位置池或賠率有變動的相鄰幀</strong>排名。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。<strong>區間合計</strong>是該馬這一小段的估算流入，<strong>ΔWIN</strong>／<strong>ΔPLA</strong> 分開獨贏與位置。頁頂 Δ合計是同一段的彩池增量。</p>
+      <p class="hint help">按<strong>最近一次彩池或賠率有變動的相鄰幀</strong>排名。全彩池流入＝ΔWIN＋ΔPLA，有組合賠率時再加連贏和位置Q 流入，各彩池都按全額計算。缺少組合賠率時仍按 ΔWIN＋ΔPLA。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。<strong>區間合計</strong>是該馬這一小段的估算流入。頁頂 Δ合計是同一段的彩池增量。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="rankPointsPanel">
       <h2>累計名次指數</h2>
-      <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按 ΔWIN＋ΔPLA 排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。獨贏池、位置池、獨贏賠率、位置賠率都沒變的格子不計分。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
+      <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按全彩池流入（ΔWIN＋ΔPLA，有組合賠率時加連贏和位置Q）排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按 ΔWIN＋ΔPLA。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
       <div class="cp-meta" id="rankPointsMeta"></div>
       <div id="rankPointsBoard"><p class="empty">載入中…</p></div>
     </section>
@@ -641,14 +641,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="checkpointPanel">
       <h2>檢查點區間資金／排名</h2>
-      <p class="hint help">封盤前，T-N 表示距最新快照 N 分鐘，會隨時間移動；封盤後固定為封盤前 N 分鐘。每個分頁只排<strong>該區間</strong>：例如 T-10 是 T-15 到 T-10 這一截，封盤是 T-1 到封盤。每列區間合計是該馬這一截的 ΔWIN＋ΔPLA；區間ΔP 是同期彩池增量。可用來比較較早的區間、最後幾分鐘與封盤前，資金在哪一段湧向哪幾匹馬。累計金額只作參考，不是排序依據。</p>
+      <p class="hint help">封盤前，T-N 表示距最新快照 N 分鐘，會隨時間移動；封盤後固定為封盤前 N 分鐘。每個分頁只排<strong>該區間</strong>的全彩池流入：例如 T-10 是 T-15 到 T-10 這一截，封盤是 T-1 到封盤。每列區間合計是該馬這一截的流入；區間ΔP 是同期彩池增量。可用來比較較早的區間、最後幾分鐘與封盤前，資金在哪一段湧向哪幾匹馬。累計金額只作參考，不是排序依據。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="cumRefPanel">
       <h2>累計資金參考</h2>
-      <p class="hint help">檢查點累計金額只作參考，不是臨場主排名。切換分頁可看從臨場窗起點累積到該節點的每馬 ΔWIN＋ΔPLA。這段累積通常會大於最近一次有變動間隔的區間合計，用來對照資金是整段累積，還是只在剛剛那一下湧入。</p>
+      <p class="hint help">檢查點累計全彩池流入只作參考，不是臨場主排名。有組合賠率時累計包含連贏和位置Q；缺少組合賠率時仍是 ΔWIN＋ΔPLA。切換分頁可看從臨場窗起點累積到該節點的每馬流入。這段累積通常會大於最近一次有變動間隔的區間合計，用來對照資金是整段累積，還是只在剛剛那一下湧入。</p>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
       <div id="cumCpBoard"></div>
@@ -669,12 +669,12 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="countPanel">
       <h2>突發流入指數（參考）</h2>
-      <p class="hint">參考用。次數按固定時間格內的 ΔWIN+ΔPLA 金額門檻計算。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
+      <p class="hint">參考用。次數按固定時間格內的全彩池流入金額門檻計算。全彩池流入＝ΔWIN＋ΔPLA，有組合賠率時再加連贏和位置Q；缺少組合賠率時仍按 ΔWIN＋ΔPLA。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel">
       <h2>即時流入異常（參考）</h2>
-      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、合計，以及是否大額流入、獨贏賠率有沒有落飛。這一段不再達標就會下榜。</p>
+      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、ΔWIN、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是 ΔWIN＋ΔPLA。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="consensusPanel">
@@ -745,7 +745,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histRankPointsPanel">
       <h2>歷史累計名次指數</h2>
-      <p class="hint">參考用，不是歷史主排名。計分與臨場累計名次指數相同：固定時間格按名次給分後加總，封盤後凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
+      <p class="hint">參考用，不是歷史主排名。計分與臨場累計名次指數相同：固定時間格按全彩池流入名次給分後加總，有組合賠率時包含連贏和位置Q，封盤後凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
       <div class="cp-meta" id="histRankPointsMeta"></div>
       <div id="histRankPointsBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
@@ -769,14 +769,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史檢查點區間資金／排名</h2>
-      <p class="hint help">T-N 表示封盤前 N 分鐘。每個分頁只排該區間的 ΔWIN＋ΔPLA。可回看封盤前哪一段、哪幾匹馬突然吸金。累計只作參考，不是排序依據。</p>
+      <p class="hint help">T-N 表示封盤前 N 分鐘。每個分頁只排該區間的全彩池流入。可回看封盤前哪一段、哪幾匹馬突然吸金。累計只作參考，不是排序依據。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel">
       <h2>歷史累計資金參考</h2>
-      <p class="hint help">從臨場窗起點累積到所選檢查點的 ΔWIN＋ΔPLA，只作參考。可對照區間排名，看資金是整段累積，還是只在某一截湧入。</p>
+      <p class="hint help">從臨場窗起點累積到所選檢查點的全彩池流入，有組合賠率時包含連贏和位置Q，只作參考。可對照區間排名，看資金是整段累積，還是只在某一截湧入。</p>
       <div class="cp-tabs" id="histCumCpTabs"></div>
       <div class="cp-meta" id="histCumCpMeta"></div>
       <div id="histCumCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -788,7 +788,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel">
       <h2>歷史突發流入指數（參考）</h2>
-      <p class="hint">參考用，不是主排名。次數與大額都按該段金額門檻計算。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。有大額流入時顯示該筆金額。</p>
+      <p class="hint">參考用，不是主排名。次數與大額都按該段全彩池流入金額門檻計算。有組合賠率時包含連贏和位置Q；缺少組合賠率時仍按 ΔWIN＋ΔPLA。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。有大額流入時顯示該筆金額。</p>
       <div id="histCountBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel" id="histConsensusPanel">
@@ -1760,11 +1760,14 @@ async function scrubReplay(index) {
       $('replayBoard').innerHTML = '<p class="empty">此時間點無正流入</p>';
       return;
     }
-    let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>賠率</th></tr></thead><tbody>';
+    const comboCol = rows.some((e) => e.delta_combo != null);
+    let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+      + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>賠率</th></tr></thead><tbody>';
     rows.forEach((e) => {
       html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
         + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
-        + '</td><td>' + fmt(e.delta_pla) + '</td><td>'
+        + '</td><td>' + fmt(e.delta_pla) + '</td>'
+        + (comboCol ? '<td>' + fmt(e.delta_combo) + '</td>' : '') + '<td>'
         + fmtOdds(e.odds) + '</td></tr>';
     });
     html += '</tbody></table>';
@@ -1849,11 +1852,14 @@ function renderLiveAnomalies(rows) {
     box.innerHTML = '<p class="empty">最新一段沒有達到突發金額門檻</p>';
     return;
   }
-  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th><th>大額</th><th>獨贏落飛</th></tr></thead><tbody>';
+  const comboCol = rows.some((e) => e.delta_combo != null);
+  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+    + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>大額</th><th>獨贏落飛</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.horse + '</td><td>' + shortTime(e.t) + '</td><td class="mono">'
       + fmt(e.amount) + '</td><td class="mono">'
-      + fmt(e.delta_win) + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>'
+      + fmt(e.delta_win) + '</td><td class="mono">' + fmt(e.delta_pla) + '</td>'
+      + (comboCol ? '<td class="mono">' + fmt(e.delta_combo) + '</td>' : '') + '<td>'
       + (e.large_inflow ? ('是 ' + fmt(e.amount)) : '否') + '</td><td>'
       + (e.win_odds_shortened ? '是' : '否') + '</td></tr>';
   });
@@ -1910,9 +1916,20 @@ function moneyMark(mark) {
   if (mark === 'burst') return '<span class="ml-mark ml-burst">突發</span>';
   return '';
 }
+function moneyWan(n) {
+  if (n == null || Number.isNaN(n)) return '—';
+  const x = Number(n);
+  const abs = Math.abs(x);
+  if (abs < 100) {
+    const whole = Math.round(abs);
+    return (x < 0 && whole ? '-' : '') + whole;
+  }
+  const wan = Math.round(abs / 100) / 100;
+  return (x < 0 ? '-' : '') + wan.toLocaleString('en-HK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '萬';
+}
 function moneyFlow(n) {
   if (n == null) return '—';
-  return (n > 0 ? '+' : '') + fmt(n);
+  return (Math.round(n) > 0 ? '+' : '') + moneyWan(n);
 }
 function moneyCell(label, main, sub, cell, extra) {
   const mark = cell && cell.mark;
@@ -1936,7 +1953,7 @@ function renderMoneyList(data) {
   meta.textContent = [
     data && data.sealed ? '已封盤' : '',
     win ? '區間 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2) : '',
-    data && data.threshold ? '突發門檻 ' + fmt(data.threshold) + ' · 大額超過 ' + fmt(data.large_threshold) : '',
+    data && data.threshold ? '突發門檻 ' + moneyWan(data.threshold) + ' · 大額超過 ' + moneyWan(data.large_threshold) : '',
     win && !data.threshold ? '間隔過長，不標突發' : '',
     rows.length && !data.has_combos ? '尚無連贏和位置Q 組合賠率' : '',
   ].filter(Boolean).join(' · ');
@@ -1950,8 +1967,8 @@ function renderMoneyList(data) {
   rows.forEach((row) => {
     html += '<tr><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
       + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
-      + moneyCell('獨贏', fmt(row.win.money), moneyFlow(row.win.inflow), row.win)
-      + moneyCell('位置', fmt(row.pla.money), moneyFlow(row.pla.inflow), row.pla)
+      + moneyCell('獨贏', moneyWan(row.win.money), moneyFlow(row.win.inflow), row.win)
+      + moneyCell('位置', moneyWan(row.pla.money), moneyFlow(row.pla.inflow), row.pla)
       + moneyCell('合計流入', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
       + (combos ? comboCell('連贏', row.qin) + comboCell('位置Q', row.qpl) : '')
       + '</tr>';
@@ -2232,11 +2249,14 @@ function renderIntervalTable(rows, emptyText, fin) {
   if (!rows || !rows.length) {
     return '<p class="empty">' + (emptyText || '此區間尚無可用賠率馬匹') + '</p>';
   }
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>佔區間ΔP</th><th>累計參考</th><th>賠率</th></tr></thead><tbody>';
+  const comboCol = rows.some((e) => e.delta_combo != null);
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+    + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>佔區間ΔP</th><th>累計參考</th><th>賠率</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td class="mono">'
       + fmt(e.delta_investment_est) + '</td><td class="mono">' + fmt(e.delta_win)
-      + '</td><td class="mono">' + fmt(e.delta_pla) + '</td><td>' + pct(e.share_of_delta_pool)
+      + '</td><td class="mono">' + fmt(e.delta_pla) + '</td>'
+      + (comboCol ? '<td class="mono">' + fmt(e.delta_combo) + '</td>' : '') + '<td>' + pct(e.share_of_delta_pool)
       + '</td><td class="mono">' + fmt(e.cum_combined) + '</td><td>'
       + fmtOdds(e.odds) + '</td></tr>';
   });
@@ -2614,7 +2634,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     '實際時間 ' + shortTime(checkpointSampleTime(frame)),
     off,
     staleSampleZh(frame),
-    board.scoring_version === 1 ? '舊版計分' : '',
+    board.scoring_version && board.scoring_version !== 3 ? '舊版計分' : '',
     '區間ΔP ' + fmt(frame.delta_pool),
     '累計ΔP參考 ' + fmt(frame.cum_delta_pool),
   ].filter(Boolean).join(' · ');
@@ -2645,11 +2665,15 @@ function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLab
     return;
   }
   const fin = histFinish(boardId);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計合計</th><th>ΔWIN</th><th>ΔPLA</th></tr></thead><tbody>';
+  const comboCol = rows.some((e) => e.delta_combo != null || e.cum_combo != null);
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+    + (comboCol ? '<th>連贏+位置Q</th>' : '') + '</tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td>'
       + fmt(e.delta_investment_est) + '</td><td>' + fmt(e.delta_win)
-      + '</td><td>' + fmt(e.delta_pla) + '</td></tr>';
+      + '</td><td>' + fmt(e.delta_pla) + '</td>'
+      + (comboCol ? '<td>' + fmt(e.cum_combo != null ? e.cum_combo : e.delta_combo) + '</td>' : '')
+      + '</tr>';
   });
   html += '</tbody></table>';
   box.innerHTML = html;
@@ -2797,7 +2821,7 @@ function render(data) {
     ? flags.map((f) => '<span>' + f + '</span>').join('')
     : '';
   $('disclaimer').textContent = data.disclaimer
-    || 'estimated from WIN+PLA pool + odds; not official per-horse investment';
+    || 'estimated from WIN+PLA (+QIN+QPL when stored) pool + odds; not official per-horse investment';
   const boardBox = $('board');
   const metaBox = $('liveIntervalMeta');
   const win = data.window || {};
@@ -2821,8 +2845,11 @@ function render(data) {
     }
     return;
   }
+  const comboCol = rows.some((e) => e.delta_combo != null);
   let html = '<table><thead><tr>'
-    + '<th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th><th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>賠率動向</th>'
+    + '<th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th>'
+    + (comboCol ? '<th>Δ連贏+位置Q</th>' : '')
+    + '<th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>賠率動向</th>'
     + '</tr></thead><tbody>';
   rows.forEach((e) => {
     const odds = (e.odds_t1 != null && e.odds_t2 != null)
@@ -2836,6 +2863,7 @@ function render(data) {
       + '<td class="mono">' + fmt(e.delta_investment_est) + '</td>'
       + '<td class="mono">' + fmt(e.delta_win) + '</td>'
       + '<td class="mono">' + fmt(e.delta_pla) + '</td>'
+      + (comboCol ? '<td class="mono">' + fmt(e.delta_combo) + '</td>' : '')
       + '<td class="mono">' + rate + '</td>'
       + '<td>' + pct(e.share_of_delta_pool) + '</td>'
       + '<td>' + odds + '</td>'
@@ -3317,7 +3345,7 @@ function renderStatsOverview() {
 function statsLagText(data) {
   const lag = (data.nodes || []).filter((n) => n.lag_zh && n.reached !== false)
     .map((n) => (n.label_zh || n.label) + ' ' + n.lag_zh);
-  if (data.scoring_version === 1) lag.unshift('舊版計分');
+  if (data.scoring_version && data.scoring_version !== 3) lag.unshift('舊版計分');
   return lag.length ? ' · ' + lag.join(' · ') : '';
 }
 
@@ -3748,7 +3776,7 @@ def leaderboard_payload(
                 "leaderboard": [],
                 "flags": ["need_more_snapshots"],
                 "disclaimer": (
-                    "estimated from WIN+PLA pool + odds; "
+                    "estimated from WIN+PLA (+QIN+QPL when stored) pool + odds; "
                     "not official per-horse investment"
                 ),
                 "snapshot_count": len(snaps),

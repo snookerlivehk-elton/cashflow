@@ -1,11 +1,13 @@
 """Reference board: sum of fixed time-bucket ranks through 封盤.
 
 Each time bucket from the baseline frame to the 封盤 anchor is ranked by the
-current live score ΔWIN + ΔPLA. Rank 1 gets 8 points, rank 2 gets 7, … rank 8
+current live score: ΔWIN + ΔPLA, plus 連贏 and 位置Q inflow when both frames
+have stored combination odds. Rank 1 gets 8 points, rank 2 gets 7, … rank 8
 gets 1, rank 9 and after get 0. Amount ties go to the smaller horse number;
 ranks are not shared.
 
-A bucket counts only when WIN pool, PLA pool, WIN odds, or PLA odds changed.
+A bucket counts only when WIN/PLA pools, WIN/PLA odds, or stored combo odds
+changed. Missing combo odds keep the ΔWIN＋ΔPLA score.
 
 This board is reference only. It does not replace the latest-interval rank,
 and it does not change sudden-inflow thresholds or the PLA weight.
@@ -16,6 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta
+from .combo_inflow import combo_changed, combo_delta, combo_ready
 from .leaderboard import (
     DISCLAIMER,
     build_leaderboard_from_delta,
@@ -36,20 +39,20 @@ RANK_POINTS_TOP = 8
 HINT_ZH = (
     "參考用，不取代區間資金指數。"
     "由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。"
-    "每一格按 ΔWIN＋ΔPLA 排全場名次："
+    "每一格按全彩池流入（ΔWIN＋ΔPLA，有組合賠率時加連贏和位置Q）排全場名次："
     "第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。"
     "金額相同時馬號小的排前，名次不並列。"
     "只計已結束的格子，封盤時補上最後一格。"
-    "獨贏池、位置池、獨贏賠率、位置賠率都沒變的格子不計分。"
+    "各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按 ΔWIN＋ΔPLA。"
     "封盤後榜凍結在封盤時的累計。"
 )
 
 
 def interval_pair_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:
-    """True when WIN/PLA pool or WIN/PLA odds differ between two snapshots."""
+    """True when WIN/PLA pool, WIN/PLA odds, or stored combo odds differ."""
     if abs(t2.pool_win - t1.pool_win) >= 1e-9 or abs(t2.pool_pla - t1.pool_pla) >= 1e-9:
         return True
-    return t1.win != t2.win or t1.pla != t2.pla
+    return t1.win != t2.win or t1.pla != t2.pla or combo_changed(t1, t2)
 
 
 def first_seal_index(snapshots: list[OddsSnapshot]) -> int | None:
@@ -89,6 +92,8 @@ def _pair_board(t1: OddsSnapshot, t2: OddsSnapshot, snaps_through_end: list[Odds
         pla_delta=pla_delta,
         field_horses=field_horses_from_snapshots(snaps_through_end),
         pla_weight=PLA_SCORE_WEIGHT,
+        combo=combo_delta(t1, t2),
+        combo_used=combo_ready(t1, t2),
     )
 
 
@@ -182,7 +187,7 @@ def build_interval_rank_points(
         "rank_basis": "interval_rank_points",
         "is_reference": True,
         "replaces_latest_interval_rank": False,
-        "score_basis": "delta_win + pla_weight * delta_pla",
+        "score_basis": "delta_win + delta_pla + delta_qin + delta_qpl",
         "pla_weight": PLA_SCORE_WEIGHT,
         "points_by_rank": {str(r): points_for_rank(r) for r in range(1, RANK_POINTS_TOP + 1)},
         "frozen": frozen,

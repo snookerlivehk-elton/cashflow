@@ -21,7 +21,7 @@ from .sampling import BASELINE_PENDING_ZH, sample_grid
 from .seal import effective_lifecycle, sealed_view
 
 HINT_ZH = (
-    "每匹馬一行，金額由彩池總額和賠率估算。流入按最新一個突發時間格計算。"
+    "每匹馬一行，金額由彩池總額和賠率估算。合計流入是全彩池流入，有組合賠率時包含連贏和位置Q。流入按最新一個突發時間格計算。"
     "流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。"
     "連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。"
 )
