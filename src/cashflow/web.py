@@ -560,7 +560,59 @@ PAGE_HTML = """<!DOCTYPE html>
   .ver-card li { margin: 0.15rem 0; }
   .ver-meta { color: var(--muted); font-size: 0.8rem; margin: 0; }
   .ver-card.pending .ver-meta { color: var(--warn); }
+  .help-q {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 1.15rem; height: 1.15rem; margin-left: 0.35rem; padding: 0;
+    border-radius: 50%; border: 1px solid var(--line); background: transparent;
+    color: var(--muted); font: inherit; font-size: 0.72rem; font-weight: 700;
+    line-height: 1; cursor: pointer; vertical-align: middle;
+  }
+  .help-q:hover, .help-q[aria-expanded="true"] {
+    color: var(--text); border-color: var(--accent);
+  }
+  h1 .help-q, h2 .help-q, h3 .help-q { margin-left: 0.4rem; }
+  .help-body[hidden] { display: none !important; }
+  .interval-rail {
+    position: relative; margin: 0.15rem 0 0.7rem; padding: 0 0.15rem 0.15rem;
+    overflow-x: auto; -webkit-overflow-scrolling: touch;
+  }
+  .interval-rail-inner { position: relative; width: 100%; min-width: 0; height: 3.35rem; }
+  .interval-rail-track {
+    position: absolute; left: 1.15rem; right: 1.15rem; top: 1.85rem;
+    height: 6px; border-radius: 999px; background: #3a4552;
+  }
+  .interval-rail-fill {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 0;
+    border-radius: 999px; background: #e08a3c;
+  }
+  .interval-node {
+    position: absolute; top: 0; transform: translateX(-50%);
+    width: 3.4rem; padding: 0; border: 0; background: transparent;
+    color: var(--muted); cursor: pointer; font: inherit;
+  }
+  .interval-node .interval-node-label {
+    display: block; font-size: 0.68rem; line-height: 1.15; min-height: 1.45rem;
+    white-space: nowrap;
+  }
+  .interval-node.start .interval-node-label { font-size: 0.62rem; white-space: normal; }
+  .interval-node .interval-node-dot {
+    display: block; width: 0.62rem; height: 0.62rem; margin: 0.28rem auto 0;
+    border-radius: 50%; background: #d7dee6; box-shadow: 0 0 0 2px #1a222c;
+  }
+  .interval-node.passed { color: #e8eef4; }
+  .interval-node.passed .interval-node-dot { background: #e08a3c; }
+  .interval-node.on { color: #e08a3c; font-weight: 700; }
+  .interval-node.on .interval-node-dot {
+    width: 0.95rem; height: 0.95rem; margin-top: 0.12rem;
+    background: #fff; box-shadow: 0 0 0 3px #e08a3c;
+  }
+  .interval-node:disabled { opacity: 0.35; cursor: default; }
   @media (max-width: 420px) {
+    .interval-rail-inner { height: 3.55rem; }
+    .interval-node { width: 2.15rem; }
+    .interval-node.start { width: 2.7rem; }
+    .interval-node .interval-node-label { font-size: 0.58rem; }
+    .interval-node.start .interval-node-label { font-size: 0.52rem; }
     .ver-card { padding: 0.7rem 0.75rem; }
     .stats-overview-rows { padding: 0.32rem; gap: 0.28rem; }
     .stats-overview-row {
@@ -741,14 +793,9 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="meta" id="histMeta"></div>
     <section class="panel" id="histRankCurvePanel">
       <h2>歷史區間排名曲線</h2>
-      <p class="hint">橫軸是節點，縱軸是該區間名次，第 1 名在頂。金額是該區間合計。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。</p>
-      <div class="curve-tools">
-        <label class="inline"><input type="checkbox" id="histNodeReplayMode"/> 節點重播</label>
-        <label class="inline">節點
-          <input type="range" id="histNodeReplayScrub" min="0" max="8" value="0"/>
-        </label>
-        <span id="histNodeReplayLabel" class="hint"></span>
-      </div>
+      <p class="hint">點時間軸節點可回看該區間。節點是開始賠率、30'、15'、10'、5'、4'、3'、2'、1'、0'。橫軸同樣是這些節點，縱軸是該區間名次，第 1 名在頂。金額是該區間合計。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。沒有紀錄的節點不補。</p>
+      <div class="interval-rail" id="histIntervalRail" role="tablist" aria-label="歷史區間節點"></div>
+      <p class="hint" id="histNodeReplayLabel"></p>
       <div class="rank-picks" id="histRankCurvePicks" aria-label="歷史曲線顯示馬匹"></div>
       <canvas id="histRankCurveCanvas" width="900" height="260"></canvas>
       <div class="legend" id="histRankCurveLegend"></div>
@@ -950,6 +997,7 @@ const state = {
   histCheckpoints: null,
   histCpLabel: null,
   histNodeReplayIndex: 0,
+  histTimelineKey: null,
   histRankCurveHorses: null,
   histReturnsPool: 'WIN',
   histReturnsFrom: '',
@@ -1142,6 +1190,12 @@ function paintLiveTune() {
 }
 
 async function boot() {
+  foldHelpText();
+  window.addEventListener('resize', () => {
+    if (state.page === 'history' && state.histCheckpoints) {
+      renderHistIntervalRail(state.histCheckpoints, state.histTimelineKey);
+    }
+  });
   const cfg = await (await fetch('/api/config')).json();
   state.cfg = cfg;
   state.pollerRunning = !!cfg.poller_running;
@@ -1234,11 +1288,13 @@ async function boot() {
     state.nodeReplayIndex = Number($('nodeReplayScrub').value);
     applyNodeReplay(false);
   });
-  $('histNodeReplayMode').addEventListener('change', () => applyNodeReplay(true));
-  $('histNodeReplayScrub').addEventListener('input', () => {
-    state.histNodeReplayIndex = Number($('histNodeReplayScrub').value);
-    applyNodeReplay(true);
-  });
+  if ($('histIntervalRail')) {
+    $('histIntervalRail').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-node]');
+      if (!btn || btn.disabled) return;
+      selectHistTimelineNode(btn.getAttribute('data-node'));
+    });
+  }
   $('rankCurvePicks').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button');
     if (!btn) return;
@@ -2310,10 +2366,193 @@ function labelZh(label) {
   return label === 'SEALED' ? '封盤' : label;
 }
 
+const HIST_TIMELINE_NODES = [
+  { key: 'start', label: '開始賠率', minutes: null },
+  { key: 'T-30', label: "30'", minutes: 30 },
+  { key: 'T-15', label: "15'", minutes: 15 },
+  { key: 'T-10', label: "10'", minutes: 10 },
+  { key: 'T-5', label: "5'", minutes: 5 },
+  { key: 'T-4', label: "4'", minutes: 4 },
+  { key: 'T-3', label: "3'", minutes: 3 },
+  { key: 'T-2', label: "2'", minutes: 2 },
+  { key: 'T-1', label: "1'", minutes: 1 },
+  { key: 'SEALED', label: "0'", minutes: 0 },
+];
+
+function histAxisZh(label) {
+  if (label === 'late_window_start' || label === 'start') return '開始賠率';
+  if (label === 'SEALED') return "0'";
+  if (label && String(label).indexOf('T-') === 0) return String(label).slice(2) + "'";
+  return labelZh(label);
+}
+
 function intervalFromZh(frame) {
   const from = frame && frame.interval_from;
   if (!from || from === 'late_window_start') return '晚窗起點';
   return labelZh(from);
+}
+
+function histIntervalFromZh(frame) {
+  const from = frame && frame.interval_from;
+  if (!from || from === 'late_window_start') return '開始賠率';
+  return histAxisZh(from);
+}
+
+function histHasStartOdds(board) {
+  if (!board) return false;
+  const frames = board.frames || [];
+  if (!frames.length) return false;
+  const first = frames[0];
+  const rows = first.leaderboard || [];
+  if (rows.some((row) => row && row.odds_t0 != null)) return true;
+  return !!(board.late_window_start || first.interval_from_t);
+}
+
+function histStartOddsRows(board) {
+  const first = board && board.frames && board.frames[0];
+  const rows = (first && first.leaderboard) || [];
+  return rows
+    .filter((row) => row && row.odds_t0 != null)
+    .map((row) => ({ horse: row.horse, odds: row.odds_t0 }))
+    .sort((a, b) => {
+      if (a.odds !== b.odds) return a.odds - b.odds;
+      return Number(a.horse) - Number(b.horse);
+    });
+}
+
+function histTimelineMinutes(board, node) {
+  if (node.key !== 'start') return node.minutes;
+  if (!board || !board.post_time || !board.late_window_start) return 32;
+  const post = Date.parse(board.post_time);
+  const start = Date.parse(board.late_window_start);
+  if (!Number.isFinite(post) || !Number.isFinite(start)) return 32;
+  return Math.max(30, (post - start) / 60000);
+}
+
+function availableHistTimelineNodes(board) {
+  const frames = (board && board.frames) || [];
+  const labels = new Set(frames.map((f) => f.label));
+  return HIST_TIMELINE_NODES.filter((node) => {
+    if (node.key === 'start') return histHasStartOdds(board);
+    return labels.has(node.key);
+  });
+}
+
+function renderHistStartOdds(board) {
+  const rows = histStartOddsRows(board);
+  const when = board && (board.late_window_start || ((board.frames || [])[0] || {}).interval_from_t);
+  if (!rows.length) {
+    return '<p class="empty">此場沒有已存的開始賠率</p>';
+  }
+  let html = '<p class="cp-meta">開始賠率'
+    + (when ? (' · ' + when) : '')
+    + ' · 只列已存獨贏賠率，不補缺</p>';
+  html += '<table><thead><tr><th>#</th><th>馬</th><th>獨贏</th></tr></thead><tbody>';
+  rows.forEach((row, i) => {
+    html += '<tr><td>' + (i + 1) + '</td><td>' + row.horse + '</td><td>'
+      + fmtOdds(row.odds) + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  return html;
+}
+
+function renderHistIntervalRail(board, selectedKey) {
+  const rail = $('histIntervalRail');
+  if (!rail) return;
+  const nodes = availableHistTimelineNodes(board);
+  if (!nodes.length) {
+    rail.innerHTML = '';
+    return;
+  }
+  const minutes = nodes.map((node) => histTimelineMinutes(board, node));
+  const maxM = Math.max.apply(null, minutes);
+  const minM = Math.min.apply(null, minutes);
+  const span = Math.max(1, maxM - minM);
+  const even = window.innerWidth <= 720;
+  const selectedIdx = Math.max(0, nodes.findIndex((node) => node.key === selectedKey));
+  const fracAt = (i) => even
+    ? (nodes.length === 1 ? 0 : i / (nodes.length - 1))
+    : ((maxM - minutes[i]) / span);
+  const fillPct = fracAt(selectedIdx) * 100;
+  let html = '<div class="interval-rail-inner"><div class="interval-rail-track">'
+    + '<div class="interval-rail-fill" style="width:' + fillPct + '%"></div></div>';
+  nodes.forEach((node, i) => {
+    const frac = fracAt(i);
+    const left = 'calc(1.15rem + (100% - 2.3rem) * ' + frac + ')';
+    const cls = [
+      'interval-node',
+      node.key === 'start' ? 'start' : '',
+      i < selectedIdx ? 'passed' : '',
+      node.key === selectedKey ? 'on' : '',
+    ].filter(Boolean).join(' ');
+    html += '<button type="button" class="' + cls + '" data-node="' + node.key
+      + '" role="tab" aria-selected="' + (node.key === selectedKey ? 'true' : 'false')
+      + '" style="left:' + left + '"><span class="interval-node-label">'
+      + node.label + '</span><span class="interval-node-dot"></span></button>';
+  });
+  html += '</div>';
+  rail.innerHTML = html;
+}
+
+function selectHistTimelineNode(key) {
+  const board = state.histCheckpoints;
+  if (!board || !board.frames || !board.frames.length) return;
+  const nodes = availableHistTimelineNodes(board);
+  if (!nodes.some((node) => node.key === key)) return;
+  state.histTimelineKey = key;
+  if (key !== 'start') {
+    const idx = board.frames.findIndex((f) => f.label === key);
+    if (idx >= 0) state.histNodeReplayIndex = idx;
+    if (state.histCpLabel !== key) {
+      state.histCpLabel = key;
+      renderCheckpoints('histCpTabs', 'histCpMeta', 'histCpBoard', board, key, (l) => { state.histCpLabel = l; });
+    }
+  }
+  applyNodeReplay(true);
+}
+
+function foldHelpText() {
+  const skipIds = {
+    histHint: true,
+    histNodeReplayLabel: true,
+    nodeReplayLabel: true,
+    replayTime: true,
+  };
+  document.querySelectorAll('p.hint, p.sub').forEach((el) => {
+    if (el.dataset.helpFolded) return;
+    if (el.id && skipIds[el.id]) return;
+    if (el.classList.contains('incomplete-note')) return;
+    if (!String(el.textContent || '').trim()) return;
+    el.dataset.helpFolded = '1';
+    el.classList.add('help-body');
+    el.hidden = true;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'help-q';
+    btn.textContent = '?';
+    btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-label', '說明');
+    btn.addEventListener('click', () => {
+      const open = el.hidden;
+      el.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    const heading = helpHeadingFor(el);
+    if (heading) heading.appendChild(btn);
+    else el.parentNode.insertBefore(btn, el);
+  });
+}
+
+function helpHeadingFor(el) {
+  const panel = el.closest('.panel, .ver-card, .top > div, .view');
+  if (!panel) return null;
+  if (el.classList.contains('sub')) return panel.querySelector('h1');
+  const headings = panel.querySelectorAll('h2, h3');
+  let found = null;
+  headings.forEach((h) => {
+    if (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) found = h;
+  });
+  return found;
 }
 
 function renderIntervalTable(rows, emptyText, fin) {
@@ -2393,7 +2632,7 @@ function toggleRankCurveHorse(history, horse) {
   if (!board || !board.frames || !board.frames.length) return;
   let idx = history ? state.histNodeReplayIndex : state.nodeReplayIndex;
   idx = Math.max(0, Math.min(idx, board.frames.length - 1));
-  const frame = board.frames[idx];
+  const frame = (history && state.histTimelineKey === 'start') ? board.frames[0] : board.frames[idx];
   const current = selectedRankCurveHorses(history, frame, rankingHorses(frame));
   const next = new Set(current);
   if (next.has(String(horse))) next.delete(String(horse));
@@ -2457,8 +2696,9 @@ function drawRankCurve(canvasId, legendId, board, selectedIndex, visibleHorses) 
   ctx.font = '11px sans-serif';
   ctx.fillText('1', 18, pad.t + 4);
   ctx.fillText(String(maxRank), 12, H - pad.b);
+  const axisZh = canvasId === 'histRankCurveCanvas' ? histAxisZh : labelZh;
   pts.forEach((p, i) => {
-    ctx.fillText(labelZh(p.label), xAt(i) - 12, H - 8);
+    ctx.fillText(axisZh(p.label), xAt(i) - 12, H - 8);
   });
   horses.forEach((h) => {
     const color = horseCurveColor(h);
@@ -2508,7 +2748,7 @@ function drawRankCurve(canvasId, legendId, board, selectedIndex, visibleHorses) 
     });
   }
   if (legend) {
-    const p = pts[Math.max(0, Math.min(sel, pts.length - 1))];
+    const p = (sel >= 0 && sel < pts.length) ? pts[sel] : null;
     horses.forEach((h) => {
       const color = horseCurveColor(h);
       const rank = p && p.ranks ? p.ranks[h] : null;
@@ -2526,7 +2766,7 @@ function syncNodeReplayFromLabel(board, label, history) {
   if (idx < 0) return;
   if (history) {
     state.histNodeReplayIndex = idx;
-    if ($('histNodeReplayScrub')) $('histNodeReplayScrub').value = String(idx);
+    state.histTimelineKey = label;
   } else {
     state.nodeReplayIndex = idx;
     if ($('nodeReplayScrub')) $('nodeReplayScrub').value = String(idx);
@@ -2540,34 +2780,36 @@ function applyNodeReplay(history) {
   const legendId = history ? 'histRankCurveLegend' : 'rankCurveLegend';
   const labelId = history ? 'histNodeReplayLabel' : 'nodeReplayLabel';
   const boardId = history ? 'histNodeReplayBoard' : 'nodeReplayBoard';
-  const scrub = history ? $('histNodeReplayScrub') : $('nodeReplayScrub');
+  const scrub = history ? null : $('nodeReplayScrub');
   if (!board || !board.frames || !board.frames.length) {
     renderRankCurvePicks(history, null);
     drawRankCurve(canvasId, legendId, null, null, []);
     if ($(labelId)) $(labelId).textContent = '';
     if ($(boardId)) $(boardId).innerHTML = '';
+    if (history) renderHistIntervalRail(null, null);
+    return;
+  }
+  if (history) {
+    applyHistNodeReplay(board);
     return;
   }
   if (scrub) scrub.max = String(board.frames.length - 1);
-  let idx = history ? state.histNodeReplayIndex : state.nodeReplayIndex;
-  const replayOn = history
-    ? ($('histNodeReplayMode') && $('histNodeReplayMode').checked)
-    : ($('nodeReplayMode') && $('nodeReplayMode').checked);
+  let idx = state.nodeReplayIndex;
+  const replayOn = $('nodeReplayMode') && $('nodeReplayMode').checked;
   if (!replayOn) {
     const latest = board.latest_label || board.frames[board.frames.length - 1].label;
     idx = Math.max(0, board.frames.findIndex((f) => f.label === latest));
   }
   idx = Math.max(0, Math.min(idx, board.frames.length - 1));
-  if (history) state.histNodeReplayIndex = idx;
-  else state.nodeReplayIndex = idx;
+  state.nodeReplayIndex = idx;
   if (scrub) scrub.value = String(idx);
   const frame = board.frames[idx];
   const visible = selectedRankCurveHorses(
-    history,
+    false,
     frame,
     (board.rank_curve && board.rank_curve.horses) || []
   );
-  renderRankCurvePicks(history, frame);
+  renderRankCurvePicks(false, frame);
   drawRankCurve(canvasId, legendId, board, idx, visible);
   if ($(labelId)) {
     $(labelId).textContent = labelZh(frame.label) + ' · 區間 ' + intervalFromZh(frame)
@@ -2575,6 +2817,55 @@ function applyNodeReplay(history) {
   }
   if ($(boardId)) {
     $(boardId).innerHTML = renderIntervalTable(frame.leaderboard || [], null, histFinish(boardId));
+  }
+}
+
+function applyHistNodeReplay(board) {
+  const nodes = availableHistTimelineNodes(board);
+  const latest = board.latest_label || board.frames[board.frames.length - 1].label;
+  let key = state.histTimelineKey;
+  if (!key || !nodes.some((node) => node.key === key)) {
+    key = nodes.some((node) => node.key === latest) ? latest : (nodes[nodes.length - 1] || {}).key;
+  }
+  state.histTimelineKey = key || null;
+  renderHistIntervalRail(board, state.histTimelineKey);
+  if (state.histTimelineKey === 'start') {
+    const frame = board.frames[0];
+    const visible = selectedRankCurveHorses(
+      true,
+      frame,
+      (board.rank_curve && board.rank_curve.horses) || []
+    );
+    renderRankCurvePicks(true, frame);
+    drawRankCurve('histRankCurveCanvas', 'histRankCurveLegend', board, -1, visible);
+    if ($('histNodeReplayLabel')) {
+      $('histNodeReplayLabel').textContent = '開始賠率'
+        + (board.late_window_start ? (' · ' + board.late_window_start) : '');
+    }
+    if ($('histNodeReplayBoard')) {
+      $('histNodeReplayBoard').innerHTML = renderHistStartOdds(board);
+    }
+    return;
+  }
+  let idx = board.frames.findIndex((f) => f.label === state.histTimelineKey);
+  if (idx < 0) idx = Math.max(0, board.frames.findIndex((f) => f.label === latest));
+  idx = Math.max(0, Math.min(idx, board.frames.length - 1));
+  state.histNodeReplayIndex = idx;
+  const frame = board.frames[idx];
+  const visible = selectedRankCurveHorses(
+    true,
+    frame,
+    (board.rank_curve && board.rank_curve.horses) || []
+  );
+  renderRankCurvePicks(true, frame);
+  drawRankCurve('histRankCurveCanvas', 'histRankCurveLegend', board, idx, visible);
+  if ($('histNodeReplayLabel')) {
+    $('histNodeReplayLabel').textContent = histAxisZh(frame.label)
+      + ' · 區間 ' + histIntervalFromZh(frame)
+      + ' → ' + histAxisZh(frame.label);
+  }
+  if ($('histNodeReplayBoard')) {
+    $('histNodeReplayBoard').innerHTML = renderIntervalTable(frame.leaderboard || [], null, histFinish('histNodeReplayBoard'));
   }
 }
 
@@ -3080,6 +3371,7 @@ async function loadHistory() {
       state.histDateId = Number(btn.getAttribute('data-day'));
       state.histScene = null;
       state.histRankCurveHorses = null;
+      state.histTimelineKey = null;
       loadHistory();
     };
     const day = days.find((d) => d.date_id === state.histDateId) || days[0];
@@ -3095,6 +3387,7 @@ async function loadHistory() {
     renderSceneNav('histSceneNav', sceneNums, state.histScene, (n) => {
       state.histScene = n;
       state.histRankCurveHorses = null;
+      state.histTimelineKey = null;
       syncSceneNavActive('histSceneNav', n);
       loadHistScene();
     }, day.scenes.map((s) => ({
@@ -3162,6 +3455,7 @@ async function loadHistScene() {
     $('histCpBoard').innerHTML = '<p class="empty">尚無檢查點</p>';
     renderRankCurvePicks(true, null);
     drawRankCurve('histRankCurveCanvas', 'histRankCurveLegend', null, null, []);
+    renderHistIntervalRail(null, null);
   }
   try {
     const pres = await fetch(
