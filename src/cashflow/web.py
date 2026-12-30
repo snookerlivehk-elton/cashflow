@@ -373,7 +373,7 @@ PAGE_HTML = """<!DOCTYPE html>
     .money-list, .money-list tbody { display: block; }
     .money-list tr { display: grid; grid-template-columns: 3.6rem 1fr 1fr; border-bottom: 1px solid var(--line); }
     .money-list td { border-bottom: none; padding: 0.3rem 0.4rem; font-size: 0.82rem; }
-    .money-list td.ml-horse { grid-row: span 3; }
+    .money-list td.ml-horse { grid-row: span 8; }
     .money-list td.ml-total { grid-column: span 2; }
     .money-list td.ml-total .ml-main, .money-list td.ml-total .ml-sub { display: inline; }
     .money-list td.ml-cell::before { content: attr(data-label); display: block; font-size: 0.66rem; color: var(--muted); }
@@ -1927,31 +1927,51 @@ function comboCell(label, cell) {
   const flow = cell.inflow == null ? '' : ' · ' + moneyFlow(cell.inflow);
   return moneyCell(label, pct(cell.share), change + flow, cell);
 }
+function doubleMoney(cell) {
+  if (!cell || cell.money == null) return '—';
+  return moneyWan(cell.money);
+}
+function doubleSub(cell) {
+  if (!cell) return '';
+  const label = cell.label_zh || '估算';
+  const flow = cell.inflow == null ? '' : moneyFlow(cell.inflow) + ' · ';
+  return flow + label;
+}
 function renderMoneyList(data) {
   const box = $('moneyListBoard');
   const meta = $('moneyListMeta');
   if (!box) return;
   const rows = (data && data.rows) || [];
   const win = data && data.window;
+  const dbl = (data && data.double) || {};
   meta.textContent = [
     data && data.sealed ? '已封盤' : '',
     win ? '區間 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2) : '',
     data && data.threshold ? '突發門檻 ' + moneyWan(data.threshold) + ' · 大額超過 ' + moneyWan(data.large_threshold) : '',
     win && !data.threshold ? '間隔過長，不標突發' : '',
     rows.length && !data.has_combos ? '尚無連贏和位置Q 組合賠率' : '',
+    dbl.up_pool != null ? '孖寶彩池 ' + moneyWan(dbl.up_pool) : '',
+    dbl.down_pool != null ? '上一場孖寶彩池 ' + moneyWan(dbl.down_pool) : '',
   ].filter(Boolean).join(' · ');
   if (!rows.length) {
     box.innerHTML = '<p class="empty">' + ((data && data.empty_reason) || '尚無資金資料') + '</p>';
     return;
   }
   const combos = !!data.has_combos;
-  let html = '<table class="money-list"><thead><tr><th>馬 · 賠率</th><th>獨贏</th><th>位置</th><th>合計流入</th>'
+  const showUp = !!dbl.has_up;
+  const showDown = !!dbl.has_down;
+  let html = '<table class="money-list"><thead><tr><th>馬 · 賠率</th><th>獨贏</th><th>位置</th>'
+    + (showUp ? '<th>孖寶上（估算）</th>' : '')
+    + (showDown ? '<th>孖寶下（估算）</th>' : '')
+    + '<th>合計流入</th>'
     + (combos ? '<th>連贏占比</th><th>位置Q 占比</th>' : '') + '</tr></thead><tbody>';
   rows.forEach((row) => {
     html += '<tr><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
       + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
       + moneyCell('獨贏', moneyWan(row.win.money), moneyFlow(row.win.inflow), row.win)
       + moneyCell('位置', moneyWan(row.pla.money), moneyFlow(row.pla.inflow), row.pla)
+      + (showUp ? moneyCell('孖寶上（估算）', doubleMoney(row.dbl_up), doubleSub(row.dbl_up), row.dbl_up) : '')
+      + (showDown ? moneyCell('孖寶下（估算）', doubleMoney(row.dbl_down), doubleSub(row.dbl_down), row.dbl_down) : '')
       + moneyCell('合計流入', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
       + (combos ? comboCell('連贏', row.qin) + comboCell('位置Q', row.qpl) : '')
       + '</tr>';
@@ -3827,22 +3847,51 @@ def index_boards_payload(
     return payload
 
 
+def meeting_last_scene(
+    store: JsonlSnapshotStore,
+    date_id: int | None,
+    *,
+    scene_count: int | None = None,
+    known_scenes: list[int] | None = None,
+) -> int | None:
+    """Last race of the day, when the meeting length or stored scenes are known."""
+    if scene_count:
+        return int(scene_count)
+    if date_id is not None:
+        scenes = store.scenes_for(int(date_id))
+        if scenes:
+            return max(scenes)
+    if known_scenes:
+        return max(int(n) for n in known_scenes)
+    return None
+
+
 def money_list_payload(
     store: JsonlSnapshotStore,
     *,
     scene: int,
     date_id: int | None = None,
+    last_scene: int | None = None,
 ) -> dict[str, Any]:
     """Combined per-horse money list for the live page."""
     snaps = store.load_scene(scene, date_id=date_id)
     if date_id is None and snaps and snaps[-1].date_id is not None:
         date_id = snaps[-1].date_id
         snaps = [s for s in snaps if s.date_id == date_id]
+    previous = []
+    if scene > 1:
+        previous = store.load_scene(scene - 1, date_id=date_id)
+        if date_id is not None:
+            previous = [s for s in previous if s.date_id == date_id]
+    if last_scene is None:
+        last_scene = meeting_last_scene(store, date_id)
     combo_store = ComboStore(default_combo_dir(store.path))
     resolved = date_id
     payload = build_money_list(
         snaps,
         (lambda since: combo_store.load_recent(resolved, scene, since)) if resolved is not None else None,
+        previous_snapshots=previous,
+        last_scene=last_scene,
     )
     payload["scene_num"] = scene
     payload["date_id"] = date_id
@@ -4921,8 +4970,24 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 except (TypeError, ValueError):
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
+                resolved_date = request_date_id(state, date_id)
+                poller_count = None
+                if (
+                    resolved_date is not None
+                    and state.poller.date_id is not None
+                    and int(resolved_date) == int(state.poller.date_id)
+                ):
+                    poller_count = state.poller.scene_count
                 self._json(200, money_list_payload(
-                    state.store, scene=scene, date_id=request_date_id(state, date_id)
+                    state.store,
+                    scene=scene,
+                    date_id=resolved_date,
+                    last_scene=meeting_last_scene(
+                        state.store,
+                        resolved_date,
+                        scene_count=poller_count,
+                        known_scenes=state.scenes,
+                    ),
                 ))
                 return
             if path == "/api/rank-points":
