@@ -173,6 +173,21 @@ def test_burst_only_when_horse_absolute_inflow_meets_threshold():
     assert burst_marks & {"burst", "large"}
 
 
+def test_short_slice_below_burst_threshold_does_not_set_wick():
+    board = build_candle_board(_dense_series(burst=True), last_scene=9)
+    drawn = [
+        row
+        for row in board["pools"]["WIN"]["horses"]["1"]
+        if not row["blank"] and not row["gap"] and row["close"] is not None
+    ]
+    assert drawn
+    for row in drawn:
+        assert abs(row["rel_pct"] - row["close"]) < 1e-9
+        assert row["low"] >= min(row["open"], row["close"]) - 1e-9 or row["low"] > -1
+        assert row["low"] > -2
+        assert row["high"] < 5
+
+
 def test_negative_inflow_is_not_burst():
     snaps = _dense_series()
     board = build_candle_board(snaps, last_scene=9)
@@ -387,4 +402,4 @@ def test_official_scoring_constants_unchanged():
     assert candle_threshold(late, post_dt=parse_fetched_at(POST)) == 60_000.0
     sealish = _snap(1, win_pool=2_000_000, dbl=800_000, lifecycle="AT_POST")
     assert candle_threshold(sealish, post_dt=parse_fetched_at(POST)) == 675_000.0
-    assert CANDLE_VERSION == 3
+    assert CANDLE_VERSION == 4

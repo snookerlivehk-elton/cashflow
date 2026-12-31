@@ -28,7 +28,7 @@ from .models import ComboMoney, OddsSnapshot
 from .sampling import LATE_BUCKET_SEC, scene_post_time, snapshot_time
 from .seal import sealed_view
 
-CANDLE_VERSION = 3
+CANDLE_VERSION = 4
 BUCKET_SEC = LATE_BUCKET_SEC
 MIN_T30_FRAMES = 120
 SPARSE_MEDIAN_GAP_SEC = 15.0
@@ -323,7 +323,7 @@ def _short_percents(
     *,
     bucket_threshold: float,
 ) -> list[float]:
-    """Short-interval percents. Tiny pool moves are left out of high/low."""
+    """Short-interval percents. A slice below the burst threshold cannot set high or low."""
     out: list[float] = []
     for a, b in zip(indexes, indexes[1:]):
         t1, t2 = snaps[a], snaps[b]
@@ -338,12 +338,9 @@ def _short_percents(
         if p1 is None or p2 is None:
             continue
         pool_inflow = p2 - p1
-        ta, tb = snapshot_time(t1), snapshot_time(t2)
-        duration = 0.0 if ta is None or tb is None else max(0.0, (tb - ta).total_seconds())
-        # Keep tiny pool moves out of high/low. Scale the candle bar by the
-        # short interval's own length, and ignore moves under $5,000.
-        floor = max(5_000.0, bucket_threshold * (duration / float(BUCKET_SEC)) if duration > 0 else bucket_threshold)
-        if pool_inflow < floor:
+        # The owner rule: a short slice below the current burst threshold
+        # does not set the candle high or low. Do not scale the threshold down.
+        if pool_inflow < bucket_threshold:
             continue
         m1 = _horse_money(t1, pool, prev1)
         m2 = _horse_money(t2, pool, prev2)
@@ -481,12 +478,14 @@ def build_candle_board(
                     row = _empty_candle(t_label, gap=True, blank=True, threshold=threshold)
                     horse_rows[horse].append(row)
                     continue
-                # Open: first completed short interval in the bucket, else the bucket percent.
-                # Close: this bucket's own relative percent.
+                # Open: first short slice that meets the burst threshold, else the bucket percent.
+                # Close: this bucket's own relative percent. Unchanged.
                 open_pct = shorts[0] if shorts else bucket_pct
                 close_pct = bucket_pct if bucket_pct is not None else (shorts[-1] if shorts else samples[-1])
-                high_pct = max(samples)
-                low_pct = min(samples)
+                wick = [open_pct, close_pct, *shorts]
+                wick = [value for value in wick if value is not None]
+                high_pct = max(wick)
+                low_pct = min(wick)
                 mark = _mark(horse_inflow, pool_inflow or 0.0, threshold or 0.0)
                 horse_rows[horse].append(
                     {
