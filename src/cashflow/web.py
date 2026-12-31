@@ -790,7 +790,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>綜合資金列表</h2>
-      <p class="hint">每匹馬一行，金額由彩池總額和賠率估算。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。合計流入是全彩池流入，有組合賠率時包含連贏和位置Q。流入按最新一個突發時間格計算。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。有組合賠率時，連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示，兩邊不要加總。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。封盤後停在封盤時的數字。金額單位：萬。</p>
+      <p class="hint">每匹馬一行，金額由彩池總額和賠率估算。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。合計流入是全彩池流入，有組合賠率時包含連贏和位置Q。流入按最新一個突發時間格計算。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。有組合賠率時，連贏和位置Q 顯示半份估算金額，全場合計等於該彩池總額。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示，兩邊不要加總。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。封盤後停在封盤時的數字。金額單位：萬。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
     </section>
@@ -936,7 +936,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money" hidden>
       <h2>綜合資金列表</h2>
-      <p class="hint">與臨場同一張表，按所選賽日和場次讀已存資料。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。金額單位：萬。</p>
+      <p class="hint">與臨場同一張表，按所選賽日和場次讀已存資料。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。有組合賠率時，連贏和位置Q 顯示半份估算金額，全場合計等於該彩池總額。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。金額單位：萬。</p>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
@@ -2477,12 +2477,18 @@ function moneyCell(label, main, sub, cell, extra) {
     + '<span class="ml-main mono">' + main + '</span>'
     + '<span class="ml-sub mono">' + sub + moneyMark(mark) + '</span></td>';
 }
-function comboCell(label, cell) {
-  if (!cell) return moneyCell(label, '—', '', null);
-  const pts = cell.change == null ? 0 : Math.round(cell.change * 1000) / 10;
-  const change = cell.change == null ? '—' : (pts > 0 ? '+' : '') + (pts || 0).toFixed(1) + ' 點';
-  const flow = cell.inflow == null ? '' : ' · ' + moneyFlow(cell.inflow);
-  return moneyCell(label, pct(cell.share), change + flow, cell);
+function comboHalfInflow(cell) {
+  if (!cell || cell.inflow == null) return null;
+  return cell.inflow / 2;
+}
+function comboCell(label, cell, pool, threshold, largeThreshold) {
+  if (!cell || cell.share == null || !pool) return moneyCell(label, '—', '', null);
+  const inflow = comboHalfInflow(cell);
+  let mark = null;
+  if (inflow != null && threshold && inflow >= threshold) {
+    mark = largeThreshold && inflow > largeThreshold ? 'large' : 'burst';
+  }
+  return moneyCell(label, moneyWan(comboMoney(cell, pool)), inflow == null ? '—' : moneyFlow(inflow), { mark });
 }
 function comboMoney(cell, pool) {
   if (!cell || cell.share == null || !pool) return 0;
@@ -2582,7 +2588,7 @@ function renderMoneyList(data, boardId, metaId) {
     + (showUp ? '<th>孖寶上</th>' : '')
     + (showDown ? '<th>孖寶下</th>' : '')
     + '<th>合計</th>'
-    + (combos ? '<th>連贏%</th><th>位置Q%</th>' : '') + '</tr></thead><tbody>';
+    + (combos ? '<th>連贏</th><th>位置Q</th>' : '') + '</tr></thead><tbody>';
   rows.forEach((row) => {
     html += '<tr data-horse="' + row.horse + '"><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
       + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
@@ -2593,7 +2599,7 @@ function renderMoneyList(data, boardId, metaId) {
       + (showUp ? moneyCell('孖寶上', moneyWan(row.dbl_up && row.dbl_up.money), moneyFlow(row.dbl_up && row.dbl_up.inflow) + ' · ' + marketRankText(row), row.dbl_up) : '')
       + (showDown ? moneyCell('孖寶下', moneyWan(row.dbl_down && row.dbl_down.money), moneyFlow(row.dbl_down && row.dbl_down.inflow) + ' · ' + marketRankText(row), row.dbl_down) : '')
       + moneyCell('合計', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
-      + (combos ? comboCell('連贏', row.qin) + comboCell('位置Q', row.qpl) : '')
+      + (combos ? comboCell('連贏', row.qin, pools.QIN, data.threshold, data.large_threshold) + comboCell('位置Q', row.qpl, pools.QPL, data.threshold, data.large_threshold) : '')
       + '</tr>';
   });
   box.innerHTML = html + '</tbody></table>';

@@ -26,6 +26,19 @@ def test_combo_shares_sum_to_two():
     assert shares["1"] == 0.75 and "4" not in shares
 
 
+def test_half_share_money_matches_combo_split():
+    from cashflow.combo_inflow import combo_horse_money
+
+    odds = {"1_2": 4.0, "1_3": 8.0, "2_3": 8.0, "3_4": 999}
+    pool = 1_000_000.0
+    shares = combo_horse_shares(odds)
+    money = combo_horse_money(odds, pool)
+    half = {horse: share / 2 * pool for horse, share in shares.items()}
+    assert half == money
+    assert abs(sum(half.values()) - pool) < 1e-6
+    assert abs(sum(share * pool for share in shares.values()) - 2 * pool) < 1e-6
+
+
 def test_list_matches_burst_bucket():
     snaps = seal_tail(_series())
     out = build_money_list(snaps)
@@ -96,3 +109,45 @@ def test_money_list_shows_amounts_in_wan():
     out = subprocess.run([node, "-e", js + f"console.log(JSON.stringify([{cases}]))"],
                          capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == ["3.5", "+12.5", "-0.6", "0", "0", "0", "0", "—", "703"]
+
+
+def test_money_list_shows_combo_half_share_money():
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from cashflow.web import PAGE_HTML
+
+    assert "<th>連贏%</th>" not in PAGE_HTML
+    assert "全場合計 200%" not in PAGE_HTML
+    assert "連贏和位置Q 顯示半份估算金額" in PAGE_HTML
+    section = PAGE_HTML[PAGE_HTML.index("function moneyWan("):PAGE_HTML.index("async function loadMoneyList")]
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    js = section + """
+const pool = 1000000;
+const cell = {share: 0.75, change: 0.1, inflow: 200000, mark: 'large'};
+const html = comboCell('連贏', cell, pool, 40000, 160000);
+const missing = comboCell('位置Q', cell, null, 40000, 160000);
+const bar = comboMoney(cell, pool);
+console.log(JSON.stringify({html, missing, bar, full: cell.share * pool}));
+"""
+    stubs = """
+function moneyMark(mark) { return mark ? ' ' + mark : ''; }
+"""
+    out = subprocess.run([node, "-e", stubs + js], capture_output=True, text=True, check=True).stdout
+    data = json.loads(out)
+    assert data["bar"] == 375000
+    assert data["full"] == 750000
+    assert "37.5" in data["html"]
+    assert "75.0" not in data["html"]
+    assert "%" not in data["html"]
+    assert "+10" in data["html"]
+    assert "+20" not in data["html"]
+    assert "burst" in data["html"]
+    assert "large" not in data["html"]
+    assert "—" in data["missing"]
+    assert "37.5" not in data["missing"]
