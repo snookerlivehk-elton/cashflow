@@ -2,7 +2,12 @@
 
 Each 30-second candle is that horse's interval inflow as a relative percent of
 that pool's interval inflow. Pools stay separate: 獨贏, 位置, 孖寶上, 孖寶下.
-孖寶 is split by this race's win odds. 孖T is not used.
+A combined candle adds those horse amounts first, then divides by the combined
+pool inflow. It does not average the per-pool percents. Combined money is
+獨贏 + 位置 + this race 孖寶 split by win odds, plus 連贏 and 位置Q half shares
+when combo odds exist. 孖寶下 and 孖T are not included. Without combo odds the
+combined candle uses 獨贏, 位置 and this race 孖寶 only, and says 連贏 and 位置Q
+are missing. Those pool totals are not added to the denominator.
 
 Percent shows concentration only. Burst marks use the current absolute money
 thresholds. Formal burst scoring is unchanged.
@@ -28,7 +33,7 @@ from .models import ComboMoney, OddsSnapshot
 from .sampling import LATE_BUCKET_SEC, scene_post_time, snapshot_time
 from .seal import sealed_view
 
-CANDLE_VERSION = 5
+CANDLE_VERSION = 6
 BUCKET_SEC = LATE_BUCKET_SEC
 MIN_T30_FRAMES = 120
 SPARSE_MEDIAN_GAP_SEC = 15.0
@@ -41,7 +46,14 @@ HINT_ZH = (
     "正式突發仍按絕對金額，燭圖標記不進入突發流入指數。"
     "各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。"
     "連贏和位置Q 要有組合賠率才畫每匹馬燭，否則只顯示彩池總額。"
+    "綜合燭先把獨贏、位置、本場孖寶，以及有組合賠率時的連贏、位置Q 半份加總，再除以這些彩池的合計流入。"
+    "綜合百分比不是各彩池百分比的平均。孖寶下不併入綜合，孖T 也不使用。"
+    "沒有組合賠率時，綜合只含獨贏、位置和本場孖寶，並說明連贏、位置Q 缺少；這兩個彩池總額不計入分母。"
     "缺幀的格子標出，不補造高低。金額單位：萬。"
+)
+COMBO_MISSING_ZH = (
+    "此場沒有連贏、位置Q 組合賠率，綜合只含獨贏、位置和本場孖寶，缺少連贏、位置Q。"
+    "連贏、位置Q 彩池總額不計入綜合分母。"
 )
 DENSITY_572_ZH = "此賽日快照密度不足，不能當成接近現行輪詢的 30 秒陰陽燭。"
 DENSITY_GAP_ZH = "此場 T-30 到封盤的快照密度不足，缺幀的格子已標出，不補造高低。"
@@ -52,6 +64,7 @@ POOL_DBL_UP = "DBL_UP"
 POOL_DBL_DOWN = "DBL_DOWN"
 POOL_QIN = "QIN"
 POOL_QPL = "QPL"
+POOL_COMBINED = "COMBINED"
 
 POOL_LABELS_ZH = {
     POOL_WIN: "獨贏",
@@ -60,6 +73,7 @@ POOL_LABELS_ZH = {
     POOL_DBL_DOWN: "孖寶下",
     POOL_QIN: "連贏",
     POOL_QPL: "位置Q",
+    POOL_COMBINED: "綜合",
 }
 
 HORSE_POOLS = (POOL_WIN, POOL_PLA, POOL_DBL_UP, POOL_DBL_DOWN, POOL_QIN, POOL_QPL)
@@ -364,6 +378,180 @@ def _scene_has_combos(snaps: list[OddsSnapshot]) -> bool:
     return any(isinstance(snap.combo, ComboMoney) for snap in snaps)
 
 
+def _include_this_race_double(view: list[OddsSnapshot], last_race: bool) -> bool:
+    """This race's 孖寶 is in the combined candle when 孖寶上 itself can be drawn."""
+    if last_race and pool_dbl(view[-1]) is None:
+        return False
+    if pool_dbl(view[-1]) is None and all(pool_dbl(snap) is None for snap in view):
+        return False
+    return True
+
+
+def _combined_parts(*, include_dbl: bool, include_combo: bool) -> tuple[str, ...]:
+    parts = [POOL_WIN, POOL_PLA]
+    if include_dbl:
+        parts.append(POOL_DBL_UP)
+    if include_combo:
+        parts.extend((POOL_QIN, POOL_QPL))
+    return tuple(parts)
+
+
+def _combined_frame(
+    snap: OddsSnapshot,
+    parts: tuple[str, ...],
+) -> tuple[dict[str, float], float] | None:
+    """Sum estimated horse money and pool totals. None if a required part is missing."""
+    money: dict[str, float] = {}
+    total = 0.0
+    for pool in parts:
+        if pool in {POOL_QIN, POOL_QPL} and not _combo_frame_ready(snap, pool):
+            return None
+        pool_total = _pool_total(snap, pool, None)
+        if pool_total is None:
+            return None
+        total += pool_total
+        for horse, value in _horse_money(snap, pool, None).items():
+            money[horse] = money.get(horse, 0.0) + value
+    return money, total
+
+
+def _combined_short_percents(
+    snaps: list[OddsSnapshot],
+    indexes: list[int],
+    horse: str,
+    parts: tuple[str, ...],
+    *,
+    bucket_threshold: float,
+) -> list[float]:
+    out: list[float] = []
+    for a, b in zip(indexes, indexes[1:]):
+        first = _combined_frame(snaps[a], parts)
+        second = _combined_frame(snaps[b], parts)
+        if first is None or second is None:
+            continue
+        pool_inflow = second[1] - first[1]
+        if pool_inflow < bucket_threshold:
+            continue
+        horse_inflow = second[0].get(horse, 0.0) - first[0].get(horse, 0.0)
+        pct = _rel_pct(horse_inflow, pool_inflow)
+        if pct is not None:
+            out.append(pct)
+    return out
+
+
+def _build_combined_pool(
+    view: list[OddsSnapshot],
+    horses: list[str],
+    bucket_ends: list[float],
+    *,
+    start_epoch: float,
+    like: datetime,
+    post_dt: datetime,
+    include_dbl: bool,
+    include_combo: bool,
+) -> dict[str, Any]:
+    """Combined candle: sum money first, then divide. Do not average pool percents."""
+    parts = _combined_parts(include_dbl=include_dbl, include_combo=include_combo)
+    totals: list[dict[str, Any]] = []
+    horse_rows: dict[str, list[dict[str, Any]]] = {h: [] for h in horses}
+    prev_close: dict[str, float | None] = {h: None for h in horses}
+    prev_end = start_epoch
+    for end_epoch in bucket_ends:
+        t_label = _iso(end_epoch, like)
+        indexes, gap = _interval_frames(view, prev_end, end_epoch)
+        threshold = None
+        if indexes:
+            threshold = candle_threshold(view[indexes[-1]], post_dt=post_dt)
+        i0 = indexes[0] if indexes else None
+        i1 = indexes[-1] if indexes else None
+        t1 = view[i0] if i0 is not None else None
+        t2 = view[i1] if i1 is not None else None
+        first = _combined_frame(t1, parts) if t1 is not None else None
+        second = _combined_frame(t2, parts) if t2 is not None else None
+        pool_inflow = None
+        pool_total = None if second is None else second[1]
+        if first is not None and second is not None and i0 != i1:
+            pool_inflow = second[1] - first[1]
+        if t1 is not None and t2 is not None and i0 != i1 and (first is None or second is None):
+            gap = True
+        blank = pool_inflow is None or threshold is None or pool_inflow < threshold
+        totals.append(
+            {
+                "t": t_label,
+                "pool": _round_money(pool_total),
+                "inflow": _round_money(pool_inflow),
+                "threshold": None if threshold is None else _round_money(threshold),
+                "blank": bool(blank or gap),
+                "gap": bool(gap),
+            }
+        )
+        for horse in horses:
+            if gap or t1 is None or t2 is None or i0 == i1 or first is None or second is None:
+                horse_rows[horse].append(
+                    _empty_candle(t_label, gap=True, blank=True, threshold=threshold)
+                )
+                continue
+            horse_inflow = second[0].get(horse, 0.0) - first[0].get(horse, 0.0)
+            share = _share(second[0], horse, second[1])
+            if blank:
+                row = _empty_candle(t_label, gap=False, blank=True, threshold=threshold)
+                row["horse_inflow"] = _round_money(horse_inflow)
+                row["pool_inflow"] = _round_money(pool_inflow)
+                row["share"] = _round_pct(share)
+                horse_rows[horse].append(row)
+                continue
+            shorts = _combined_short_percents(
+                view,
+                indexes,
+                horse,
+                parts,
+                bucket_threshold=threshold or 0.0,
+            )
+            bucket_pct = _rel_pct(horse_inflow, pool_inflow or 0.0)
+            samples = list(shorts)
+            if bucket_pct is not None:
+                samples.append(bucket_pct)
+            if not samples:
+                horse_rows[horse].append(
+                    _empty_candle(t_label, gap=True, blank=True, threshold=threshold)
+                )
+                continue
+            close_pct = bucket_pct if bucket_pct is not None else (shorts[-1] if shorts else samples[-1])
+            open_pct = prev_close[horse] if prev_close[horse] is not None else close_pct
+            wick = [value for value in (open_pct, close_pct, *shorts) if value is not None]
+            prev_close[horse] = close_pct
+            horse_rows[horse].append(
+                {
+                    "t": t_label,
+                    "open": _round_pct(open_pct),
+                    "high": _round_pct(max(wick)),
+                    "low": _round_pct(min(wick)),
+                    "close": _round_pct(close_pct),
+                    "rel_pct": _round_pct(bucket_pct),
+                    "horse_inflow": _round_money(horse_inflow),
+                    "pool_inflow": _round_money(pool_inflow),
+                    "threshold": _round_money(threshold),
+                    "mark": _mark(horse_inflow, pool_inflow or 0.0, threshold or 0.0),
+                    "blank": False,
+                    "gap": False,
+                    "share": _round_pct(share),
+                }
+            )
+        prev_end = end_epoch
+    return {
+        "id": POOL_COMBINED,
+        "label_zh": POOL_LABELS_ZH[POOL_COMBINED],
+        "per_horse": True,
+        "split_by_win": include_dbl,
+        "includes_combo": include_combo,
+        "includes_dbl_down": False,
+        "missing_zh": "" if include_combo else COMBO_MISSING_ZH,
+        "parts": list(parts),
+        "pool_totals": totals,
+        "horses": horse_rows,
+    }
+
+
 def build_candle_board(
     snapshots: list[OddsSnapshot],
     *,
@@ -516,6 +704,17 @@ def build_candle_board(
             "pool_totals": totals,
             "horses": horse_rows,
         }
+
+    pools[POOL_COMBINED] = _build_combined_pool(
+        view,
+        horses,
+        bucket_ends,
+        start_epoch=start.timestamp(),
+        like=like,
+        post_dt=post_dt,
+        include_dbl=_include_this_race_double(view, last_race),
+        include_combo=has_combos,
+    )
 
     return {
         "candle_version": CANDLE_VERSION,

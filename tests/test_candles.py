@@ -372,6 +372,132 @@ def test_percent_above_100_comes_from_other_horses_negative_inflow():
     assert abs(total - burst["pool_inflow"]) < 1.0
 
 
+def _with_combos(snaps: list[OddsSnapshot]) -> list[OddsSnapshot]:
+    rows = []
+    qin = 800_000.0
+    qpl = 700_000.0
+    for snap in snaps:
+        qin += 4_000
+        qpl += 3_000
+        money = ComboMoney(
+            money={
+                "QIN": {"1": qin * 0.5, "2": qin * 0.3, "3": qin * 0.2},
+                "QPL": {"1": qpl * 0.5, "2": qpl * 0.3, "3": qpl * 0.2},
+            },
+            pools={"QIN": qin, "QPL": qpl},
+        )
+        pool = dict(snap.pool)
+        pool["QIN"] = qin
+        pool["QPL"] = qpl
+        rows.append(replace(snap, combo=money, pool=pool))
+    return rows
+
+
+def _drawn(series):
+    return [
+        row
+        for row in series
+        if not row["blank"] and not row["gap"] and row["rel_pct"] is not None
+    ]
+
+
+def test_combined_percent_sums_money_before_dividing():
+    snaps = _dense_series()
+    board = build_candle_board(snaps, previous_snaps=_previous_series(), last_scene=9)
+    combined = board["pools"]["COMBINED"]
+    assert combined["per_horse"] is True
+    assert combined["includes_combo"] is False
+    assert combined["includes_dbl_down"] is False
+    assert combined["parts"] == ["WIN", "PLA", "DBL_UP"]
+    assert "連贏" in combined["missing_zh"] and "位置Q" in combined["missing_zh"]
+    assert "TT" not in board["pools"]
+    row = _drawn(combined["horses"]["1"])[0]
+    win = next(item for item in board["pools"]["WIN"]["horses"]["1"] if item["t"] == row["t"])
+    pla = next(item for item in board["pools"]["PLA"]["horses"]["1"] if item["t"] == row["t"])
+    dbl = next(item for item in board["pools"]["DBL_UP"]["horses"]["1"] if item["t"] == row["t"])
+    horse_sum = win["horse_inflow"] + pla["horse_inflow"] + dbl["horse_inflow"]
+    pool_sum = win["pool_inflow"] + pla["pool_inflow"] + dbl["pool_inflow"]
+    assert abs(row["horse_inflow"] - horse_sum) < 0.05
+    assert abs(row["pool_inflow"] - pool_sum) < 0.05
+    assert abs(row["rel_pct"] - (row["horse_inflow"] / row["pool_inflow"])) < 1e-5
+    # 同一合成序列裡各池百分比可能剛好相同。改位置賠率後，平均不再等於先加總再相除。
+    skewed = []
+    for snap in snaps:
+        pla = dict(snap.pla)
+        pla["1"] = 1.4
+        skewed.append(replace(snap, pla=pla))
+    skewed_board = build_candle_board(skewed, previous_snaps=_previous_series(), last_scene=9)
+    skewed_row = _drawn(skewed_board["pools"]["COMBINED"]["horses"]["1"])[0]
+    skewed_parts = [
+        next(
+            item
+            for item in skewed_board["pools"][pool]["horses"]["1"]
+            if item["t"] == skewed_row["t"]
+        )
+        for pool in ("WIN", "PLA", "DBL_UP")
+    ]
+    average = sum(item["rel_pct"] for item in skewed_parts) / 3
+    assert abs(skewed_row["rel_pct"] - (skewed_row["horse_inflow"] / skewed_row["pool_inflow"])) < 1e-5
+    assert abs(skewed_row["rel_pct"] - average) > 1e-4
+    # 連贏、位置Q 總額在，但不能進入沒有組合賠率的綜合分母。
+    qin = next(item for item in board["pools"]["QIN"]["pool_totals"] if item["t"] == row["t"])
+    qpl = next(item for item in board["pools"]["QPL"]["pool_totals"] if item["t"] == row["t"])
+    assert qin["inflow"] and qpl["inflow"]
+    assert abs(row["pool_inflow"] - (pool_sum + qin["inflow"] + qpl["inflow"])) > 1
+
+
+def test_combined_includes_combo_half_shares_and_ignores_double_down():
+    current = _with_combos(_dense_series(scene=2))
+    previous = _previous_series()
+    board = build_candle_board(current, previous_snaps=previous, last_scene=9)
+    combined = board["pools"]["COMBINED"]
+    assert combined["includes_combo"] is True
+    assert combined["missing_zh"] == ""
+    assert combined["parts"] == ["WIN", "PLA", "DBL_UP", "QIN", "QPL"]
+    row = _drawn(combined["horses"]["1"])[0]
+    parts = []
+    for pool in combined["parts"]:
+        parts.append(next(item for item in board["pools"][pool]["horses"]["1"] if item["t"] == row["t"]))
+    horse_sum = sum(item["horse_inflow"] for item in parts)
+    pool_sum = sum(item["pool_inflow"] for item in parts)
+    assert abs(row["horse_inflow"] - horse_sum) < 0.08
+    assert abs(row["pool_inflow"] - pool_sum) < 0.08
+    assert abs(row["rel_pct"] - (row["horse_inflow"] / row["pool_inflow"])) < 1e-5
+    down = next(item for item in board["pools"]["DBL_DOWN"]["horses"]["1"] if item["t"] == row["t"])
+    assert down["horse_inflow"] is not None
+    assert abs(row["horse_inflow"] - (horse_sum + down["horse_inflow"])) > 1
+
+    shifted = []
+    for snap in previous:
+        pool = dict(snap.pool)
+        pool["DBL"] = float(pool.get("DBL") or 0) * 1.4 + len(shifted) * 8_000
+        shifted.append(replace(snap, pool=pool))
+    moved = build_candle_board(current, previous_snaps=shifted, last_scene=9)
+    moved_row = next(item for item in moved["pools"]["COMBINED"]["horses"]["1"] if item["t"] == row["t"])
+    assert moved_row["horse_inflow"] == row["horse_inflow"]
+    assert moved_row["pool_inflow"] == row["pool_inflow"]
+    moved_down = next(item for item in moved["pools"]["DBL_DOWN"]["horses"]["1"] if item["t"] == row["t"])
+    assert moved_down["pool_inflow"] != down["pool_inflow"]
+
+
+def test_combined_excludes_triplet_pool_total():
+    snaps = _dense_series()
+    tagged = []
+    for snap in snaps:
+        pool = dict(snap.pool)
+        pool["TT"] = 2_000_000.0 + len(tagged) * 50_000
+        tagged.append(replace(snap, pool=pool))
+    plain = build_candle_board(snaps, last_scene=9)
+    marked = build_candle_board(tagged, last_scene=9)
+    left = _drawn(plain["pools"]["COMBINED"]["horses"]["1"])[0]
+    right = next(
+        item for item in marked["pools"]["COMBINED"]["horses"]["1"] if item["t"] == left["t"]
+    )
+    assert right["horse_inflow"] == left["horse_inflow"]
+    assert right["pool_inflow"] == left["pool_inflow"]
+    assert "TT" not in marked["pools"]["COMBINED"]["parts"]
+
+
 def test_history_page_has_candle_tab():
     hist = PAGE_HTML[PAGE_HTML.find('id="view-history"') : PAGE_HTML.find('id="view-stats"')]
     assert "資金陰陽燭" in hist
@@ -395,6 +521,11 @@ def test_history_page_has_candle_tab():
     assert "strokeRect" in PAGE_HTML
     assert "histCandleScroll" in PAGE_HTML
     assert "左右滑動看完整時間" in hist
+    assert "綜合" in hist
+    assert "不是把各彩池百分比平均" in hist
+    assert "缺少連贏、位置Q" in hist
+    assert "COMBINED" in PAGE_HTML
+    assert "missing_zh" in PAGE_HTML
     assert "boxesOverlap" in PAGE_HTML
     assert "botStart" in PAGE_HTML
     live = PAGE_HTML[PAGE_HTML.find('id="view-live"') : PAGE_HTML.find('id="view-history"')]
@@ -423,4 +554,4 @@ def test_official_scoring_constants_unchanged():
     assert candle_threshold(late, post_dt=parse_fetched_at(POST)) == 60_000.0
     sealish = _snap(1, win_pool=2_000_000, dbl=800_000, lifecycle="AT_POST")
     assert candle_threshold(sealish, post_dt=parse_fetched_at(POST)) == 675_000.0
-    assert CANDLE_VERSION == 5
+    assert CANDLE_VERSION == 6
