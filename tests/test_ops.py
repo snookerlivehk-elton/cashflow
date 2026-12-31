@@ -65,6 +65,14 @@ def test_scan_snapshot_gaps_and_history(tmp_path):
     assert scene["has_checkpoints"] is True
     assert scene["snapshot_count"] == 2
 
+    def boom(*_args, **_kwargs):
+        raise AssertionError("history must not scan every snapshot")
+
+    store.iter_all = boom  # type: ignore[method-assign]
+    again = history_days_payload(store, keep_race_days=15)
+    assert again["date_ids"] == [571]
+    assert again["days"][0]["scenes"][0]["snapshot_count"] == 2
+
 
 def test_ops_off_day_follows_meeting_active_not_running_status(tmp_path):
     store = JsonlSnapshotStore(tmp_path / "s.jsonl")
