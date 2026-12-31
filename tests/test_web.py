@@ -109,8 +109,13 @@ def test_http_endpoints(tmp_path):
         assert "節點重播" in html
         assert "histIntervalRail" in html
         assert "開始賠率" in html
-        assert "30'" in html
-        assert "0'" in html
+        assert "封盤前 30 分鐘" in html
+        assert "最新快照前 " in html
+        assert "function checkpointButtonLabel(" in html
+        assert "data-label=\"'\n      + f.label" in html or "data-label=\"' + f.label" in html
+        assert "「T-30 後」" in html
+        assert "T-30 至 T-5 每 30 秒" in html
+        assert "到 T-30 仍未達到" in html
         assert "foldHelpText" in html
         assert "help-q" in html
         assert "histNodeReplayScrub" not in html

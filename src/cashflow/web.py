@@ -339,8 +339,12 @@ PAGE_HTML = """<!DOCTYPE html>
   .cp-tabs button {
     background: var(--panel); color: var(--muted); border: 1px solid var(--line);
     font: inherit; font-weight: 500; padding: 0.32rem 0.5rem; font-size: 0.78rem;
-    border-radius: 6px; cursor: pointer;
+    border-radius: 6px; cursor: pointer; line-height: 1.25; text-align: center;
   }
+  .cp-tabs button .cp-tab-time {
+    display: block; font-size: 0.68rem; font-weight: 500; opacity: 0.82;
+  }
+  #nodeReplayLabel, #histNodeReplayLabel { display: block; width: 100%; }
   .cp-tabs button.active {
     background: var(--accent); color: #04140c; border-color: transparent; font-weight: 700;
   }
@@ -640,9 +644,9 @@ PAGE_HTML = """<!DOCTYPE html>
     position: relative; margin: 0.15rem 0 0.7rem; padding: 0 0.15rem 0.15rem;
     overflow-x: auto; -webkit-overflow-scrolling: touch;
   }
-  .interval-rail-inner { position: relative; width: 100%; min-width: 0; height: 3.35rem; }
+  .interval-rail-inner { position: relative; width: 100%; min-width: 62rem; height: 4.55rem; }
   .interval-rail-track {
-    position: absolute; left: 1.15rem; right: 1.15rem; top: 1.85rem;
+    position: absolute; left: 1.15rem; right: 1.15rem; top: 2.85rem;
     height: 6px; border-radius: 999px; background: #3a4552;
   }
   .interval-rail-fill {
@@ -651,12 +655,12 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .interval-node {
     position: absolute; top: 0; transform: translateX(-50%);
-    width: 3.4rem; padding: 0; border: 0; background: transparent;
+    width: 4.6rem; padding: 0; border: 0; background: transparent;
     color: var(--muted); cursor: pointer; font: inherit;
   }
   .interval-node .interval-node-label {
-    display: block; font-size: 0.68rem; line-height: 1.15; min-height: 1.45rem;
-    white-space: nowrap;
+    display: block; font-size: 0.62rem; line-height: 1.15; min-height: 2.35rem;
+    white-space: normal;
   }
   .interval-node.start .interval-node-label { font-size: 0.62rem; white-space: normal; }
   .interval-node .interval-node-dot {
@@ -745,10 +749,10 @@ PAGE_HTML = """<!DOCTYPE html>
     .section-tabs.more-open .section-more-menu button[data-more-item="1"] { display: inline-flex; }
   }
   @media (max-width: 420px) {
-    .interval-rail-inner { height: 3.55rem; }
-    .interval-node { width: 2.15rem; }
-    .interval-node.start { width: 2.7rem; }
-    .interval-node .interval-node-label { font-size: 0.58rem; }
+    .interval-rail-inner { height: 4.75rem; min-width: 58rem; }
+    .interval-node { width: 4.2rem; }
+    .interval-node.start { width: 3.4rem; }
+    .interval-node .interval-node-label { font-size: 0.56rem; }
     .interval-node.start .interval-node-label { font-size: 0.52rem; }
     .ver-card { padding: 0.7rem 0.75rem; }
     .stats-overview-rows { padding: 0.32rem; gap: 0.28rem; }
@@ -771,7 +775,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">最近一次有變動的間隔的全彩池流入排名。獨贏側是獨贏加孖寶，有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。節點回放仍從 T-30 到封盤</p>
+      <p class="sub">最近一次有變動的間隔的全彩池流入排名。獨贏側是獨贏加孖寶，有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。節點回放封盤前從最新快照前 30 分鐘到封盤，封盤後從封盤前 30 分鐘到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -839,7 +843,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="rankCurvePanel" data-section-tab="rankcurve" hidden>
       <h2>區間排名曲線</h2>
-      <p class="hint help">顯示各馬在檢查點節點上的<strong>區間名次</strong>。時間窗覆蓋 T-30…T-1／封盤各區間。規則：橫軸是節點，縱軸是該區間名次且第 1 名在頂；點上金額是該區間合計，單位萬，用來分辨名次跳動是否只是很少錢。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。節點重播可回看某一節點的區間排名。</p>
+      <p class="hint help">顯示各馬在檢查點節點上的<strong>區間名次</strong>。時間窗封盤前是最新快照前 30 分鐘至目前，封盤後是封盤前 30 分鐘至<strong>封盤</strong>。規則：橫軸是節點，縱軸是該區間名次且第 1 名在頂；點上金額是該區間合計，單位萬，用來分辨名次跳動是否只是很少錢。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。節點重播可回看某一節點的區間排名。</p>
       <div class="curve-tools">
         <label class="inline"><input type="checkbox" id="nodeReplayMode"/> 節點重播</label>
         <label class="inline">節點
@@ -854,14 +858,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="checkpointPanel" data-section-tab="checkpoint" hidden>
       <h2>檢查點區間資金／排名</h2>
-      <p class="hint help">顯示所選檢查點<strong>該區間</strong>的每馬全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）、獨贏側、ΔPLA（T-30…T-1／封盤）。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。時間窗是上一節點到該節點；T-30 從晚窗起點起算，預設約開跑前 45 分鐘。封盤前，T-N 表示距最新快照 N 分鐘，會隨時間移動；封盤後固定為封盤前 N 分鐘。排名規則：只按該區間<strong>全彩池流入</strong>由大到小，列出全場有可用賠率的馬。累計金額只作參考，不是排序依據。金額單位：萬。</p>
+      <p class="hint help">顯示所選檢查點<strong>該區間</strong>的每馬全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）、獨贏側、ΔPLA。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。時間窗是上一節點到該節點；最新快照前 30 分鐘從晚窗起點起算，預設約開跑前 45 分鐘。封盤前，按鈕寫最新快照前 N 分鐘，會隨最新快照移動；封盤後固定為封盤前 N 分鐘。排名規則：只按該區間<strong>全彩池流入</strong>由大到小，列出全場有可用賠率的馬。累計金額只作參考，不是排序依據。金額單位：萬。</p>
       <div class="cp-tabs" id="cpTabs"></div>
       <div class="cp-meta" id="cpMeta"></div>
       <div id="cpBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="cumRefPanel" data-section-tab="cum" hidden>
       <h2>累計資金參考</h2>
-      <p class="hint help">顯示由晚窗起點累積到所選檢查點的累計全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）。獨贏側是獨贏加孖寶。只作參考，不是臨場主排名。時間窗是晚窗起點到所選節點（T-30…T-1／封盤）；尚未封盤時錨點是目前最後一幀。排名規則：按累計合計由大到小，列出全場有可用賠率的馬。</p>
+      <p class="hint help">顯示由晚窗起點累積到所選檢查點的累計全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）。獨贏側是獨贏加孖寶。只作參考，不是臨場主排名。時間窗是晚窗起點到所選節點。封盤前按鈕寫最新快照前 N 分鐘，封盤後寫封盤前 N 分鐘；尚未封盤時錨點是目前最後一幀。排名規則：按累計合計由大到小，列出全場有可用賠率的馬。</p>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
       <div id="cumCpBoard"></div>
@@ -968,7 +972,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histRankCurvePanel" data-section-tab="rankcurve" hidden>
       <h2>歷史區間排名曲線</h2>
-      <p class="hint">點時間軸節點可回看該區間。節點是開始賠率、30'、15'、10'、5'、4'、3'、2'、1'、0'。橫軸同樣是這些節點，縱軸是該區間名次，第 1 名在頂。金額是該區間合計，單位萬。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。沒有紀錄的節點不補。</p>
+      <p class="hint">點時間軸節點可回看該區間。節點是開始賠率、封盤前 30 分鐘、封盤前 15 分鐘、封盤前 10 分鐘、封盤前 5 分鐘、封盤前 4 分鐘、封盤前 3 分鐘、封盤前 2 分鐘、封盤前 1 分鐘、封盤。橫軸同樣是這些節點，縱軸是該區間名次，第 1 名在頂。金額是該區間合計，單位萬。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。沒有紀錄的節點不補。</p>
       <div class="interval-rail" id="histIntervalRail" role="tablist" aria-label="歷史區間節點"></div>
       <p class="hint" id="histNodeReplayLabel"></p>
       <div class="rank-picks" id="histRankCurvePicks" aria-label="歷史曲線顯示馬匹"></div>
@@ -1002,7 +1006,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCheckpointPanel" data-section-tab="checkpoint" hidden>
       <h2>歷史檢查點區間資金／排名</h2>
-      <p class="hint">T-N 表示封盤前 N 分鐘。每個分頁顯示該區間的排名與全彩池流入，不是累計金額排名。獨贏側是獨贏加孖寶。累計只作參考。金額單位：萬。</p>
+      <p class="hint">按鈕寫封盤前 N 分鐘。每個分頁顯示該區間的排名與全彩池流入，不是累計金額排名。獨贏側是獨贏加孖寶。累計只作參考。金額單位：萬。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -3349,47 +3353,97 @@ async function loadAnomalies(seq, scene) {
   }
 }
 
+function checkpointUsesSealAxis(board, history) {
+  if (history) return true;
+  return !!(board && (board.sealed || board.anchor === 'sealed'));
+}
+
+function checkpointMinutes(label) {
+  if (!label || String(label).indexOf('T-') !== 0) return null;
+  const minutes = Number(String(label).slice(2));
+  return Number.isFinite(minutes) ? minutes : null;
+}
+
 function checkpointTimingZh(board) {
   if (!board) return '';
-  if (board.sealed || board.anchor === 'sealed') return 'T-N＝封盤前 N 分鐘';
-  if (board.anchor === 'provided') return 'T-N＝指定時間前 N 分鐘';
-  return 'T-N＝距最新快照 N 分鐘（未固定）';
+  if (board.sealed || board.anchor === 'sealed') return '按鈕＝封盤前 N 分鐘';
+  if (board.anchor === 'provided') return '按鈕＝指定時間前 N 分鐘';
+  return '按鈕＝最新快照前 N 分鐘（未固定）';
 }
 
 function labelZh(label) {
   return label === 'SEALED' ? '封盤' : label;
 }
 
+function checkpointButtonLabel(label, board, history) {
+  if (label === 'SEALED') return '封盤';
+  const minutes = checkpointMinutes(label);
+  if (minutes == null) return labelZh(label);
+  return (checkpointUsesSealAxis(board, history) ? '封盤前 ' : '最新快照前 ')
+    + minutes + ' 分鐘';
+}
+
+function checkpointClockZh(frame) {
+  const when = checkpointSampleTime(frame);
+  return when ? shortTime(when) : '';
+}
+
+function checkpointButtonHtml(frame, board, history) {
+  const name = checkpointButtonLabel(frame.label, board, history);
+  const clock = checkpointClockZh(frame);
+  return name + (clock ? ('<span class="cp-tab-time">' + clock + '</span>') : '');
+}
+
+function checkpointPeriodZh(frame, board, history) {
+  const name = checkpointButtonLabel(frame.label, board, history);
+  const clock = checkpointClockZh(frame);
+  const fromLabel = frame && frame.interval_from;
+  const fromName = (!fromLabel || fromLabel === 'late_window_start')
+    ? (history ? '開始賠率' : '晚窗起點')
+    : checkpointButtonLabel(fromLabel, board, history);
+  return name + (clock ? (' · ' + clock) : '')
+    + ' · 區間 ' + fromName + ' → ' + name;
+}
+
 const HIST_TIMELINE_NODES = [
   { key: 'start', label: '開始賠率', minutes: null },
-  { key: 'T-30', label: "30'", minutes: 30 },
-  { key: 'T-15', label: "15'", minutes: 15 },
-  { key: 'T-10', label: "10'", minutes: 10 },
-  { key: 'T-5', label: "5'", minutes: 5 },
-  { key: 'T-4', label: "4'", minutes: 4 },
-  { key: 'T-3', label: "3'", minutes: 3 },
-  { key: 'T-2', label: "2'", minutes: 2 },
-  { key: 'T-1', label: "1'", minutes: 1 },
-  { key: 'SEALED', label: "0'", minutes: 0 },
+  { key: 'T-30', label: '封盤前 30 分鐘', minutes: 30 },
+  { key: 'T-15', label: '封盤前 15 分鐘', minutes: 15 },
+  { key: 'T-10', label: '封盤前 10 分鐘', minutes: 10 },
+  { key: 'T-5', label: '封盤前 5 分鐘', minutes: 5 },
+  { key: 'T-4', label: '封盤前 4 分鐘', minutes: 4 },
+  { key: 'T-3', label: '封盤前 3 分鐘', minutes: 3 },
+  { key: 'T-2', label: '封盤前 2 分鐘', minutes: 2 },
+  { key: 'T-1', label: '封盤前 1 分鐘', minutes: 1 },
+  { key: 'SEALED', label: '封盤', minutes: 0 },
 ];
 
 function histAxisZh(label) {
   if (label === 'late_window_start' || label === 'start') return '開始賠率';
-  if (label === 'SEALED') return "0'";
-  if (label && String(label).indexOf('T-') === 0) return String(label).slice(2) + "'";
+  if (label === 'SEALED') return '封盤';
+  const minutes = checkpointMinutes(label);
+  if (minutes != null) return '封盤前 ' + minutes + ' 分鐘';
   return labelZh(label);
 }
 
-function intervalFromZh(frame) {
+function intervalFromZh(frame, board, history) {
   const from = frame && frame.interval_from;
   if (!from || from === 'late_window_start') return '晚窗起點';
-  return labelZh(from);
+  return checkpointButtonLabel(from, board, history);
 }
 
 function histIntervalFromZh(frame) {
   const from = frame && frame.interval_from;
   if (!from || from === 'late_window_start') return '開始賠率';
   return histAxisZh(from);
+}
+
+function rankCurveAxisZh(label, board, history) {
+  if (label === 'late_window_start' || label === 'start') return '開始';
+  if (label === 'SEALED') return '封盤';
+  const minutes = checkpointMinutes(label);
+  if (minutes == null) return labelZh(label);
+  return (checkpointUsesSealAxis(board, history) ? '封' : '前') + minutes + '分';
 }
 
 function histHasStartOdds(board) {
@@ -3412,15 +3466,6 @@ function histStartOddsRows(board) {
       if (a.odds !== b.odds) return a.odds - b.odds;
       return Number(a.horse) - Number(b.horse);
     });
-}
-
-function histTimelineMinutes(board, node) {
-  if (node.key !== 'start') return node.minutes;
-  if (!board || !board.post_time || !board.late_window_start) return 32;
-  const post = Date.parse(board.post_time);
-  const start = Date.parse(board.late_window_start);
-  if (!Number.isFinite(post) || !Number.isFinite(start)) return 32;
-  return Math.max(30, (post - start) / 60000);
 }
 
 function availableHistTimelineNodes(board) {
@@ -3458,15 +3503,8 @@ function renderHistIntervalRail(board, selectedKey) {
     rail.innerHTML = '';
     return;
   }
-  const minutes = nodes.map((node) => histTimelineMinutes(board, node));
-  const maxM = Math.max.apply(null, minutes);
-  const minM = Math.min.apply(null, minutes);
-  const span = Math.max(1, maxM - minM);
-  const even = window.innerWidth <= 720;
   const selectedIdx = Math.max(0, nodes.findIndex((node) => node.key === selectedKey));
-  const fracAt = (i) => even
-    ? (nodes.length === 1 ? 0 : i / (nodes.length - 1))
-    : ((maxM - minutes[i]) / span);
+  const fracAt = (i) => (nodes.length === 1 ? 0 : i / (nodes.length - 1));
   const fillPct = fracAt(selectedIdx) * 100;
   let html = '<div class="interval-rail-inner"><div class="interval-rail-track">'
     + '<div class="interval-rail-fill" style="width:' + fillPct + '%"></div></div>';
@@ -3690,9 +3728,11 @@ function drawRankCurve(canvasId, legendId, board, selectedIndex, visibleHorses) 
   ctx.font = '11px sans-serif';
   ctx.fillText('1', 18, pad.t + 4);
   ctx.fillText(String(maxRank), 12, H - pad.b);
-  const axisZh = canvasId === 'histRankCurveCanvas' ? histAxisZh : labelZh;
+  const historyAxis = canvasId === 'histRankCurveCanvas';
   pts.forEach((p, i) => {
-    ctx.fillText(axisZh(p.label), xAt(i) - 12, H - 8);
+    const axisText = rankCurveAxisZh(p.label, board, historyAxis);
+    const tw = ctx.measureText(axisText).width;
+    ctx.fillText(axisText, xAt(i) - tw / 2, H - 8);
   });
   horses.forEach((h) => {
     const color = horseCurveColor(h);
@@ -3806,8 +3846,7 @@ function applyNodeReplay(history) {
   renderRankCurvePicks(false, frame);
   drawRankCurve(canvasId, legendId, board, idx, visible);
   if ($(labelId)) {
-    $(labelId).textContent = labelZh(frame.label) + ' · 區間 ' + intervalFromZh(frame)
-      + ' → ' + labelZh(frame.label);
+    $(labelId).textContent = checkpointPeriodZh(frame, board, false);
   }
   if ($(boardId)) {
     $(boardId).innerHTML = renderIntervalTable(frame.leaderboard || [], null, histFinish(boardId));
@@ -3854,9 +3893,7 @@ function applyHistNodeReplay(board) {
   renderRankCurvePicks(true, frame);
   drawRankCurve('histRankCurveCanvas', 'histRankCurveLegend', board, idx, visible);
   if ($('histNodeReplayLabel')) {
-    $('histNodeReplayLabel').textContent = histAxisZh(frame.label)
-      + ' · 區間 ' + histIntervalFromZh(frame)
-      + ' → ' + histAxisZh(frame.label);
+    $('histNodeReplayLabel').textContent = checkpointPeriodZh(frame, board, true);
   }
   if ($('histNodeReplayBoard')) {
     $('histNodeReplayBoard').innerHTML = renderIntervalTable(frame.leaderboard || [], null, histFinish('histNodeReplayBoard'));
@@ -3970,6 +4007,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
   const tabs = $(tabsId);
   const meta = $(metaId);
   const box = $(boardId);
+  const history = String(tabsId || '').indexOf('hist') === 0;
   if (!board || !board.frames || !board.frames.length) {
     tabs.innerHTML = '';
     meta.textContent = '';
@@ -3978,9 +4016,8 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
   }
   tabs.innerHTML = board.frames.map((f) => {
     const active = f.label === selectedLabel ? ' active' : '';
-    const labelText = labelZh(f.label);
     return '<button type="button" class="' + active.trim() + '" data-label="'
-      + f.label + '">' + labelText + '</button>';
+      + f.label + '">' + checkpointButtonHtml(f, board, history) + '</button>';
   }).join('');
   const frame = board.frames.find((f) => f.label === selectedLabel) || board.frames[board.frames.length - 1];
   const off = frame.offset_sec != null
@@ -3988,7 +4025,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     : '';
   meta.textContent = [
     checkpointTimingZh(board),
-    '區間 ' + intervalFromZh(frame) + ' → ' + labelZh(frame.label),
+    checkpointPeriodZh(frame, board, history),
     '實際時間 ' + shortTime(checkpointSampleTime(frame)),
     off,
     staleSampleZh(frame),
@@ -4004,6 +4041,7 @@ function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLab
   const tabs = $(tabsId);
   const meta = $(metaId);
   const box = $(boardId);
+  const history = String(tabsId || '').indexOf('hist') === 0;
   if (!tabs || !meta || !box) return;
   if (!board || !board.frames || !board.frames.length) {
     tabs.innerHTML = '';
@@ -4014,10 +4052,13 @@ function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLab
   tabs.innerHTML = board.frames.map((f) => {
     const active = f.label === selectedLabel ? ' active' : '';
     return '<button type="button" class="' + active.trim() + '" data-label="'
-      + f.label + '">' + labelZh(f.label) + '</button>';
+      + f.label + '">' + checkpointButtonHtml(f, board, history) + '</button>';
   }).join('');
   const frame = board.frames.find((f) => f.label === selectedLabel) || board.frames[board.frames.length - 1];
-  meta.textContent = '累計參考 · 金額單位：萬 · ' + checkpointTimingZh(board) + ' · ' + labelZh(frame.label) + ' · 累計ΔP ' + moneyWan(frame.cum_delta_pool);
+  meta.textContent = '累計參考 · 金額單位：萬 · ' + checkpointTimingZh(board) + ' · '
+    + checkpointButtonLabel(frame.label, board, history)
+    + (checkpointClockZh(frame) ? (' · ' + checkpointClockZh(frame)) : '')
+    + ' · 累計ΔP ' + moneyWan(frame.cum_delta_pool);
   const rows = frame.cumulative_leaderboard || [];
   if (!rows.length) {
     box.innerHTML = '<p class="empty">尚無累計參考</p>';
