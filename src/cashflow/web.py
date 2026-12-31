@@ -282,6 +282,9 @@ PAGE_HTML = """<!DOCTYPE html>
     display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px;
     margin-right: 0.3rem; vertical-align: -0.05rem;
   }
+  .legend i.hollow {
+    background: transparent !important; border: 1.5px solid #3d9a6a; box-sizing: border-box;
+  }
   .rank-picks {
     display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;
     margin: 0.15rem 0 0.55rem;
@@ -936,7 +939,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
-      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。普通流入燭身同一顏色，升跌看收市相對開市。圖上有時間刻度，點一格可看該格時間、開高低收和流入。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
+      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
       <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
       <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
       <p class="candle-banner" id="histCandleBanner" hidden></p>
@@ -2919,10 +2922,6 @@ function drawHistCandles() {
       ctx.lineWidth = row.mark === 'burst' || row.mark === 'large' ? 2 : 1.4;
       const high = row.high == null ? Math.max(row.open, row.close) : row.high;
       const low = row.low == null ? Math.min(row.open, row.close) : row.low;
-      ctx.beginPath();
-      ctx.moveTo(x, yAt(high));
-      ctx.lineTo(x, yAt(low));
-      ctx.stroke();
       const topVal = Math.max(row.open, row.close);
       const botVal = Math.min(row.open, row.close);
       const top = yAt(topVal);
@@ -2930,7 +2929,24 @@ function drawHistCandles() {
       const rawH = Math.max(0, bot - top);
       const differs = Math.abs(row.close - row.open) > 0.004;
       const h = differs ? Math.max(4, rawH) : Math.max(2, rawH);
-      ctx.fillRect(x - bodyW / 2, top - (h - rawH) / 2, bodyW, h);
+      const bodyTop = top - (h - rawH) / 2;
+      const bodyBot = bodyTop + h;
+      ctx.beginPath();
+      ctx.moveTo(x, yAt(high));
+      ctx.lineTo(x, bodyTop);
+      ctx.moveTo(x, bodyBot);
+      ctx.lineTo(x, yAt(low));
+      ctx.stroke();
+      if (!differs) {
+        ctx.beginPath();
+        ctx.moveTo(x - bodyW / 2, bodyTop);
+        ctx.lineTo(x + bodyW / 2, bodyTop);
+        ctx.stroke();
+      } else if (row.close > row.open) {
+        ctx.strokeRect(x - bodyW / 2, bodyTop, bodyW, h);
+      } else {
+        ctx.fillRect(x - bodyW / 2, bodyTop, bodyW, h);
+      }
       const closeOut = row.close > yMax + 1e-9 || row.close < yMin - 1e-9;
       if (closeOut || row.mark === 'burst' || row.mark === 'large') {
         ctx.fillStyle = '#e8eef4';
@@ -2959,7 +2975,8 @@ function drawHistCandles() {
   });
   if (legend) {
     legend.innerHTML = perHorse
-      ? '<span><i style="background:#3d9a6a"></i>普通流入</span>'
+      ? '<span><i class="hollow"></i>空心：收市高於開市</span>'
+        + '<span><i style="background:#3d9a6a"></i>實心：收市低於開市</span>'
         + '<span><i style="background:#e08a3c"></i>突發</span>'
         + '<span><i style="background:#f0c14b"></i>大額</span>'
         + '<span><i style="background:#5b8def"></i>持份參考</span>'
