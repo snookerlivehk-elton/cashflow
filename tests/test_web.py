@@ -474,7 +474,14 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "function histLoadCurrent(" in PAGE_HTML
     assert "histSceneSeq" in PAGE_HTML
     assert "histLoadCurrent(seq, dateId, scene)" in PAGE_HTML
-    assert "觀察指引，不是保證命中" in PAGE_HTML
+    assert "觀察指引，不是保證命中" not in PAGE_HTML
+    assert 'id="liveGuide"' not in PAGE_HTML
+    assert "function renderLiveGuide(" not in PAGE_HTML
+    overview_js = PAGE_HTML[
+        PAGE_HTML.find("function renderLiveOverview()") : PAGE_HTML.find("function render(data)")
+    ]
+    assert "title: '綜合指數'" in overview_js
+    assert "title: '區間資金指數'" in overview_js
     assert "查看最近已存賽日" in PAGE_HTML
     assert 'id="histMoneyListPanel"' in PAGE_HTML
     assert "金額由彩池和賠率估算，不是官方單馬投注額。" in PAGE_HTML

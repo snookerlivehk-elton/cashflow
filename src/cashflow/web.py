@@ -430,12 +430,6 @@ PAGE_HTML = """<!DOCTYPE html>
     font-size: 0.82rem; color: var(--muted);
   }
   .pool-strip strong { color: var(--text); font-variant-numeric: tabular-nums; }
-  .guide-box {
-    border: 1px solid var(--line); border-radius: 8px; padding: 0.65rem 0.8rem;
-    margin: 0 0 0.75rem; background: rgba(15, 20, 25, 0.35);
-  }
-  .guide-box p { margin: 0.2rem 0; font-size: 0.86rem; line-height: 1.45; }
-  .guide-box .guide-note { color: var(--warn); font-size: 0.78rem; }
   .move-list { display: flex; flex-direction: column; gap: 0.3rem; margin: 0.4rem 0 0.8rem; }
   .move-list button {
     text-align: left; background: transparent; border: 1px solid var(--line); color: var(--text);
@@ -781,8 +775,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <nav class="section-tabs" id="liveSectionTabs" aria-label="臨場分頁"></nav>
     <section class="panel" id="liveOverviewPanel" data-section-tab="overview">
       <h2>總覽</h2>
-      <p class="hint">各指數目前靠前的馬和數字。完整排名留在該指數分頁。點指數名稱可打開該分頁。上方四行是觀察指引，不是保證命中。</p>
-      <div class="guide-box" id="liveGuide"><p class="empty">載入觀察指引…</p></div>
+      <p class="hint">各指數目前靠前的馬和數字。完整排名留在該指數分頁。點指數名稱可打開該分頁。</p>
       <div class="cp-meta" id="liveOverviewMeta"></div>
       <p class="live-overview-legend" id="liveOverviewLegend">馬號由熱到冷：<span><i class="heat-hot"></i>熱 ≤5</span><span><i class="heat-mid"></i>中 ≤12</span><span><i class="heat-cold"></i>冷</span></p>
       <div id="liveOverview"><p class="empty">載入中…</p></div>
@@ -1177,7 +1170,6 @@ const state = {
   histCandlePick: null,
   histDaysLoaded: false,
   liveMoneyList: null,
-  guideReturns: null,
   histReturnsPool: 'WIN',
   histReturnsFrom: '',
   histReturnsTo: '',
@@ -2192,7 +2184,6 @@ function clearLiveSceneView() {
   if ($('liveOverview')) $('liveOverview').innerHTML = '<p class="empty">載入中…</p>';
   if ($('liveOverviewMeta')) $('liveOverviewMeta').textContent = '';
   if ($('livePoolStrip')) $('livePoolStrip').innerHTML = '';
-  if ($('liveGuide')) $('liveGuide').innerHTML = '<p class="empty">載入觀察指引…</p>';
   if ($('liveMoveList')) $('liveMoveList').innerHTML = '<p class="empty">載入中…</p>';
   state.liveMoneyList = null;
   state.cpLabel = null;
@@ -4076,7 +4067,6 @@ async function load(live, opts) {
       await loadCurve(seq, scene);
       await loadCheckpoints(seq, scene);
       await loadConsensus(seq, scene);
-      await loadGuideReturns();
       renderLiveOverview();
       state.secondaryAt = Date.now();
     } else {
@@ -4212,76 +4202,6 @@ function liveCumulativeRows() {
   return (frame && frame.cumulative_leaderboard) || [];
 }
 
-function horseListZh(rows, limit) {
-  return (rows || []).slice(0, limit || 3).map((row) => row.horse + '號').join('、') || '尚無';
-}
-function oddsMoveZh(row) {
-  const move = oddsMove(row && row.odds_t1, row && row.odds_t2);
-  return move.zh;
-}
-function shortenScoreOf(horse) {
-  const boards = state.liveIndexBoards || {};
-  const rows = (boards.shorten && boards.shorten.leaderboard) || [];
-  const hit = rows.find((row) => String(row.horse) === String(horse));
-  return hit || null;
-}
-function renderLiveGuide() {
-  const box = $('liveGuide');
-  if (!box) return;
-  const moneyRows = ((state.liveMoneyList && state.liveMoneyList.rows) || []).slice()
-    .sort((a, b) => Number(b.total && b.total.inflow || 0) - Number(a.total && a.total.inflow || 0));
-  const topMoney = moneyRows.slice(0, 3);
-  const marks = topMoney.map((row) => {
-    const mark = row.total && row.total.mark;
-    if (mark === 'large') return row.horse + '號大額';
-    if (mark === 'burst') return row.horse + '號突發';
-    return '';
-  }).filter(Boolean);
-  const oddsBits = topMoney.map((row) => {
-    const boardRow = ((state.liveBoard && state.liveBoard.leaderboard) || [])
-      .find((item) => String(item.horse) === String(row.horse));
-    const move = boardRow ? oddsMoveZh(boardRow) : '—';
-    const plaFollow = boardRow && boardRow.delta_pla > 0 ? '位置有跟上' : '位置未跟上';
-    return row.horse + '號' + move + '，' + plaFollow;
-  });
-  const consensus = (state.liveConsensus && state.liveConsensus.horses) || [];
-  const market = ((state.liveConsensus && state.liveConsensus.overlap && state.liveConsensus.overlap.market) || []);
-  const consTop = consensus[0] ? String(consensus[0].horse) : '';
-  const marketTop = market[0] ? String(market[0]) : '';
-  let compare = '尚無綜合指數或市場熱門對照。';
-  if (consTop && marketTop) {
-    if (consTop === marketTop) {
-      compare = '綜合指數頭馬 ' + consTop + '號與市場熱門頭馬重疊。';
-    } else {
-      const ranks = (consensus[0] && consensus[0].ranks) || {};
-      const gapHorse = ((state.liveIndexBoards && state.liveIndexBoards.gap_widen && state.liveIndexBoards.gap_widen.leaderboard) || [])[0];
-      const shortenHorse = ((state.liveIndexBoards && state.liveIndexBoards.shorten && state.liveIndexBoards.shorten.leaderboard) || [])[0];
-      const bits = [];
-      if (shortenHorse) bits.push('落飛指數頭馬是 ' + shortenHorse.horse + '號');
-      if (gapHorse) bits.push('位置追趕指數頭馬是 ' + gapHorse.horse + '號');
-      if (ranks.interval) bits.push('區間資金指數名次 ' + ranks.interval);
-      compare = '綜合指數頭馬 ' + consTop + '號與市場熱門頭馬 ' + marketTop + '號不重疊。'
-        + (bits.length ? '分歧：' + bits.join('，') + '。' : '');
-    }
-  }
-  const returns = state.guideReturns;
-  let basis = '已存賽日模擬投注尚未載入。樣本不足時只作方向。';
-  if (returns && Array.isArray(returns.rows)) {
-    const cons = returns.rows.find((row) => row.board === 'consensus') || returns.rows[0];
-    const base = returns.baseline || {};
-    const n = (cons && (cons.n_races || cons.hit_sample)) || 0;
-    basis = '綜合指數模擬投注頭 2 命中率 ' + fmtRate(cons && cons.hit_rate)
-      + '，回報率 ' + fmtRate(cons && cons.return_rate)
-      + '；市場熱門對照命中率 ' + fmtRate(base.hit_rate)
-      + '，回報率 ' + fmtRate(base.return_rate) + '。'
-      + (n < 50 ? '樣本小。' : '');
-  }
-  box.innerHTML = '<p class="guide-note">以下是觀察指引，不是保證命中。</p>'
-    + '<p>資金：最近一段流入靠前 ' + horseListZh(topMoney) + (marks.length ? '。' + marks.join('，') : '') + '。</p>'
-    + '<p>賠率：' + (oddsBits.length ? oddsBits.join('；') : '尚無最近一段賠率變動') + '。</p>'
-    + '<p>對照：' + compare + '</p>'
-    + '<p>依據：' + basis + '</p>';
-}
 function jumpToMoneyHorse(horse) {
   setSectionTab('live', 'money');
   const row = document.querySelector('#moneyListBoard tr[data-horse="' + horse + '"]');
@@ -4329,17 +4249,6 @@ function renderLiveMoves() {
     if (btn) jumpToMoneyHorse(btn.getAttribute('data-horse'));
   };
 }
-async function loadGuideReturns() {
-  if (state.guideReturns) return state.guideReturns;
-  try {
-    const res = await fetch('/api/hypothetical-returns?pool=WIN');
-    const data = await res.json();
-    if (res.ok) state.guideReturns = data;
-  } catch (e) {
-    state.guideReturns = null;
-  }
-  return state.guideReturns;
-}
 async function openLatestHistoryDay() {
   try {
     const data = await (await fetch('/api/history')).json();
@@ -4355,7 +4264,6 @@ async function openLatestHistoryDay() {
 function renderLiveOverview() {
   const box = $('liveOverview');
   if (!box) return;
-  renderLiveGuide();
   renderLiveMoves();
   if ($('offdayHistoryLink')) $('offdayHistoryLink').hidden = state.meetingActive !== false;
   const shorten = state.liveIndexBoards && state.liveIndexBoards.shorten;
