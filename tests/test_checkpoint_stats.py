@@ -12,6 +12,7 @@ from cashflow.checkpoint_store import CheckpointBoardStore, ensure_checkpoints_f
 from cashflow.checkpoints import SEALED_LABEL, build_checkpoint_board, frame_by_label
 from cashflow.index_boards import build_index_boards
 from cashflow.hypothetical_returns import evaluate_hypothetical_returns
+from conftest import settle_day
 from cashflow.models import OddsSnapshot
 from cashflow.result_store import ResultStore
 from cashflow.return_store import ReturnStore
@@ -141,6 +142,10 @@ def test_unsealed_checkpoint_returns_stay_unsettled(tmp_path):
     returns = ReturnStore(tmp_path / "returns")
     checkpoint_returns = ReturnStore(tmp_path / "returns" / "checkpoints")
     checkpoints = CheckpointBoardStore(tmp_path / "checkpoints")
+    settle_day(
+        store, results, returns, 571,
+        checkpoint_returns=checkpoint_returns, checkpoints=checkpoints,
+    )
     payload = evaluate_hypothetical_returns(
         store,
         results,
@@ -187,6 +192,10 @@ def test_checkpoint_returns_do_not_overwrite_sealed_returns(tmp_path):
                 }
             },
         },
+    )
+    settle_day(
+        store, results, returns, 571,
+        checkpoint_returns=checkpoint_returns, checkpoints=checkpoints,
     )
     sealed = evaluate_hypothetical_returns(
         store, results, returns, pool="WIN", date_id=571, fetch=False
@@ -278,6 +287,10 @@ def test_stored_checkpoint_returns_fill_interval_board(tmp_path):
             },
         },
     )
+    settle_day(
+        store, results, returns, 571,
+        checkpoint_returns=checkpoint_returns, checkpoints=checkpoints,
+    )
     first = evaluate_hypothetical_returns(
         store,
         results,
@@ -300,6 +313,10 @@ def test_stored_checkpoint_returns_fill_interval_board(tmp_path):
     race["boards"].pop("latest_interval", None)
     race["ranks"].pop("latest_interval", None)
     checkpoint_returns.save(571, stored)
+    settle_day(
+        store, results, returns, 571,
+        checkpoint_returns=checkpoint_returns, checkpoints=checkpoints,
+    )
 
     again = evaluate_hypothetical_returns(
         store,
@@ -327,6 +344,33 @@ def test_stored_checkpoint_returns_fill_interval_board(tmp_path):
     assert {row["board"] for row in sealed["rows"]} >= {"latest_interval"}
 
 
+def test_sealed_checkpoints_read_stored_file(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    for snap in _series(sealed=True):
+        store.append(snap)
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5],
+        default_scene=5,
+        window=0,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        fetch_hkjc_results=False,
+    )
+    stored = state.checkpoints.load(5, date_id=571)
+    assert stored is not None and stored.sealed
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("sealed checkpoints must not reload snapshots")
+
+    state.store.load_scene = boom  # type: ignore[method-assign]
+    payload = state.checkpoint_payload(5, date_id=571)
+    assert payload["board"]["sealed"] is True
+    assert payload["board"]["frames"][-1]["label"] == "SEALED"
+
+
 def test_stats_payload_has_live_and_checkpoint_changes(tmp_path):
     store_path = tmp_path / "s.jsonl"
     store = JsonlSnapshotStore(store_path)
@@ -342,6 +386,10 @@ def test_stats_payload_has_live_and_checkpoint_changes(tmp_path):
         min_interval=0.0,
         fetch_hkjc_results=False,
     )
+    def boom(*_args, **_kwargs):
+        raise AssertionError("sealed stats must read stored checkpoints")
+
+    state.store.load_scene = boom  # type: ignore[method-assign]
     payload = stats_payload(state, scene=5, date_id=571)
     assert payload["locked"] is True
     assert payload["labels"][-1] == "SEALED"

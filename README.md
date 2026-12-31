@@ -57,7 +57,8 @@ Live boards stay on the page. Each has a short Traditional Chinese note for what
 | `GET /api/health` | Health check |
 | `GET /api/leaderboard?scene=&window=` | Live rank from the latest adjacent snapshot interval (`window` is ignored) |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
-| `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
+| `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve. 已封盤場次只讀已存檔 |
+| `GET /api/candles?scene=&date_id=` | 已存每匹馬資金陰陽燭。歷史頁只讀此檔，打開頁面不重算 |
 | `GET /api/results?scene=&date_id=` | Stored official finishing order for history boards (read only) |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q share (reference only; freezes at 封盤) |
@@ -65,8 +66,8 @@ Live boards stay on the page. Each has a short Traditional Chinese note for what
 | `GET /api/index-boards?scene=&date_id=` | 落飛 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
-| `GET /api/history` | Retained ~15 race days + per-scene curve/checkpoint flags |
-| `GET /api/hypothetical-returns?pool=&from=&to=` | Independent history list of period cumulative hypothetical $10 returns by ranking board |
+| `GET /api/history` | Retained ~15 race days from the day index; does not scan every snapshot |
+| `GET /api/hypothetical-returns?pool=&from=&to=` | Read stored 模擬投注 and total them. Does not load snapshots, re-judge 封盤, or fetch results |
 | `GET /api/ops` | Lean ops: event ring + snapshot gaps + retention |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 

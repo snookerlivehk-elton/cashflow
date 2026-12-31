@@ -44,6 +44,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
 | GET | `/api/v1/replay?scene=&label=&date_id=` | 按检查点节点回放该区间排名（`label=T-5` 或 `SEALED`，界面显示「封盤」） |
 | GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入指数 + 大额流入 + 即时流入异常（从基准帧起按固定时间格计算；按每格全彩池流入金额门槛（独赢侧含孖宝；有组合赔率时包含连赢和位置Q），门槛随格子长度缩放；超过该门槛 4 倍另记大额。不是累计金额，也不是该马自身基数的比例） |
+| GET | `/api/v1/candles?scene=&date_id=` | 已存每匹马资金阴阳烛。只读已存档，打开不重算。未生成时 `ready=false`。历史可带 `date_id` |
 | GET | `/api/v1/money-list?scene=&date_id=` | 综合资金列表：每匹马的独赢、位置估算金额和最新突发时间格的流入，以及连赢、位置Q 占比。封盘后停在封盘时的数字。历史可带 `date_id` |
 | GET | `/api/v1/rank-points?scene=&date_id=` | 累计名次指数：从基准帧到封盘，每个固定时间格按全彩池流入排名给分后加总。只作参考，不取代区间资金指数。封盘后冻结在封盘时的累计。历史可带 `date_id` |
 | GET | `/api/v1/index-boards?scene=&date_id=` | 落飞指数 + 位置追赶指数。都从基准帧累计到当下，封盘后冻结在封盘节点。不是区间资金指数。历史可带 `date_id` |
@@ -249,6 +250,21 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
     "duration_sec": 300.0,
     "short": true
   }
+}
+```
+
+
+### `GET /api/v1/candles?scene=5`（节选）
+
+只读已存的每匹马资金阴阳烛，不是正式指数。历史页读同一份档案，打开页面不重算。单场确认封盘后或赛日完结批次写入。尚未生成时 `ready=false`，并给出 `message_zh`。已生成时 `ready=true`。每根烛是该马在 30 秒一格的资金流入，相对该彩池同一格流入的百分比；百分比只表示集中程度。彩池分开：独赢、位置、孖宝上、孖宝下。金额单位为萬的展示由页面处理，接口仍返回已存数值。
+
+```json
+{
+  "api_version": "v1",
+  "ready": false,
+  "scene_num": 5,
+  "date_id": 571,
+  "message_zh": "燭圖尚未生成。單場確認封盤後或賽日完結批次會寫入，打開頁面不會重算。"
 }
 ```
 

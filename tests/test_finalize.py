@@ -34,7 +34,8 @@ def test_finalize_waits_for_meeting_end(tmp_path):
     state.poller.date_id = 571
     state.poller.meeting_active = True
     assert state.finalize_days() == []
-    assert state.checkpoints.load(5, date_id=571) is None
+    stored = state.returns.load(571)
+    assert stored is None or stored["races"]["5"]["status"] != "settled"
 
     state.poller.meeting_active = False
     assert state.finalize_days() == [571]
@@ -69,4 +70,35 @@ def test_archived_day_stays_in_simulated_returns(tmp_path):
     payload = evaluate_hypothetical_returns(
         state.store, state.results, state.returns, fetch=False, date_id=571,
     )
+    assert payload["meetings"][0]["settled_races"] == 1
+
+
+def test_late_payouts_fill_after_meeting_end(tmp_path):
+    state = _state(tmp_path)
+    state.results.path_for(571).unlink()
+    state.poller.date_id = 571
+    state.poller.meeting_active = True
+    assert state.finalize_days() == []
+    payload = evaluate_hypothetical_returns(
+        state.store, state.results, state.returns, fetch=False, date_id=571,
+    )
+    assert payload["n_unsettled"] == 1
+
+    state.poller.meeting_active = False
+    assert state.finalize_days() == []
+    payload = evaluate_hypothetical_returns(
+        state.store, state.results, state.returns, fetch=False, date_id=571,
+    )
+    assert payload["n_unsettled"] == 1
+
+    state.results.save(571, {
+        "date_id": 571, "race_date": "2026-12-16", "status": "ok",
+        "races": {"5": {"scene_num": 5, "finish": [{"place": 1, "horse": "1"}],
+                        "payouts": {"WIN": [{"combo": "1", "amount": 40.0}]}}},
+    })
+    assert state.finalize_days() == [571]
+    payload = evaluate_hypothetical_returns(
+        state.store, state.results, state.returns, fetch=False, date_id=571,
+    )
+    assert payload["n_unsettled"] == 0
     assert payload["meetings"][0]["settled_races"] == 1

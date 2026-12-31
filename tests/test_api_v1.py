@@ -182,6 +182,14 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert "密封" not in (anomalies.get("count_hint_zh") or "")
         assert "密封" not in (anomalies.get("live_hint_zh") or "")
 
+        conn.request("GET", "/api/v1/candles?scene=5")
+        res = conn.getresponse()
+        candles = json.loads(res.read())
+        assert res.status == 200
+        assert candles["api_version"] == "v1"
+        assert candles["ready"] is False
+        assert "封盤" in (candles.get("message_zh") or "")
+
         conn.request("GET", "/api/v1/money-list?scene=5")
         res = conn.getresponse()
         money = json.loads(res.read())
@@ -447,6 +455,8 @@ def test_j18_docs_cover_anomaly_pull():
     assert "/api/v1/anomalies" in text
     assert "/api/v1/rank-points" in text
     assert "/api/v1/money-list" in text
+    assert "/api/v1/candles" in text
+    assert "资金阴阳烛" in text
     assert "综合资金列表" in text
     assert "赔率缩短" not in text
     assert "/api/v1/index-boards" in text

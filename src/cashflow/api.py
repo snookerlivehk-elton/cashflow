@@ -326,6 +326,13 @@ def wrap_money_list(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def wrap_candles(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "api_version": API_VERSION,
+        **payload,
+    }
+
+
 def wrap_consensus(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "api_version": API_VERSION,

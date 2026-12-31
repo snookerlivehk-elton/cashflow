@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any, Iterable
 
 from .parse import HKT
-from .retention import DEFAULT_RETENTION_RACE_DAYS, list_date_ids
+from .retention import DEFAULT_RETENTION_RACE_DAYS
 from .store import JsonlSnapshotStore
 
 DEFAULT_OPS_CAPACITY = 200
@@ -166,40 +166,22 @@ def history_days_payload(
     checkpoint_index: Iterable[tuple[int | None, int]] = (),
     keep_race_days: int = DEFAULT_RETENTION_RACE_DAYS,
 ) -> dict[str, Any]:
-    """List retained race days with per-scene curve/checkpoint/snapshot counts."""
+    """List retained race days from the in-memory day index."""
     curve_set = {(d, s) for d, s in curve_index}
     cp_set = {(d, s) for d, s in checkpoint_index}
 
-    # Aggregate snapshot counts per (date_id, scene)
     counts: dict[tuple[int, int], dict[str, Any]] = {}
-    from .seal import effective_lifecycle, resolve_seal
-
     sealed_scenes: set[tuple[int, int]] = set()
-    by_scene: dict[tuple[int, int], list[Any]] = {}
-    for snap in store.iter_all():
-        if snap.date_id is None:
-            continue
-        key = (int(snap.date_id), int(snap.scene_num))
-        row = counts.setdefault(
-            key,
-            {
-                "date_id": key[0],
-                "scene_num": key[1],
-                "snapshot_count": 0,
-                "lifecycle": None,
-                "fetched_at": None,
-            },
-        )
-        row["snapshot_count"] += 1
-        row["lifecycle"] = snap.lifecycle
-        row["fetched_at"] = snap.fetched_at
-        by_scene.setdefault(key, []).append(snap)
-    for key, snaps in by_scene.items():
-        snaps.sort(key=lambda s: s.fetched_at)
-        snaps = store.with_ended_recordings(snaps)
-        seal = resolve_seal(snaps)
-        counts[key]["lifecycle"] = effective_lifecycle(snaps, seal)
-        if seal.sealed:
+    for row in store.scene_summaries():
+        key = (int(row["date_id"]), int(row["scene_num"]))
+        counts[key] = {
+            "date_id": key[0],
+            "scene_num": key[1],
+            "snapshot_count": int(row.get("snapshot_count") or 0),
+            "lifecycle": row.get("lifecycle"),
+            "fetched_at": row.get("fetched_at"),
+        }
+        if row.get("sealed"):
             sealed_scenes.add(key)
 
     # Include curve/checkpoint-only days (raw may be pruned)
@@ -232,7 +214,7 @@ def history_days_payload(
 
     date_ids = sorted(by_day.keys(), reverse=True)
     # Also merge date_ids from store list (empty days unlikely)
-    for did in list_date_ids(store):
+    for did in store.date_ids():
         if did not in by_day:
             date_ids.append(did)
     date_ids = sorted(set(date_ids), reverse=True)[:keep_race_days]

@@ -37,6 +37,8 @@ class JsonlSnapshotStore:
         self._mtime_ns: int | None = None
         self._first_post: dict[tuple[int, int], str] = {}
         self._finished: dict[int, tuple[int, set[int]]] = {}
+        self._summaries: dict[tuple[int, int], dict] = {}
+        self._summary_dirty: set[tuple[int, int]] = set()
         self.combos = ComboMoneyIndex(self.path)
 
     def append(self, snapshot: OddsSnapshot) -> None:
@@ -158,6 +160,57 @@ class JsonlSnapshotStore:
                 if any(s.date_id is not None and int(s.date_id) == did for s in rows)
             )
 
+    def scene_summaries(self) -> list[dict]:
+        """Per-race snapshot count, lifecycle and 封盤 flag. Does not copy snapshot lists."""
+        with self._lock:
+            self._refresh_index()
+            self._refresh_summaries()
+            return [dict(row) for row in self._summaries.values()]
+
+    def scene_is_sealed(self, scene_num: int, date_id: int | None) -> bool:
+        if date_id is None:
+            return False
+        key = (int(date_id), int(scene_num))
+        with self._lock:
+            self._refresh_index()
+            self._refresh_summaries()
+            row = self._summaries.get(key)
+            return bool(row and row.get("sealed"))
+
+    def _refresh_summaries(self) -> None:
+        dirty = self._summary_dirty
+        if not dirty and self._summaries:
+            return
+        keys = dirty or {
+            (int(snap.date_id), int(scene))
+            for scene, rows in self._by_scene.items()
+            for snap in rows
+            if snap.date_id is not None
+        }
+        from .seal import effective_lifecycle, resolve_seal
+
+        for did, scene in keys:
+            snaps = [
+                snap for snap in self._by_scene.get(scene, ())
+                if snap.date_id is not None and int(snap.date_id) == did
+            ]
+            if not snaps:
+                self._summaries.pop((did, scene), None)
+                continue
+            snaps.sort(key=lambda snap: snap.fetched_at)
+            snaps = self.with_ended_recordings(snaps)
+            seal = resolve_seal(snaps)
+            last = snaps[-1]
+            self._summaries[(did, scene)] = {
+                "date_id": did,
+                "scene_num": scene,
+                "snapshot_count": len(snaps),
+                "lifecycle": effective_lifecycle(snaps, seal),
+                "fetched_at": last.fetched_at,
+                "sealed": bool(seal.sealed),
+            }
+        self._summary_dirty = set()
+
     def has_date(self, date_id: int) -> bool:
         with self._lock:
             self._refresh_index()
@@ -174,6 +227,7 @@ class JsonlSnapshotStore:
             did = int(snap.date_id)
             self._date_ids.add(did)
             key = (did, int(snap.scene_num))
+            self._summary_dirty.add(key)
             if key not in self._first_post and is_post_signal(snap):
                 self._first_post[key] = snap.fetched_at
             recorded = recorded_race_date(snap)
@@ -204,6 +258,8 @@ class JsonlSnapshotStore:
         self._recorded_dates = {}
         self._near_post_dates = {}
         self._first_post = {}
+        self._summaries = {}
+        self._summary_dirty = set()
         self._offset = 0
 
     def _refresh_index(self) -> None:
