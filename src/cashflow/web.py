@@ -392,18 +392,19 @@ PAGE_HTML = """<!DOCTYPE html>
   .overlap-table th:first-child, .overlap-table td:first-child { text-align: left; }
   .sort-toggle { font-size: 0.78rem; margin: 0 0 0.5rem; }
   .pool-chart { margin: 0.2rem 0 0.7rem; }
-  .pool-chart-legend { display: flex; flex-wrap: wrap; gap: 0.55rem; font-size: 0.72rem; color: var(--muted); margin-bottom: 0.35rem; }
+  .pool-chart-legend { display: flex; flex-wrap: wrap; gap: 0.55rem; font-size: 0.72rem; color: var(--text); margin-bottom: 0.35rem; }
+  .pool-key { color: var(--text); }
   .pool-key::before { content: ""; display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.25rem; border-radius: 2px; vertical-align: -1px; }
   .pool-chart-plot { display: flex; align-items: flex-end; gap: 0.35rem; min-height: 92px; overflow-x: auto; }
   .pool-chart-col { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; min-width: 1.6rem; font-size: 0.68rem; color: var(--muted); }
   .pool-chart-bars { display: flex; flex-direction: column-reverse; justify-content: flex-start; width: 14px; height: 88px; }
   .pool-bar { display: block; width: 14px; }
-  .pool-win, .pool-key.pool-win::before { background: #5b8def; }
-  .pool-pla, .pool-key.pool-pla::before { background: #3cb371; }
-  .pool-qin, .pool-key.pool-qin::before { background: #d8c27a; }
-  .pool-qpl, .pool-key.pool-qpl::before { background: repeating-linear-gradient(135deg, #c46b4a 0 3px, #f0d2c8 3px 6px); }
-  .pool-up, .pool-key.pool-up::before { background: #e0a23a; }
-  .pool-down, .pool-key.pool-down::before { background: #8d6bb8; }
+  .pool-bar.pool-win, .pool-key.pool-win::before { background: #e7f4ff; }
+  .pool-bar.pool-pla, .pool-key.pool-pla::before { background: #b7dbff; }
+  .pool-bar.pool-qin, .pool-key.pool-qin::before { background: #7eb8f2; }
+  .pool-bar.pool-qpl, .pool-key.pool-qpl::before { background: #4a90d9; }
+  .pool-bar.pool-up, .pool-key.pool-up::before { background: #2b6cb0; }
+  .pool-bar.pool-down, .pool-key.pool-down::before { background: #1a4f86; }
   .money-list th, .money-list td { text-align: right; padding: 0.28rem 0.42rem; font-size: 0.82rem; }
   .money-list th:first-child, .money-list td.ml-horse { text-align: left; }
   .ml-num { display: block; font-size: 1.1rem; font-weight: 700; }
