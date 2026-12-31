@@ -337,6 +337,26 @@ def test_missing_candle_file_is_not_built_on_request(tmp_path):
         state.stop_poller()
 
 
+def test_percent_above_100_comes_from_other_horses_negative_inflow():
+    board = build_candle_board(_dense_series(burst=True), last_scene=9)
+    rows = {
+        horse: next(row for row in series if row["mark"] == "large")
+        for horse, series in board["pools"]["WIN"]["horses"].items()
+        if any(row["mark"] == "large" for row in series)
+    }
+    assert "1" in rows
+    burst = rows["1"]
+    assert burst["rel_pct"] > 1
+    others = [
+        next(row for row in series if row["t"] == burst["t"])
+        for horse, series in board["pools"]["WIN"]["horses"].items()
+        if horse != "1"
+    ]
+    assert any(row["horse_inflow"] < 0 for row in others)
+    total = burst["horse_inflow"] + sum(row["horse_inflow"] for row in others)
+    assert abs(total - burst["pool_inflow"]) < 1.0
+
+
 def test_history_page_has_candle_tab():
     hist = PAGE_HTML[PAGE_HTML.find('id="view-history"') : PAGE_HTML.find('id="view-stats"')]
     assert "資金陰陽燭" in hist
@@ -344,6 +364,7 @@ def test_history_page_has_candle_tab():
     assert "打開頁面不重算" in hist
     assert "金額單位：萬" in hist
     assert "不是真實投注佔比" in hist
+    assert "百分比可以超過 100%" in hist
     assert "估算" not in hist[hist.find("資金陰陽燭") : hist.find("歷史區間排名曲線")]
 
 

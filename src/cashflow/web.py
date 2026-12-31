@@ -257,8 +257,11 @@ PAGE_HTML = """<!DOCTYPE html>
     background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
   }
   #histCandleCanvas {
-    width: 100%; height: 280px; display: block;
+    width: 100%; height: 300px; display: block;
     background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
+  }
+  @media (max-width: 640px) {
+    #histCandleCanvas { height: 340px; }
   }
   .candle-tools { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.2rem 0 0.55rem; }
   .candle-tools button {
@@ -933,7 +936,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
-      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
+      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
       <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
       <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
       <p class="candle-banner" id="histCandleBanner" hidden></p>
@@ -2687,8 +2690,10 @@ function drawHistCandles() {
   const readout = $('histCandleReadout');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
-  const W = canvas.width, H = canvas.height;
-  ctx.clearRect(0, 0, W, H);
+  let W = canvas.clientWidth || canvas.width;
+  let H = canvas.clientHeight || canvas.height;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (legend) legend.innerHTML = '';
   const data = state.histCandles;
   if (!data || !data.ready) {
@@ -2721,26 +2726,41 @@ function drawHistCandles() {
     ctx.fillText('此彩池沒有可畫的格子', 24, H / 2);
     return;
   }
-  const pad = { l: 52, r: 16, t: 16, b: 28 };
+  const cssW = Math.max(280, Math.floor(canvas.clientWidth || canvas.width));
+  const cssH = Math.max(240, Math.floor(canvas.clientHeight || canvas.height));
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.floor(cssW * dpr) || canvas.height !== Math.floor(cssH * dpr)) {
+    canvas.width = Math.floor(cssW * dpr);
+    canvas.height = Math.floor(cssH * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  W = cssW;
+  H = cssH;
+  const pad = { l: W < 520 ? 62 : 58, r: 18, t: 22, b: 36 };
   let yMin = 0, yMax = 0.01;
+  const bodyVals = [];
+  const allBodyVals = [];
   rows.forEach((row) => {
     if (perHorse) {
-      ['open', 'high', 'low', 'close'].forEach((k) => {
+      if (row.blank || row.gap) return;
+      ['open', 'close'].forEach((k) => {
         if (row[k] == null) return;
-        yMin = Math.min(yMin, row[k]);
-        yMax = Math.max(yMax, row[k]);
+        allBodyVals.push(row[k]);
+        if (row.mark !== 'burst' && row.mark !== 'large') bodyVals.push(row[k]);
       });
-    } else if (row.inflow != null) {
-      yMin = Math.min(yMin, row.inflow / 10000);
-      yMax = Math.max(yMax, row.inflow / 10000);
+    } else if (row.inflow != null && !row.blank) {
+      bodyVals.push(row.inflow / 10000);
     }
   });
-  if (yMax - yMin < 0.05) yMax = yMin + 0.05;
-  if (perHorse && (yMax - yMin) > 1.6) {
-    yMin = Math.max(yMin, -0.25);
-    yMax = Math.min(yMax, 1.25);
-    if (yMax - yMin < 0.5) { yMin = -0.25; yMax = 1.25; }
+  const scaleVals = bodyVals.length ? bodyVals : allBodyVals;
+  if (scaleVals.length) {
+    yMin = Math.min(0, ...scaleVals);
+    yMax = Math.max(...scaleVals);
   }
+  const span = Math.max(0.08, yMax - yMin);
+  yMin -= span * 0.08;
+  yMax += span * 0.12;
   const xAt = (i) => pad.l + ((i + 0.5) / rows.length) * (W - pad.l - pad.r);
   const yAt = (v) => {
     const clipped = Math.max(yMin, Math.min(yMax, v));
@@ -2761,12 +2781,29 @@ function drawHistCandles() {
     ctx.stroke();
   }
   ctx.fillStyle = '#8b9aab';
-  ctx.font = '11px sans-serif';
-  ctx.fillText(perHorse ? ((yMax * 100).toFixed(0) + '%') : moneyWan(yMax * 10000), 4, pad.t + 10);
-  ctx.fillText(perHorse ? ((yMin * 100).toFixed(0) + '%') : moneyWan(yMin * 10000), 4, H - pad.b);
-  ctx.fillText(shortTime(rows[0].t), pad.l, H - 8);
-  ctx.fillText(shortTime(rows[rows.length - 1].t), W - pad.r - 48, H - 8);
-  const bodyW = Math.max(3, Math.min(10, ((W - pad.l - pad.r) / rows.length) * 0.55));
+  ctx.font = '12px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(perHorse ? ((yMax * 100).toFixed(0) + '%') : moneyWan(yMax * 10000), pad.l - 6, pad.t + 4);
+  ctx.fillText(perHorse ? ((yMin * 100).toFixed(0) + '%') : moneyWan(yMin * 10000), pad.l - 6, H - pad.b);
+  ctx.textAlign = 'left';
+  ctx.fillText(shortTime(rows[0].t), pad.l, H - 12);
+  ctx.textAlign = 'right';
+  ctx.fillText(shortTime(rows[rows.length - 1].t), W - pad.r, H - 12);
+  ctx.textAlign = 'left';
+  const bodyW = Math.max(4, Math.min(12, ((W - pad.l - pad.r) / rows.length) * 0.58));
+  if (perHorse) {
+    ctx.strokeStyle = 'rgba(91, 141, 239, 0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    let started = false;
+    rows.forEach((row, i) => {
+      if (row.share == null || row.gap) { started = false; return; }
+      const x = xAt(i), y = yAt(row.share);
+      if (!started) { ctx.moveTo(x, y); started = true; }
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
   rows.forEach((row, i) => {
     const x = xAt(i);
     if (row.gap) {
@@ -2785,25 +2822,37 @@ function drawHistCandles() {
       const color = row.mark === 'large' ? '#f0c14b' : (row.mark === 'burst' ? '#e08a3c' : (up ? '#3d9a6a' : '#c45c5c'));
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
-      ctx.lineWidth = row.mark === 'burst' || row.mark === 'large' ? 2 : 1;
+      ctx.lineWidth = row.mark === 'burst' || row.mark === 'large' ? 2 : 1.4;
+      const high = row.high == null ? Math.max(row.open, row.close) : row.high;
+      const low = row.low == null ? Math.min(row.open, row.close) : row.low;
       ctx.beginPath();
-      ctx.moveTo(x, yAt(row.high));
-      ctx.lineTo(x, yAt(row.low));
+      ctx.moveTo(x, yAt(high));
+      ctx.lineTo(x, yAt(low));
       ctx.stroke();
       const top = yAt(Math.max(row.open, row.close));
       const bot = yAt(Math.min(row.open, row.close));
-      const h = Math.max(4, bot - top);
-      ctx.fillRect(x - bodyW / 2, top - (h - Math.max(1, bot - top)) / 2, bodyW, h);
-      if (row.share != null) {
-        ctx.fillStyle = '#5b8def';
-        ctx.fillRect(x - 1.2, yAt(row.share) - 1.2, 2.4, 2.4);
+      const rawH = Math.max(0, bot - top);
+      const h = Math.max(7, rawH);
+      ctx.fillRect(x - bodyW / 2, top - (h - rawH) / 2, bodyW, h);
+      const overflowHigh = high > yMax + 1e-9;
+      const overflowLow = low < yMin - 1e-9;
+      if (overflowHigh || overflowLow || row.close > 1 || row.close < 0) {
+        ctx.fillStyle = '#e8eef4';
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'center';
+        const shown = overflowHigh ? high : (overflowLow ? low : row.close);
+        const label = ((shown || 0) * 100).toFixed(1) + '%';
+        const ly = overflowHigh || row.close > 1 ? Math.max(pad.t + 12, yAt(Math.min(high, yMax)) - 6) : Math.min(H - pad.b - 4, yAt(Math.max(low, yMin)) + 14);
+        ctx.fillText(label, Math.min(W - 28, Math.max(pad.l + 16, x)), ly);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = color;
       }
     } else if (row.inflow != null && !row.blank) {
       const v = row.inflow / 10000;
       ctx.fillStyle = v >= 0 ? '#3d9a6a' : '#c45c5c';
       const y0 = yAt(0);
       const y1 = yAt(v);
-      ctx.fillRect(x - bodyW / 2, Math.min(y0, y1), bodyW, Math.max(1, Math.abs(y1 - y0)));
+      ctx.fillRect(x - bodyW / 2, Math.min(y0, y1), bodyW, Math.max(2, Math.abs(y1 - y0)));
     }
   });
   if (legend) {
@@ -2819,7 +2868,7 @@ function drawHistCandles() {
   canvas.onmousemove = (ev) => {
     if (!readout) return;
     const rect = canvas.getBoundingClientRect();
-    const x = (ev.clientX - rect.left) * (canvas.width / rect.width);
+    const x = ev.clientX - rect.left;
     let best = 0, bestD = 1e9;
     rows.forEach((row, i) => {
       const d = Math.abs(xAt(i) - x);
