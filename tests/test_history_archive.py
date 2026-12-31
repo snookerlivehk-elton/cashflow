@@ -158,3 +158,5 @@ def test_history_page_mentions_archived_days():
     assert "archived_days" in PAGE_HTML
     assert "已壓縮" in PAGE_HTML
     assert "沒有壓縮快照時會寫明" in PAGE_HTML
+    assert "checkpointButtonHtml(f, board, history)" in PAGE_HTML
+    assert "封盤前 " in PAGE_HTML
