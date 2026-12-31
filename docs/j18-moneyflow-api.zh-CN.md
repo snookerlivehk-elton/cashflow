@@ -201,6 +201,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 同一接口同时返回两张榜，均由原始快照按固定时间格计算，不读曲线或检查点。历史场次可带 `date_id`。`count_hint_zh` / `live_hint_zh` 为繁体产品文案。
 
 - `count_board`：**突发流入指数**。时间窗为基准帧到现在，直至封盘。按 `event_count` 从高到低；次数相同则 `large_count` 较多者在前，再比最近一次。`rank_basis=sudden_inflow_event_count`，`cumulative_amount_ranked=false`。最新计分帧已没有独赢赔率的马不列出。
+- `events`：突发和大额流入记录，按时间从新到旧，只供展示，不改变排名。即时页的异动列读取这份记录。
 - `live_board`：**即时流入异常**。只看最新一个时间格；该格全彩池流入达到金额门槛的马列入。按马号排列，不是金额排名。最新一格不再达标则该马下榜（可为空数组）。`win_odds_shortened` 表示该格独赢赔率是否落飞。
 - `large_board`：大额流入次数榜。同一格金额超过门槛 4 倍记一次大额。`count_board` 另含 `last_large_amount` / `max_large_amount`。
 - 突发判定：一个固定时间格内该马全彩池流入（独赢侧含孖宝；有组合赔率时包含连赢和位置Q）达到绝对金额门槛；门槛不变，待下一赛马日的真实组合数据再调整。名义门槛为 5 分钟 100000、2 分钟 100000、15 秒 20000、10 秒 25000、5 秒 30000、2 秒 45000，按格子秒数／名义秒数缩放。各阶段实际门槛：T-120 前 100000、T-120 至 T-30 100000、T-30 至 T-15 40000、T-15 至 T-5 40000、T-5 至 T-3 60000、T-3 至封盘 675000。其中 T-15 至 T-3 使用固定值，见 `late_bucket_thresholds`。不是该马自身基数的比例。间隔过长不算突发。
@@ -253,7 +254,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 ### `GET /api/v1/money-list?scene=5`（节选）
 
-综合资金列表，仅供参考，不进入任何指数。`rows` 每匹马一行，按 `total.inflow` 从大到小，相同则独赢赔率较低者在前。`win.money` / `pla.money` 由彩池总额和赔率估算；`inflow` 是 `window` 所示最新一个突发时间格内的流入；`total.inflow` 是全彩池流入（独赢侧含孖宝，有组合赔率时包含连赢和位置Q）。金额由页面以萬显示，接口仍返回港元。`mark` 为 `burst`（达到 `threshold`）、`large`（超过 `large_threshold`，即门槛 4 倍）或 `null`；间隔过长时 `threshold` 为 `null`，不标记。`qin` / `qpl` 是含该马的连赢、位置Q 组合占比合计，全场合计为 2，`change` 是占比变化；没有组合赔率时为 `null`，`has_combos=false`。有孖宝资料时每行另有 `dbl_up` / `dbl_down`，顶层 `double` 和 `pools` 给出孖宝与各彩池摘要；没有资料时为 `null`。未达基准帧时 `rows` 为空，`empty_reason` 给出原因。封盘后停在封盘时的数字。
+综合资金列表，仅供参考，不进入任何指数。`rows` 每匹马一行，按 `total.inflow` 从大到小，相同则独赢赔率较低者在前。`win.money` / `pla.money` 由彩池总额和赔率估算；`inflow` 是 `window` 所示最新一个突发时间格内的流入；`total.inflow` 是全彩池流入（独赢侧含孖宝，有组合赔率时包含连赢和位置Q）。金额由页面以萬显示，接口仍返回港元。`mark` 为 `burst`（达到 `threshold`）、`large`（超过 `large_threshold`，即门槛 4 倍）或 `null`；间隔过长时 `threshold` 为 `null`，不标记。`market_rank` 是市场热门名次，按当时独赢赔率由热到冷。`qin` / `qpl` 是含该马的连赢、位置Q 组合占比合计；没有真实组合赔率时不补造每匹马份额，全场合计为 2，`change` 是占比变化；没有组合赔率时为 `null`，`has_combos=false`。有孖宝资料时每行另有 `dbl_up` / `dbl_down`，顶层 `double` 和 `pools` 给出孖宝与各彩池摘要；没有资料时为 `null`。未达基准帧时 `rows` 为空，`empty_reason` 给出原因。封盘后停在封盘时的数字。
 
 ```json
 {

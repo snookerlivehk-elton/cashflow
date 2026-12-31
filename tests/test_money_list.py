@@ -35,6 +35,11 @@ def test_list_matches_burst_bucket():
     assert out["threshold"] == latest["threshold"]
     assert len(out["rows"]) == 3 and not out["has_combos"]
     assert abs(sum(r["win"]["money"] for r in out["rows"]) - snaps[-1].pool_win) < 1e-3
+    ranks = {row["horse"]: row["market_rank"] for row in out["rows"]}
+    hottest = min(out["rows"], key=lambda row: (row["odds_win"], int(row["horse"])))
+    assert ranks[hottest["horse"]] == 1
+    assert all(row["qin"] is None and row["qpl"] is None for row in out["rows"])
+    assert out["pools"]["QIN"] is None or out["pools"]["WIN"] is not None
 
 
 def test_combo_share_and_change(tmp_path):

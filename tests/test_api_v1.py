@@ -178,6 +178,7 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert isinstance(anomalies["count_board"], list)
         assert isinstance(anomalies["live_board"], list)
         assert "封盤" in (anomalies.get("count_hint_zh") or "")
+        assert isinstance(anomalies.get("events"), list)
         assert "密封" not in (anomalies.get("count_hint_zh") or "")
         assert "密封" not in (anomalies.get("live_hint_zh") or "")
 
@@ -193,6 +194,7 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert "has_combos" in money
         assert "封盤" in money["hint_zh"]
         assert "合計全彩池流入" in money["hint_zh"]
+        assert all("market_rank" in row for row in money["rows"])
         conn.request("GET", "/api/v1/money-list?scene=x")
         res = conn.getresponse()
         res.read()
@@ -468,6 +470,8 @@ def test_j18_docs_cover_anomaly_pull():
     assert "overlap" in text
     assert "delta_combo" in text
     assert "全彩池流入" in text
+    assert "market_rank" in text
+    assert "`events`" in text
     assert "delta_win + pla_weight" not in text
     assert "封盤" in text
     assert "密封" not in text

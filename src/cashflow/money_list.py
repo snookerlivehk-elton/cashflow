@@ -27,8 +27,14 @@ HINT_ZH = (
     "合計全彩池流入是獨贏側＋位置，有組合賠率時包含連贏和位置Q；缺少組合賠率時仍按獨贏側＋位置。"
     "獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。"
     "排名規則：按合計全彩池流入由大到小，相同則獨贏賠率較低的在前。"
+    "各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。"
+    "連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。"
+    "孖寶上、孖寶下分開展示，兩邊不要加總。每一欄旁邊保留市場熱門名次。"
     "流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。"
-    "連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。"
+    "連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。"
+    "有組合賠率時，連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。"
+    "孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示，兩邊不要加總。"
+    "正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次，避免把熱門馬的自然流入當成獨立訊號。"
 )
 
 
@@ -179,6 +185,15 @@ def build_money_list(
             "qin": _combo_cell(before, after, "qin", "QIN", horse, threshold),
             "qpl": _combo_cell(before, after, "qpl", "QPL", horse, threshold),
         })
+    ranked = sorted(
+        rows,
+        key=lambda r: (
+            float(r["odds_win"]) if r.get("odds_win") is not None else 999.0,
+            horse_sort_key(r["horse"]),
+        ),
+    )
+    for index, row in enumerate(ranked, start=1):
+        row["market_rank"] = index
     rows.sort(key=lambda r: (-(r["total"]["inflow"] or 0.0), r["odds_win"], horse_sort_key(r["horse"])))
     out["rows"] = rows
     before = bucket[0] if bucket else None

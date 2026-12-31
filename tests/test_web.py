@@ -107,6 +107,13 @@ def test_http_endpoints(tmp_path):
         assert "區間排名曲線" in html
         assert "歷史區間排名曲線" in html
         assert "節點重播" in html
+        assert "histIntervalRail" in html
+        assert "開始賠率" in html
+        assert "30'" in html
+        assert "0'" in html
+        assert "foldHelpText" in html
+        assert "help-q" in html
+        assert "histNodeReplayScrub" not in html
         assert "rankCurveCanvas" in html
         assert "rankCurvePicks" in html
         assert "histRankCurvePicks" in html
@@ -199,6 +206,9 @@ def test_http_endpoints(tmp_path):
         assert "全彩池流入" in html
         assert "孖寶" in html
         assert "合計全彩池流入</strong>由大到小" in html
+        assert "觀察指引，不是保證命中" in html
+        assert "點一筆會跳到該馬在綜合資金列表的位置" in html
+        assert "兩邊不要加總" in html
         assert "該間隔<strong>全彩池流入</strong>合計" in html
         assert "基準幀到現在，直至封盤" in html
         assert "突發次數" in html
@@ -435,6 +445,83 @@ def test_scene_picker_highlight_follows_shown_scene():
     ]
     assert "loadCheckpoints(seq, scene)" in live_load
     assert "Keep checkpoint nodes on the latest live sample" in PAGE_HTML
+
+
+def test_in_page_section_tabs_keep_one_heavy_section():
+    from cashflow.web import PAGE_HTML
+
+    assert 'id="liveSectionTabs"' in PAGE_HTML
+    assert 'id="histSectionTabs"' in PAGE_HTML
+    assert 'id="statsSectionTabs"' in PAGE_HTML
+    assert 'id="opsSectionTabs"' in PAGE_HTML
+    assert 'id="versionsSectionTabs"' in PAGE_HTML
+    assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' }" in PAGE_HTML
+    assert "defaultTab: 'overview'" in PAGE_HTML
+    assert "{ id: 'overview', title: '總覽' }" in PAGE_HTML
+    assert "{ id: 'money', title: '綜合資金列表' }" in PAGE_HTML
+    assert 'id="liveOverviewPanel" data-section-tab="overview"' in PAGE_HTML
+    assert 'id="moneyListPanel" data-section-tab="money" hidden' in PAGE_HTML
+    assert "function renderLiveOverview(" in PAGE_HTML
+    assert "function fmtScore(" in PAGE_HTML
+    assert "return Number(n).toFixed(4);" not in PAGE_HTML[PAGE_HTML.find("function fmtScore("):PAGE_HTML.find("function renderIndexRank(")]
+    assert "<th>分數（點）</th>" in PAGE_HTML
+    assert "分數以點顯示，1 點＝1%" in PAGE_HTML
+    assert "落飛和位置追趕以點" in PAGE_HTML
+    assert "moneyWan(row.delta_investment_est)" in PAGE_HTML
+    assert 'id="liveOverviewLegend"' in PAGE_HTML
+    assert "馬號由熱到冷" in PAGE_HTML
+    assert "function winHeatBand(" in PAGE_HTML
+    assert "heat-hot" in PAGE_HTML
+    assert "heat-mid" in PAGE_HTML
+    assert "heat-cold" in PAGE_HTML
+    assert "只列目前靠前馬號和數字" in PAGE_HTML
+    assert "完整排名留在該指數分頁" in PAGE_HTML
+    assert "{ id: 'returns', title: '模擬投注回報' }" in PAGE_HTML
+    assert "{ id: 'rankcurve', title: '歷史區間排名曲線' }" in PAGE_HTML
+    assert 'data-section-tab="money"' in PAGE_HTML
+    assert 'data-section-tab="returns"' in PAGE_HTML
+    assert 'id="histRankCurvePanel" data-section-tab="rankcurve" hidden' in PAGE_HTML
+    assert 'id="intervalTopPanel" data-section-tab="interval" hidden' in PAGE_HTML
+    assert ">更多<" in PAGE_HTML
+    assert "data-more-item" in PAGE_HTML
+    assert "單馬彩池曲線" not in PAGE_HTML
+    assert "horsePoolCurve" not in PAGE_HTML
+    live_html = PAGE_HTML[PAGE_HTML.find('id="view-live"') : PAGE_HTML.find('id="view-history"')]
+    assert live_html.find('id="sceneNav"') < live_html.find('id="liveSectionTabs"')
+    assert live_html.find('id="liveSectionTabs"') < live_html.find('id="liveOverviewPanel"')
+    assert live_html.find('id="liveOverviewPanel"') < live_html.find('id="moneyListPanel"')
+    overview_html = live_html[live_html.find('id="liveOverviewPanel"') : live_html.find('id="moneyListPanel"')]
+    assert "<table" not in overview_html
+    hist_html = PAGE_HTML[PAGE_HTML.find('id="view-history"') : PAGE_HTML.find('id="view-stats"')]
+    assert hist_html.find('id="histHint"') < hist_html.find('id="histSectionTabs"')
+    assert "封盤（最後一幀）" in hist_html
+    assert "封盤（前1分鐘）" in hist_html
+    assert "市場熱門" in PAGE_HTML
+    assert "落飛" in PAGE_HTML
+    assert "回飛" in PAGE_HTML
+    assert "模擬投注" in PAGE_HTML
+    assert 'id="window"' in PAGE_HTML
+    assert 'id="refreshMode"' in PAGE_HTML
+    assert 'id="reload"' in PAGE_HTML
+    assert "function setSectionTab(" in PAGE_HTML
+    assert "function applySectionTabs(" in PAGE_HTML
+    assert "function clearHistSceneView(" in PAGE_HTML
+    assert "function histLoadCurrent(" in PAGE_HTML
+    assert "histSceneSeq" in PAGE_HTML
+    assert "histLoadCurrent(seq, dateId, scene)" in PAGE_HTML
+    assert "觀察指引，不是保證命中" in PAGE_HTML
+    assert "查看最近已存賽日" in PAGE_HTML
+    assert 'id="histMoneyListPanel"' in PAGE_HTML
+    assert "金額由彩池和賠率估算，不是官方單馬投注額。" in PAGE_HTML
+    assert "連贏和位置Q 沒有真實組合賠率時只顯示彩池總額" in PAGE_HTML
+    assert "不補造每匹馬份額" in PAGE_HTML
+    hist_load = PAGE_HTML[
+        PAGE_HTML.find("async function loadHistScene()") : PAGE_HTML.find("async function loadOps()")
+    ]
+    assert "clearHistSceneView()" in hist_load
+    assert hist_load.count("histLoadCurrent(seq, dateId, scene)") >= 6
+    assert "if (!state.histFinish) await loadHistScene()" not in PAGE_HTML
+    assert "histMeta').innerHTML +=" not in PAGE_HTML
 
 
 def test_stats_survives_partial_checkpoint_and_concurrent_reads(tmp_path):

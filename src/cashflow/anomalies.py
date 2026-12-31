@@ -260,6 +260,18 @@ def _win_shortened(odds_t1: float | None, odds_t2: float | None) -> bool:
     return odds_t2 < odds_t1 * (1.0 - SHORTEN_EPS)
 
 
+def _event_log(events: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Burst and large-inflow records, newest first. Display only."""
+    rows: list[dict[str, Any]] = []
+    for evs in events.values():
+        rows.extend(evs)
+    rows.sort(
+        key=lambda row: (str(row.get("t") or ""), _horse_key(str(row.get("horse") or ""))),
+        reverse=True,
+    )
+    return rows
+
+
 def build_anomaly_boards(
     snapshots: list[OddsSnapshot],
     *,
@@ -418,6 +430,7 @@ def build_anomaly_boards(
         "count_board": count_board,
         "large_board": large_board,
         "live_board": live_board,
+        "events": _event_log(events),
         "latest_interval": (
             None
             if latest is None
