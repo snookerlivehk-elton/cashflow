@@ -222,6 +222,11 @@ def test_http_endpoints(tmp_path):
         assert "returns-scroll" in html
         assert "histReturnsFrom" in html
         assert "histReturnsTo" in html
+        assert 'type="date" id="histReturnsFrom"' in html
+        assert 'type="date" id="histReturnsTo"' in html
+        assert 'id="histReturnsFrom" inputmode="numeric"' not in html
+        assert 'id="histReturnsTo" inputmode="numeric"' not in html
+        assert "function isoDateValue(" in html
         assert "累計回報率" in html
         assert "histReturnsSeq" in html
         assert "seq !== state.histReturnsSeq" in html

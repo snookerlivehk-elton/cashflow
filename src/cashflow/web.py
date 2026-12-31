@@ -452,6 +452,11 @@ PAGE_HTML = """<!DOCTYPE html>
     margin: 0.2rem 0 0.7rem;
   }
   .returns-tools select { min-width: 8rem; }
+  .returns-tools input[type="date"] {
+    font: inherit; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); padding: 0.42rem 0.7rem;
+    color-scheme: dark; min-width: 10.5rem; min-height: 2.4rem;
+  }
   .returns-tools label.returns-check { flex-direction: row; align-items: center; gap: 0.35rem; align-self: center; }
   .returns-tools .returns-check input { width: auto; margin: 0; }
   tr.returns-baseline td { border-top: 2px solid var(--line, #888); font-weight: 600; }
@@ -914,11 +919,11 @@ PAGE_HTML = """<!DOCTYPE html>
           </select>
         </label>
         <label>開始日期
-          <input type="text" id="histReturnsFrom" inputmode="numeric" placeholder="YYYY-MM-DD" pattern="\\d{4}-\\d{2}-\\d{2}"/>
+          <input type="date" id="histReturnsFrom"/>
           <span class="iso-date" id="histReturnsFromIso"></span>
         </label>
         <label>結束日期
-          <input type="text" id="histReturnsTo" inputmode="numeric" placeholder="YYYY-MM-DD" pattern="\\d{4}-\\d{2}-\\d{2}"/>
+          <input type="date" id="histReturnsTo"/>
           <span class="iso-date" id="histReturnsToIso"></span>
         </label>
         <label class="returns-check"><input type="checkbox" id="histReturnsCurrentOnly"/> 只看目前計分版本</label>
@@ -1335,11 +1340,25 @@ function fmt(n) {
   if (n == null || Number.isNaN(n)) return '—';
   return Number(n).toLocaleString('en-HK', { maximumFractionDigits: 0 });
 }
+function isoDateValue(raw) {
+  const text = String(raw || '').trim();
+  const dashed = text.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+  if (dashed) return dashed[0];
+  const compact = text.match(/^(\\d{4})(\\d{2})(\\d{2})$/);
+  if (compact) return compact[1] + '-' + compact[2] + '-' + compact[3];
+  return '';
+}
+function setDateInput(inputId, raw) {
+  const input = $(inputId);
+  if (!input) return;
+  const iso = isoDateValue(raw);
+  if (iso) input.value = iso;
+}
 function paintIsoDate(inputId, labelId) {
   const input = $(inputId);
   const label = $(labelId);
   if (!label) return;
-  label.textContent = input && input.value ? input.value : '';
+  label.textContent = isoDateValue(input && input.value);
 }
 const DISCLAIMER_ZH = '金額由彩池和賠率估算，不是官方單馬投注額。';
 function fmtOdds(n) {
@@ -4514,14 +4533,14 @@ function renderHypotheticalReturns(data) {
   const fromEl = $('histReturnsFrom');
   const toEl = $('histReturnsTo');
   const available = data.available_dates || [];
-  if (fromEl && !fromEl.value && available.length) fromEl.value = available[0];
-  if (toEl && !toEl.value && available.length) toEl.value = available[available.length - 1];
-  if (fromEl) state.histReturnsFrom = fromEl.value || '';
-  if (toEl) state.histReturnsTo = toEl.value || '';
+  if (fromEl && !isoDateValue(fromEl.value) && available.length) setDateInput('histReturnsFrom', available[0]);
+  if (toEl && !isoDateValue(toEl.value) && available.length) setDateInput('histReturnsTo', available[available.length - 1]);
+  if (fromEl) state.histReturnsFrom = isoDateValue(fromEl.value);
+  if (toEl) state.histReturnsTo = isoDateValue(toEl.value);
   paintIsoDate('histReturnsFrom', 'histReturnsFromIso');
   paintIsoDate('histReturnsTo', 'histReturnsToIso');
-  const period = (data.date_from || state.histReturnsFrom || '—')
-    + ' 至 ' + (data.date_to || state.histReturnsTo || '—');
+  const period = (isoDateValue(data.date_from) || state.histReturnsFrom || '—')
+    + ' 至 ' + (isoDateValue(data.date_to) || state.histReturnsTo || '—');
   const bits = [
     '<span>期間 <strong>' + period + '</strong></span>',
     '<span>彩池 <strong>' + (data.pool_zh || data.pool || '—') + '</strong></span>',
@@ -4561,8 +4580,8 @@ async function loadHypotheticalReturns() {
   const fromEl = $('histReturnsFrom');
   const toEl = $('histReturnsTo');
   if (poolEl) state.histReturnsPool = poolEl.value || 'WIN';
-  if (fromEl) state.histReturnsFrom = fromEl.value || '';
-  if (toEl) state.histReturnsTo = toEl.value || '';
+  if (fromEl) state.histReturnsFrom = isoDateValue(fromEl.value);
+  if (toEl) state.histReturnsTo = isoDateValue(toEl.value);
   const seq = ++state.histReturnsSeq;
   const cpEl = $('histReturnsCheckpoint');
   if (cpEl) state.histReturnsCheckpoint = cpEl.value || '';
