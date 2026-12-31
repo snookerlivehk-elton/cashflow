@@ -965,7 +965,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
-      <p class="hint help">顯示所選馬在各彩池的<strong>資金陰陽燭</strong>，只作參考，不是正式指數。時間窗是 30 秒一格，由基準幀到<strong>封盤</strong>。保留窗口內的賽日讀已存燭圖，打開頁面不重算；更早且已壓縮的賽日從壓縮快照重畫陰陽燭和節點。沒有壓縮快照時會寫明，不補造。規則：每根燭是該馬在這一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。金額單位：萬。</p>
+      <p class="hint help">顯示所選馬在各彩池的<strong>資金陰陽燭</strong>，只作參考，不是正式指數。時間窗是 30 秒一格，由基準幀到<strong>封盤</strong>。保留窗口內的賽日讀已存燭圖，打開頁面不重算；更早且已壓縮的賽日從壓縮快照重畫陰陽燭和節點。沒有壓縮快照時會寫明，不補造。規則：每根燭是該馬在這一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。綜合燭先把獨贏、位置、本場孖寶，以及有組合賠率時的連贏、位置Q 半份加總，再除以這些彩池的合計流入，不是把各彩池百分比平均。孖寶下不併入綜合。沒有組合賠率時，綜合只含獨贏、位置和本場孖寶，並說明缺少連贏、位置Q；這兩個彩池總額不計入分母。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。金額單位：萬。</p>
       <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
       <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
       <p class="candle-banner" id="histCandleBanner" hidden></p>
@@ -1193,7 +1193,7 @@ const state = {
   histCurveCount: null,
   histMoneyList: null,
   histCandles: null,
-  histCandlePool: 'WIN',
+  histCandlePool: 'COMBINED',
   histCandleHorse: null,
   histCandlePick: null,
   histDaysLoaded: false,
@@ -2686,10 +2686,10 @@ function renderHistCandleControls(data) {
   const horseBox = $('histCandleHorses');
   if (!poolBox || !horseBox) return;
   const pools = [
-    ['WIN', '獨贏'], ['PLA', '位置'], ['DBL_UP', '孖寶上'], ['DBL_DOWN', '孖寶下'],
+    ['COMBINED', '綜合'], ['WIN', '獨贏'], ['PLA', '位置'], ['DBL_UP', '孖寶上'], ['DBL_DOWN', '孖寶下'],
     ['QIN', '連贏'], ['QPL', '位置Q'],
   ];
-  if (!state.histCandlePool) state.histCandlePool = 'WIN';
+  if (!state.histCandlePool) state.histCandlePool = 'COMBINED';
   poolBox.innerHTML = pools.map(([id, label]) => {
     const spec = candlePoolSpec(data, id);
     const disabled = data && data.ready && spec && spec.per_horse === false
@@ -2703,6 +2703,7 @@ function renderHistCandleControls(data) {
     if (!btn || btn.disabled) return;
     state.histCandlePool = btn.getAttribute('data-pool');
     state.histCandlePick = null;
+    if ($('histCandleReadout')) $('histCandleReadout').textContent = '';
     renderHistCandleControls(state.histCandles);
     drawHistCandles();
   };
@@ -2724,6 +2725,7 @@ function renderHistCandleControls(data) {
     if (!btn) return;
     state.histCandleHorse = btn.getAttribute('data-horse');
     state.histCandlePick = null;
+    if ($('histCandleReadout')) $('histCandleReadout').textContent = '';
     renderHistCandleControls(state.histCandles);
     drawHistCandles();
   };
@@ -2787,12 +2789,15 @@ function drawHistCandles() {
     if (meta) meta.textContent = (data && data.message_zh) || '';
     return;
   }
+  const spec = candlePoolSpec(data, state.histCandlePool || 'COMBINED');
   if (banner) {
-    const note = data.density_note_zh || '';
+    const notes = [];
+    if (data.density_note_zh) notes.push(data.density_note_zh);
+    if (spec && spec.missing_zh) notes.push(spec.missing_zh);
+    const note = notes.join(' ');
     banner.hidden = !note;
     banner.textContent = note;
   }
-  const spec = candlePoolSpec(data, state.histCandlePool || 'WIN');
   if (!spec) {
     if (meta) meta.textContent = '此彩池尚無燭圖';
     return;
