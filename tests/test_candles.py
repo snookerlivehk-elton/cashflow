@@ -393,6 +393,10 @@ def test_history_page_has_candle_tab():
     assert "收市高於開市畫空心" in hist
     assert "收市低於開市畫實心" in hist
     assert "strokeRect" in PAGE_HTML
+    assert "histCandleScroll" in PAGE_HTML
+    assert "左右滑動看完整時間" in hist
+    live = PAGE_HTML[PAGE_HTML.find('id="view-live"') : PAGE_HTML.find('id="view-history"')]
+    assert "histCandleCanvas" not in live
     assert "佔比上升" not in PAGE_HTML
     assert "佔比回落" not in PAGE_HTML
     assert "估算" not in hist[hist.find("資金陰陽燭") : hist.find("歷史區間排名曲線")]

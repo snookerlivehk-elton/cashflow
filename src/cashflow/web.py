@@ -256,9 +256,14 @@ PAGE_HTML = """<!DOCTYPE html>
     width: 100%; height: 260px; display: block;
     background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
   }
+  .candle-scroll {
+    overflow-x: auto; -webkit-overflow-scrolling: touch;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(20, 27, 35, 0.85);
+  }
   #histCandleCanvas {
     width: 100%; height: 360px; display: block; cursor: pointer;
-    background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
+    background: transparent;
   }
   @media (max-width: 640px) {
     #histCandleCanvas { height: 400px; }
@@ -939,12 +944,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
-      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
+      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
       <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
       <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
       <p class="candle-banner" id="histCandleBanner" hidden></p>
       <div class="cp-meta" id="histCandleMeta"></div>
-      <canvas id="histCandleCanvas" width="900" height="280"></canvas>
+      <div class="candle-scroll" id="histCandleScroll">
+        <canvas id="histCandleCanvas" width="900" height="280"></canvas>
+      </div>
       <div class="legend" id="histCandleLegend"></div>
       <div class="candle-readout" id="histCandleReadout"></div>
     </section>
@@ -2763,7 +2770,13 @@ function drawHistCandles() {
     ctx.fillText('此彩池沒有可畫的格子', 24, H / 2);
     return;
   }
-  const cssW = Math.max(280, Math.floor(canvas.clientWidth || canvas.width));
+  const scroller = $('histCandleScroll');
+  const viewW = Math.max(280, Math.floor((scroller && scroller.clientWidth) || canvas.clientWidth || canvas.width));
+  const narrow = viewW < 640;
+  const cssW = narrow
+    ? Math.max(viewW, Math.ceil(64 + 28 + rows.length * 12))
+    : Math.max(280, viewW);
+  canvas.style.width = narrow ? (cssW + 'px') : '100%';
   const cssH = Math.max(240, Math.floor(canvas.clientHeight || canvas.height));
   const dpr = window.devicePixelRatio || 1;
   if (canvas.width !== Math.floor(cssW * dpr) || canvas.height !== Math.floor(cssH * dpr)) {
@@ -2774,7 +2787,8 @@ function drawHistCandles() {
   ctx.clearRect(0, 0, cssW, cssH);
   W = cssW;
   H = cssH;
-  const pad = { l: W < 520 ? 64 : 58, r: W < 520 ? 28 : 22, t: 22, b: 68 };
+  const keepScroll = scroller ? scroller.scrollLeft : 0;
+  const pad = { l: narrow ? 64 : 58, r: narrow ? 28 : 22, t: 56, b: 68 };
   let yMin = 0, yMax = 0.01;
   const bodyVals = [];
   const allBodyVals = [];
@@ -2836,7 +2850,7 @@ function drawHistCandles() {
   ctx.fillText(perHorse ? ((yMax * 100).toFixed(0) + '%') : moneyWan(yMax * 10000), pad.l - 6, pad.t + 4);
   ctx.fillText(perHorse ? ((yMin * 100).toFixed(0) + '%') : moneyWan(yMin * 10000), pad.l - 6, H - pad.b);
   const slot = (W - pad.l - pad.r) / rows.length;
-  const minLabelGap = W < 520 ? 40 : 42;
+  const minLabelGap = narrow ? 40 : 42;
   const labelEvery = Math.max(1, Math.ceil(minLabelGap / Math.max(slot, 1)));
   const picked = (state.histCandlePick != null && state.histCandlePick >= 0 && state.histCandlePick < rows.length)
     ? state.histCandlePick : null;
@@ -2902,6 +2916,7 @@ function drawHistCandles() {
     });
     ctx.stroke();
   }
+  const pctLabels = [];
   rows.forEach((row, i) => {
     const x = xAt(i);
     if (row.gap) {
@@ -2949,21 +2964,15 @@ function drawHistCandles() {
       }
       const closeOut = row.close > yMax + 1e-9 || row.close < yMin - 1e-9;
       if (closeOut || row.mark === 'burst' || row.mark === 'large') {
-        ctx.fillStyle = '#e8eef4';
-        ctx.font = '11px sans-serif';
-        ctx.textAlign = 'center';
         const label = ((row.close || 0) * 100).toFixed(1) + '%';
         const above = (row.close || 0) >= yMax;
-        const ly = above ? 12 : H - pad.b - 8;
-        ctx.fillText(label, Math.min(W - 28, Math.max(pad.l + 18, x)), ly);
+        pctLabels.push({ text: label, x, y: above ? 16 : H - pad.b - 10, above });
         if ((row.mark === 'burst' || row.mark === 'large' || closeOut) && high > yMax + 1e-9 && Math.abs(high - row.close) > 0.01) {
-          ctx.fillText('高 ' + (high * 100).toFixed(1) + '%', Math.min(W - 40, Math.max(pad.l + 24, x)), 24);
+          pctLabels.push({ text: '高 ' + (high * 100).toFixed(1) + '%', x, y: 34, above: true });
         }
         if ((row.mark === 'burst' || row.mark === 'large' || closeOut) && low < yMin - 1e-9 && Math.abs(low - row.close) > 0.01) {
-          ctx.fillText('低 ' + (low * 100).toFixed(1) + '%', Math.min(W - 40, Math.max(pad.l + 24, x)), H - pad.b - 8);
+          pctLabels.push({ text: '低 ' + (low * 100).toFixed(1) + '%', x, y: H - pad.b - 10, above: false });
         }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = color;
       }
     } else if (row.inflow != null && !row.blank) {
       const v = row.inflow / 10000;
@@ -2973,6 +2982,33 @@ function drawHistCandles() {
       ctx.fillRect(x - bodyW / 2, Math.min(y0, y1), bodyW, Math.max(2, Math.abs(y1 - y0)));
     }
   });
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#e8eef4';
+  const placed = [];
+  pctLabels.forEach((item) => {
+    const w = ctx.measureText(item.text).width;
+    let x = Math.min(W - 6 - w / 2, Math.max(pad.l + 6 + w / 2, item.x));
+    let y = item.y;
+    const overlaps = () => placed.some((p) => Math.abs(p.y - y) < 16 && Math.abs(p.x - x) < (p.w + w) / 2 + 6);
+    let guard = 0;
+    while (overlaps() && guard < 12) {
+      y += item.above ? 16 : -16;
+      if (item.above && y > pad.t - 2) {
+        y = item.y;
+        x = Math.min(W - 6 - w / 2, x + 24);
+      }
+      if (!item.above && y < H - pad.b - 46) {
+        y = item.y;
+        x = Math.min(W - 6 - w / 2, x + 24);
+      }
+      guard += 1;
+    }
+    placed.push({ x, y, w });
+    ctx.fillText(item.text, x, y);
+  });
+  ctx.textAlign = 'left';
+  if (scroller) scroller.scrollLeft = keepScroll;
   if (legend) {
     legend.innerHTML = perHorse
       ? '<span><i class="hollow"></i>空心：收市高於開市</span>'
@@ -3002,7 +3038,12 @@ function drawHistCandles() {
     if (state.histCandlePick != null) return;
     showCandleDetail(nearestCandle(ev.clientX));
   };
+  canvas.onpointerdown = (ev) => {
+    canvas.dataset.downX = String(ev.clientX);
+  };
   canvas.onclick = (ev) => {
+    const downX = Number(canvas.dataset.downX);
+    if (Number.isFinite(downX) && Math.abs(ev.clientX - downX) > 8) return;
     state.histCandlePick = nearestCandle(ev.clientX);
     drawHistCandles();
   };
