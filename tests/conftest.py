@@ -49,3 +49,39 @@ def seal_tail(snaps, *, lifecycle="SEALED"):
 @pytest.fixture(autouse=True)
 def _no_live_race_pages(monkeypatch):
     monkeypatch.setattr("cashflow.hypothetical_returns.fetch_race_runners", lambda *a, **k: [])
+
+
+def settle_day(
+    store,
+    results,
+    returns,
+    date_id,
+    *,
+    fetch: bool = False,
+    force_fetch: bool = False,
+    checkpoint_returns=None,
+    checkpoints=None,
+):
+    """Write stored 模擬投注 the way background finalize does after a meeting ends."""
+    from cashflow.checkpoint_stats import CHECKPOINT_LABELS
+    from cashflow.hypothetical_returns import (
+        settle_and_store_checkpoint_meeting,
+        settle_and_store_meeting,
+    )
+
+    stored = settle_and_store_meeting(
+        store, results, returns, date_id, fetch=fetch, force_fetch=force_fetch
+    )
+    if checkpoint_returns is not None and checkpoints is not None:
+        for label in CHECKPOINT_LABELS:
+            settle_and_store_checkpoint_meeting(
+                store,
+                results,
+                checkpoint_returns,
+                checkpoints,
+                date_id,
+                label,
+                fetch=fetch,
+                force_fetch=force_fetch,
+            )
+    return stored

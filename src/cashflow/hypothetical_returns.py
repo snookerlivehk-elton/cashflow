@@ -169,7 +169,8 @@ HINT_ZH = (
     "期間累計回報＝期間內淨回報合計。累計回報率＝期間內淨回報合計／成本合計。"
     "未中成本照扣，累計回報和累計回報率可以是負數。"
     "取不到賽果或派彩的場次標成未結算，不編造。"
-    "每場、每榜、每個彩池結算後寫入已存結果，歷史列表讀這份紀錄。"
+    "每場、每榜、每個彩池在賽日完結且官方派彩已存後寫入已存結果。"
+    "頁面只讀這份紀錄並加總。缺檔的場次顯示未結算，由背景補上。"
     "已結算的場次重新整理後仍保留。"
 )
 
@@ -939,6 +940,108 @@ def _history_date_ids(
     return sorted(ids)
 
 
+def _indexed_scenes(store: JsonlSnapshotStore, date_id: int) -> list[int]:
+    return sorted(
+        {
+            int(row["scene_num"])
+            for row in store.scene_summaries()
+            if int(row["date_id"]) == int(date_id)
+        }
+    )
+
+
+def _unsettled_race(date_id: int, scene: int, *, reason: str = "未結算") -> dict[str, Any]:
+    return {
+        "date_id": int(date_id),
+        "scene_num": int(scene),
+        "status": "unsettled",
+        "status_zh": "未結算",
+        "reason_zh": reason,
+    }
+
+
+def read_stored_meeting_returns(
+    store: JsonlSnapshotStore,
+    results: ResultStore,
+    returns: ReturnStore,
+    date_id: int,
+) -> dict[str, Any]:
+    """Read stored 模擬投注 only. Missing races stay 未結算; this path does not settle."""
+    stored = returns.load(date_id) or {}
+    races = dict(stored.get("races") or {})
+    scenes = set(_indexed_scenes(store, date_id))
+    for key in races:
+        try:
+            scenes.add(int(key))
+        except (TypeError, ValueError):
+            continue
+    official = (results.load(date_id) or {}).get("races") or {}
+    for key in official:
+        try:
+            scenes.add(int(key))
+        except (TypeError, ValueError):
+            continue
+    for scene in sorted(scenes):
+        key = str(scene)
+        if key not in races:
+            races[key] = _unsettled_race(date_id, scene)
+    meeting = results.load(date_id) or {}
+    return {
+        "date_id": int(date_id),
+        "race_date": stored.get("race_date") or meeting.get("race_date") or store.race_date_for(date_id),
+        "venue_zh": stored.get("venue_zh") or meeting.get("venue_zh"),
+        "source_url": stored.get("source_url") or meeting.get("source_url"),
+        "fetched_at": stored.get("fetched_at") or meeting.get("fetched_at"),
+        "fetch_error": stored.get("fetch_error"),
+        "status": stored.get("status") or "unsettled",
+        "races": races,
+    }
+
+
+def read_stored_checkpoint_returns(
+    store: JsonlSnapshotStore,
+    results: ResultStore,
+    checkpoint_returns: ReturnStore,
+    checkpoints: CheckpointBoardStore,
+    date_id: int,
+    label: str,
+) -> dict[str, Any]:
+    """Read stored checkpoint 模擬投注 only. Missing races stay 未結算."""
+    stored_all = checkpoint_returns.load(date_id) or {}
+    stored = dict((stored_all.get("checkpoints") or {}).get(label) or {})
+    races = dict(stored.get("races") or {})
+    scenes = set(_indexed_scenes(store, date_id))
+    scenes.update(checkpoints.index().get(int(date_id), []))
+    for key in races:
+        try:
+            scenes.add(int(key))
+        except (TypeError, ValueError):
+            continue
+    for scene in sorted(scenes):
+        key = str(scene)
+        if key not in races:
+            row = _unsettled_race(date_id, scene)
+            row["checkpoint"] = label
+            races[key] = row
+    meeting = results.load(date_id) or {}
+    return {
+        "date_id": int(date_id),
+        "checkpoint": label,
+        "race_date": (
+            stored.get("race_date")
+            or stored_all.get("race_date")
+            or meeting.get("race_date")
+            or store.race_date_for(date_id)
+        ),
+        "venue_zh": stored.get("venue_zh") or stored_all.get("venue_zh") or meeting.get("venue_zh"),
+        "source_url": stored.get("source_url") or meeting.get("source_url"),
+        "fetched_at": stored.get("fetched_at") or meeting.get("fetched_at"),
+        "fetch_error": stored.get("fetch_error"),
+        "status": stored.get("status") or "unsettled",
+        "races": races,
+    }
+
+
 def parse_race_date(raw: Any) -> date | None:
     if raw is None:
         return None
@@ -1372,16 +1475,15 @@ def evaluate_checkpoint_returns(
     available_dates: list[str] = []
     legacy: list[dict[str, Any]] = []
 
+    del fetch, force_fetch
     for did in date_ids:
-        stored = settle_and_store_checkpoint_meeting(
+        stored = read_stored_checkpoint_returns(
             store,
             results,
             checkpoint_returns,
             checkpoints,
             did,
             label,
-            fetch=fetch,
-            force_fetch=force_fetch,
         )
         race_day = parse_race_date(stored.get("race_date"))
         if race_day is not None:
@@ -1565,15 +1667,9 @@ def evaluate_hypothetical_returns(
     available_dates: list[str] = []
     legacy: list[dict[str, Any]] = []
 
+    del fetch, force_fetch
     for did in date_ids:
-        stored = settle_and_store_meeting(
-            store,
-            results,
-            returns,
-            did,
-            fetch=fetch,
-            force_fetch=force_fetch,
-        )
+        stored = read_stored_meeting_returns(store, results, returns, did)
         race_day = parse_race_date(stored.get("race_date"))
         if race_day is not None:
             available_dates.append(race_day.isoformat())

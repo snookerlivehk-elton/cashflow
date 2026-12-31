@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .candle_store import CandleStore, persist_sealed_candles
 from .candidates import has_candidates
 from .checkpoint_stats import CHECKPOINT_LABELS, fill_candidates
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
@@ -67,6 +68,48 @@ def day_is_finalized(
     )
 
 
+def persist_sealed_checkpoints(
+    store: JsonlSnapshotStore,
+    checkpoints: CheckpointBoardStore,
+    *,
+    late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
+) -> None:
+    """Write locked checkpoint files for sealed races. Does not settle 模擬投注."""
+    for date_id in store.date_ids():
+        for scene in store.scenes_for(date_id):
+            if not store.scene_is_sealed(scene, date_id):
+                continue
+            board = checkpoints.load(scene, date_id=date_id)
+            if (
+                board is not None
+                and board.sealed
+                and board.stat_boards_locked
+                and board.scoring_version == SCORING_VERSION
+            ):
+                continue
+            ensure_checkpoints_for_scene(
+                store,
+                checkpoints,
+                scene,
+                date_id=date_id,
+                late_window_sec=late_window_sec,
+            )
+
+
+def persist_sealed_display(
+    store: JsonlSnapshotStore,
+    checkpoints: CheckpointBoardStore,
+    candles: CandleStore,
+    *,
+    late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
+) -> None:
+    """Write sealed checkpoint and candle files. Does not settle 模擬投注."""
+    persist_sealed_checkpoints(
+        store, checkpoints, late_window_sec=late_window_sec
+    )
+    persist_sealed_candles(store, candles)
+
+
 def finalize_day(
     store: JsonlSnapshotStore,
     checkpoints: CheckpointBoardStore,
@@ -80,24 +123,34 @@ def finalize_day(
 ) -> bool:
     """Write checkpoints, results and 模擬投注 for one day. True when complete."""
     def sealed_scenes() -> list[int]:
-        return [
-            scene
-            for scene in store.scenes_for(date_id)
-            if resolve_seal(store.load_scene(scene, date_id=date_id)).sealed
-        ]
+        raw = store.scenes_for(date_id)
+        if raw:
+            return [
+                scene
+                for scene in raw
+                if resolve_seal(store.load_scene(scene, date_id=date_id)).sealed
+            ]
+        sealed = []
+        for scene in checkpoints.index().get(int(date_id), []):
+            board = checkpoints.load(scene, date_id=date_id)
+            if board is not None and board.sealed:
+                sealed.append(scene)
+        return sealed
 
     scenes = sealed_scenes()
     if not scenes:
         return False
-    every = len(store.scenes_for(date_id))
+    every = len(store.scenes_for(date_id)) or len(scenes)
     for scene in scenes:
         board = checkpoints.load(scene, date_id=date_id)
+        snaps = store.load_scene(scene, date_id=date_id)
         if (
             board is not None
             and board.stat_boards_locked
             and board.scoring_version == SCORING_VERSION
             and not has_candidates(board)
-            and fill_candidates(board, store.load_scene(scene, date_id=date_id))
+            and snaps
+            and fill_candidates(board, snaps)
         ):
             checkpoints.save(board)
     form_dir = default_form_dir(store.path)
@@ -140,9 +193,21 @@ def finalize_pending_days(
     """Finalize every stored day except ``skip_date_id``. Returns completed days."""
     finished: list[int] = []
     done = set() if done is None else done
-    for date_id in reversed(store.date_ids()):
-        if date_id in done or date_id == skip_date_id:
+    date_ids = set(store.date_ids())
+    date_ids.update(results.list_date_ids())
+    date_ids.update(returns.list_date_ids())
+    date_ids.update(checkpoint_returns.list_date_ids())
+    date_ids.update(checkpoints.index())
+    for date_id in reversed(sorted(date_ids)):
+        if date_id == skip_date_id:
             continue
+        if date_id in done:
+            scenes = store.scenes_for(date_id) or checkpoints.index().get(int(date_id), [])
+            if scenes and day_is_finalized(
+                results, returns, checkpoint_returns, date_id, scenes
+            ):
+                continue
+            done.discard(date_id)
         try:
             ok = finalize_day(
                 store,

@@ -50,7 +50,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
-Live board copy: **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (獨贏側 + 位置, where 獨贏側 is WIN plus 孖寶, plus 連贏 and 位置Q when stored); **檢查點區間資金／排名** is each T-N / 封盤 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
+Live board copy: **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (獨贏側 + 位置, where 獨贏側 is WIN plus 孖寶, plus 連贏 and 位置Q when stored); **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
@@ -58,7 +58,8 @@ Live board copy: **區間資金指數** is the money inflow of the latest adjace
 | `GET /api/health` | Health check |
 | `GET /api/leaderboard?scene=&window=` | Live rank from the latest adjacent snapshot interval (`window` is ignored) |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
-| `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve |
+| `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve. 已封盤場次只讀已存檔 |
+| `GET /api/candles?scene=&date_id=` | 已存每匹馬資金陰陽燭。歷史頁只讀此檔，打開頁面不重算 |
 | `GET /api/results?scene=&date_id=` | Stored official finishing order for history boards (read only) |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q share (reference only; freezes at 封盤) |
@@ -66,8 +67,8 @@ Live board copy: **區間資金指數** is the money inflow of the latest adjace
 | `GET /api/index-boards?scene=&date_id=` | 落飛 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
-| `GET /api/history` | Retained ~15 race days + per-scene curve/checkpoint flags |
-| `GET /api/hypothetical-returns?pool=&from=&to=` | Independent history list of period cumulative hypothetical $10 returns by ranking board |
+| `GET /api/history` | Retained ~15 race days from the day index; does not scan every snapshot |
+| `GET /api/hypothetical-returns?pool=&from=&to=` | Read stored 模擬投注 and total them. Does not load snapshots, re-judge 封盤, or fetch results |
 | `GET /api/ops` | Lean ops: event ring + snapshot gaps + retention |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 

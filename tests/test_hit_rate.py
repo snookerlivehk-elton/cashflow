@@ -17,8 +17,10 @@ from cashflow.hkjc_results import parse_local_results, withdrawn_horses
 from cashflow.hypothetical_returns import (
     ensure_meeting_results,
     evaluate_hypothetical_returns,
+    settle_and_store_meeting,
     settle_pool_bet,
 )
+from conftest import settle_day
 from cashflow.models import OddsSnapshot, parse_fetched_at
 from cashflow.rank_points import build_interval_rank_points
 from cashflow.result_store import ResultStore
@@ -75,7 +77,7 @@ def _meeting(tmp_path):
 
 def test_returns_report_hit_rate_baseline_and_incomplete(tmp_path, monkeypatch):
     store, results, returns = _meeting(tmp_path)
-    evaluate_hypothetical_returns(store, results, returns, date_id=574, fetch=False)
+    settle_day(store, results, returns, 574)
     stored = returns.load(574)
     for rec in stored["races"].values():
         for key in ("odds_win", "seal_odds_win", "withdrawn"):
@@ -90,6 +92,7 @@ def test_returns_report_hit_rate_baseline_and_incomplete(tmp_path, monkeypatch):
 
     monkeypatch.setattr("cashflow.hypothetical_returns.fetch_race_runners", runners)
     ensure_meeting_results(store, results, 574, runners=True)
+    settle_and_store_meeting(store, results, returns, 574, fetch=False)
     payload = evaluate_hypothetical_returns(store, results, returns, date_id=574, fetch=False)
     assert returns.load(574)["races"]["1"]["withdrawn"] == ["3"]
     assert payload["n_incomplete"] == 1 and payload["incomplete"][0]["scene_num"] == 2
@@ -111,9 +114,15 @@ def test_checkpoint_returns_carry_baseline(tmp_path):
     results = ResultStore(tmp_path / "results")
     results.save(571, {"date_id": 571, "race_date": "2026-12-16", "races": {"5": _official_race(5, "7", 30.0)}})
     cp_returns = ReturnStore(tmp_path / "returns" / "checkpoints")
+    checkpoints = CheckpointBoardStore(tmp_path / "checkpoints")
+    returns = ReturnStore(tmp_path / "returns")
+    settle_day(
+        store, results, returns, 571,
+        checkpoint_returns=cp_returns, checkpoints=checkpoints,
+    )
     payload = evaluate_hypothetical_returns(
-        store, results, ReturnStore(tmp_path / "returns"), fetch=False, checkpoint="T-5",
-        checkpoint_returns=cp_returns, checkpoints=CheckpointBoardStore(tmp_path / "checkpoints"),
+        store, results, returns, fetch=False, checkpoint="T-5",
+        checkpoint_returns=cp_returns, checkpoints=checkpoints,
     )
     assert payload["baseline"]["hit_rate"] == 1.0
     rec = cp_returns.load(571)["checkpoints"]["T-5"]["races"]["5"]
