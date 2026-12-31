@@ -43,6 +43,7 @@ from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .checkpoints import SEALED_LABEL, frame_by_label
 from .consensus import WEIGHTS
 from .seal import effective_lifecycle, resolve_seal
+from .candle_store import CandleStore, candles_payload, default_candle_dir
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene
 from .curves import (
     DEFAULT_LATE_WINDOW_SEC,
@@ -78,7 +79,11 @@ from .poller import Poller, PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .combo_store import ComboStore, default_combo_dir
 from .money_list import build_money_list
-from .finalize import FINALIZE_INTERVAL_SEC, finalize_pending_days, persist_sealed_checkpoints
+from .finalize import (
+    FINALIZE_INTERVAL_SEC,
+    finalize_pending_days,
+    persist_sealed_display,
+)
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
 from .changelog import changelog_payload, render_changelog_html
@@ -251,6 +256,21 @@ PAGE_HTML = """<!DOCTYPE html>
     width: 100%; height: 260px; display: block;
     background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
   }
+  #histCandleCanvas {
+    width: 100%; height: 280px; display: block;
+    background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
+  }
+  .candle-tools { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.2rem 0 0.55rem; }
+  .candle-tools button {
+    font: inherit; font-weight: 600; font-size: 0.78rem;
+    padding: 0.32rem 0.55rem; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--muted); cursor: pointer;
+  }
+  .candle-tools button.active {
+    background: var(--accent); color: #04140c; border-color: transparent;
+  }
+  .candle-banner { color: var(--warn); font-size: 0.82rem; margin: 0 0 0.55rem; }
+  .candle-readout { font-size: 0.8rem; color: var(--muted); min-height: 1.3rem; margin-top: 0.45rem; }
   .legend {
     display: flex; flex-wrap: wrap; gap: 0.55rem 1rem;
     margin-top: 0.5rem; font-size: 0.78rem; color: var(--muted);
@@ -911,6 +931,17 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
+    <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
+      <h2>資金陰陽燭</h2>
+      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
+      <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
+      <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
+      <p class="candle-banner" id="histCandleBanner" hidden></p>
+      <div class="cp-meta" id="histCandleMeta"></div>
+      <canvas id="histCandleCanvas" width="900" height="280"></canvas>
+      <div class="legend" id="histCandleLegend"></div>
+      <div class="candle-readout" id="histCandleReadout"></div>
+    </section>
     <section class="panel" id="histRankCurvePanel" data-section-tab="rankcurve" hidden>
       <h2>歷史區間排名曲線</h2>
       <p class="hint">點時間軸節點可回看該區間。節點是開始賠率、30'、15'、10'、5'、4'、3'、2'、1'、0'。橫軸同樣是這些節點，縱軸是該區間名次，第 1 名在頂。金額是該區間合計，單位萬。預設只畫此圖旁邊排名的前 6 匹，可點選要顯示的馬。排名表仍列出全場。沒有紀錄的節點不補。</p>
@@ -1126,6 +1157,9 @@ const state = {
   histFinishText: '',
   histCurveCount: null,
   histMoneyList: null,
+  histCandles: null,
+  histCandlePool: 'WIN',
+  histCandleHorse: null,
   histDaysLoaded: false,
   liveMoneyList: null,
   guideReturns: null,
@@ -1184,6 +1218,7 @@ const SECTION_PAGES = {
     tabs: [
       { id: 'returns', title: '模擬投注回報' },
       { id: 'money', title: '綜合資金列表' },
+      { id: 'candles', title: '資金陰陽燭' },
       { id: 'rankcurve', title: '歷史區間排名曲線' },
       { id: 'rank', title: '歷史累計名次指數' },
       { id: 'shorten', title: '歷史落飛指數（參考）' },
@@ -1383,6 +1418,9 @@ function redrawSectionCharts(page, tab) {
   if (page === 'history' && tab === 'rankcurve') applyNodeReplay(true);
   if (page === 'history' && tab === 'curve') {
     drawCurve('histCurveCanvas', 'histCurveLegend', state.histCurve, null);
+  }
+  if (page === 'history' && tab === 'candles') {
+    drawHistCandles();
   }
 }
 
@@ -2254,11 +2292,18 @@ function clearHistSceneView() {
   state.histCheckpoints = null;
   state.histCpLabel = null;
   state.histMoneyList = null;
+  state.histCandles = null;
   state.histTimelineKey = null;
   paintHistMeta();
   if ($('histPoolStrip')) $('histPoolStrip').innerHTML = '';
   if ($('histMoneyListBoard')) $('histMoneyListBoard').innerHTML = '<p class="empty">載入中…</p>';
   if ($('histMoneyListMeta')) $('histMoneyListMeta').textContent = '';
+  if ($('histCandleMeta')) $('histCandleMeta').textContent = '';
+  if ($('histCandleBanner')) { $('histCandleBanner').hidden = true; $('histCandleBanner').textContent = ''; }
+  if ($('histCandleReadout')) $('histCandleReadout').textContent = '';
+  if ($('histCandlePools')) $('histCandlePools').innerHTML = '';
+  if ($('histCandleHorses')) $('histCandleHorses').innerHTML = '';
+  drawHistCandles();
   if ($('histCpTabs')) $('histCpTabs').innerHTML = '';
   if ($('histCpMeta')) $('histCpMeta').textContent = '';
   if ($('histCpBoard')) $('histCpBoard').innerHTML = '<p class="empty">載入中…</p>';
@@ -2574,6 +2619,253 @@ async function loadHistMoneyList(seq, dateId, scene) {
     if (!histLoadCurrent(seq, dateId, scene)) return;
     if ($('histMoneyListBoard')) $('histMoneyListBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('histMoneyListMeta')) $('histMoneyListMeta').textContent = '';
+  }
+}
+
+function candlePoolSpec(data, poolId) {
+  return data && data.pools ? data.pools[poolId] : null;
+}
+
+function renderHistCandleControls(data) {
+  const poolBox = $('histCandlePools');
+  const horseBox = $('histCandleHorses');
+  if (!poolBox || !horseBox) return;
+  const pools = [
+    ['WIN', '獨贏'], ['PLA', '位置'], ['DBL_UP', '孖寶上'], ['DBL_DOWN', '孖寶下'],
+    ['QIN', '連贏'], ['QPL', '位置Q'],
+  ];
+  if (!state.histCandlePool) state.histCandlePool = 'WIN';
+  poolBox.innerHTML = pools.map(([id, label]) => {
+    const spec = candlePoolSpec(data, id);
+    const disabled = data && data.ready && spec && spec.per_horse === false
+      && !(spec.pool_totals && spec.pool_totals.length);
+    const cls = id === state.histCandlePool ? 'active' : '';
+    return '<button type="button" data-pool="' + id + '" class="' + cls + '"'
+      + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+  }).join('');
+  poolBox.onclick = (ev) => {
+    const btn = ev.target.closest('button[data-pool]');
+    if (!btn || btn.disabled) return;
+    state.histCandlePool = btn.getAttribute('data-pool');
+    renderHistCandleControls(state.histCandles);
+    drawHistCandles();
+  };
+  const spec = candlePoolSpec(data, state.histCandlePool);
+  const horses = (data && data.horses) || [];
+  if (!spec || spec.per_horse === false) {
+    horseBox.innerHTML = '<span class="pick-label">此彩池只顯示總額</span>';
+    return;
+  }
+  if (state.histCandleHorse == null || !horses.includes(state.histCandleHorse)) {
+    state.histCandleHorse = horses[0] || null;
+  }
+  horseBox.innerHTML = '<span class="pick-label">馬</span>' + horses.map((h) => {
+    const on = h === state.histCandleHorse ? ' on' : '';
+    return '<button type="button" class="rank-pick' + on + '" data-horse="' + h + '">' + h + '</button>';
+  }).join('');
+  horseBox.onclick = (ev) => {
+    const btn = ev.target.closest('button[data-horse]');
+    if (!btn) return;
+    state.histCandleHorse = btn.getAttribute('data-horse');
+    renderHistCandleControls(state.histCandles);
+    drawHistCandles();
+  };
+}
+
+function candleMarkZh(mark) {
+  if (mark === 'large') return '大額';
+  if (mark === 'burst') return '突發';
+  if (mark === 'ordinary') return '普通流入';
+  return '';
+}
+
+function drawHistCandles() {
+  const canvas = $('histCandleCanvas');
+  const legend = $('histCandleLegend');
+  const meta = $('histCandleMeta');
+  const banner = $('histCandleBanner');
+  const readout = $('histCandleReadout');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (legend) legend.innerHTML = '';
+  const data = state.histCandles;
+  if (!data || !data.ready) {
+    ctx.fillStyle = '#8b9aab';
+    ctx.font = '14px sans-serif';
+    ctx.fillText((data && data.message_zh) || '尚無燭圖', 24, H / 2);
+    if (meta) meta.textContent = (data && data.message_zh) || '';
+    return;
+  }
+  if (banner) {
+    const note = data.density_note_zh || '';
+    banner.hidden = !note;
+    banner.textContent = note;
+  }
+  const spec = candlePoolSpec(data, state.histCandlePool || 'WIN');
+  if (!spec) {
+    if (meta) meta.textContent = '此彩池尚無燭圖';
+    return;
+  }
+  const perHorse = spec.per_horse !== false;
+  const horse = state.histCandleHorse;
+  const rows = perHorse && horse && spec.horses ? (spec.horses[horse] || []) : (spec.pool_totals || []);
+  if (meta) {
+    meta.textContent = (spec.label_zh || '') + (perHorse && horse ? (' · 馬 ' + horse) : ' · 彩池總額')
+      + ' · 30 秒一格 · 金額單位：萬';
+  }
+  if (!rows.length) {
+    ctx.fillStyle = '#8b9aab';
+    ctx.font = '14px sans-serif';
+    ctx.fillText('此彩池沒有可畫的格子', 24, H / 2);
+    return;
+  }
+  const pad = { l: 52, r: 16, t: 16, b: 28 };
+  let yMin = 0, yMax = 0.01;
+  rows.forEach((row) => {
+    if (perHorse) {
+      ['open', 'high', 'low', 'close'].forEach((k) => {
+        if (row[k] == null) return;
+        yMin = Math.min(yMin, row[k]);
+        yMax = Math.max(yMax, row[k]);
+      });
+    } else if (row.inflow != null) {
+      yMin = Math.min(yMin, row.inflow / 10000);
+      yMax = Math.max(yMax, row.inflow / 10000);
+    }
+  });
+  if (yMax - yMin < 0.05) yMax = yMin + 0.05;
+  if (perHorse && (yMax - yMin) > 1.6) {
+    yMin = Math.max(yMin, -0.25);
+    yMax = Math.min(yMax, 1.25);
+    if (yMax - yMin < 0.5) { yMin = -0.25; yMax = 1.25; }
+  }
+  const xAt = (i) => pad.l + ((i + 0.5) / rows.length) * (W - pad.l - pad.r);
+  const yAt = (v) => {
+    const clipped = Math.max(yMin, Math.min(yMax, v));
+    return pad.t + (1 - (clipped - yMin) / (yMax - yMin)) * (H - pad.t - pad.b);
+  };
+  ctx.strokeStyle = '#2a3542';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad.l, pad.t);
+  ctx.lineTo(pad.l, H - pad.b);
+  ctx.lineTo(W - pad.r, H - pad.b);
+  ctx.stroke();
+  if (yMin < 0 && yMax > 0) {
+    ctx.strokeStyle = '#3a4654';
+    ctx.beginPath();
+    ctx.moveTo(pad.l, yAt(0));
+    ctx.lineTo(W - pad.r, yAt(0));
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#8b9aab';
+  ctx.font = '11px sans-serif';
+  ctx.fillText(perHorse ? ((yMax * 100).toFixed(0) + '%') : moneyWan(yMax * 10000), 4, pad.t + 10);
+  ctx.fillText(perHorse ? ((yMin * 100).toFixed(0) + '%') : moneyWan(yMin * 10000), 4, H - pad.b);
+  ctx.fillText(shortTime(rows[0].t), pad.l, H - 8);
+  ctx.fillText(shortTime(rows[rows.length - 1].t), W - pad.r - 48, H - 8);
+  const bodyW = Math.max(3, Math.min(10, ((W - pad.l - pad.r) / rows.length) * 0.55));
+  rows.forEach((row, i) => {
+    const x = xAt(i);
+    if (row.gap) {
+      ctx.strokeStyle = '#c9a227';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.t);
+      ctx.lineTo(x, H - pad.b);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      return;
+    }
+    if (perHorse) {
+      if (row.blank || row.open == null || row.close == null) return;
+      const up = row.close >= row.open;
+      const color = row.mark === 'large' ? '#f0c14b' : (row.mark === 'burst' ? '#e08a3c' : (up ? '#3d9a6a' : '#c45c5c'));
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = row.mark === 'burst' || row.mark === 'large' ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(x, yAt(row.high));
+      ctx.lineTo(x, yAt(row.low));
+      ctx.stroke();
+      const top = yAt(Math.max(row.open, row.close));
+      const bot = yAt(Math.min(row.open, row.close));
+      const h = Math.max(4, bot - top);
+      ctx.fillRect(x - bodyW / 2, top - (h - Math.max(1, bot - top)) / 2, bodyW, h);
+      if (row.share != null) {
+        ctx.fillStyle = '#5b8def';
+        ctx.fillRect(x - 1.2, yAt(row.share) - 1.2, 2.4, 2.4);
+      }
+    } else if (row.inflow != null && !row.blank) {
+      const v = row.inflow / 10000;
+      ctx.fillStyle = v >= 0 ? '#3d9a6a' : '#c45c5c';
+      const y0 = yAt(0);
+      const y1 = yAt(v);
+      ctx.fillRect(x - bodyW / 2, Math.min(y0, y1), bodyW, Math.max(1, Math.abs(y1 - y0)));
+    }
+  });
+  if (legend) {
+    legend.innerHTML = perHorse
+      ? '<span><i style="background:#3d9a6a"></i>佔比上升</span>'
+        + '<span><i style="background:#c45c5c"></i>佔比回落</span>'
+        + '<span><i style="background:#e08a3c"></i>突發</span>'
+        + '<span><i style="background:#f0c14b"></i>大額</span>'
+        + '<span><i style="background:#5b8def"></i>持份參考</span>'
+        + '<span>黃虛線：缺幀</span>'
+      : '<span>彩池總額流入</span><span>黃虛線：缺幀</span>';
+  }
+  canvas.onmousemove = (ev) => {
+    if (!readout) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) * (canvas.width / rect.width);
+    let best = 0, bestD = 1e9;
+    rows.forEach((row, i) => {
+      const d = Math.abs(xAt(i) - x);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    const row = rows[best];
+    if (row.gap) {
+      readout.textContent = shortTime(row.t) + ' · 缺幀，不補造高低';
+      return;
+    }
+    if (perHorse) {
+      if (row.blank) {
+        readout.textContent = shortTime(row.t) + ' · 彩池流入未達門檻，留空'
+          + (row.pool_inflow == null ? '' : ' · 彩池流入 ' + moneyWan(row.pool_inflow));
+        return;
+      }
+      readout.textContent = shortTime(row.t)
+        + ' · 開 ' + ((row.open || 0) * 100).toFixed(1) + '%'
+        + ' 高 ' + ((row.high || 0) * 100).toFixed(1) + '%'
+        + ' 低 ' + ((row.low || 0) * 100).toFixed(1) + '%'
+        + ' 收 ' + ((row.close || 0) * 100).toFixed(1) + '%'
+        + ' · 該馬流入 ' + moneyWan(row.horse_inflow)
+        + ' · 彩池流入 ' + moneyWan(row.pool_inflow)
+        + (row.mark ? ' · ' + candleMarkZh(row.mark) : '');
+    } else {
+      readout.textContent = shortTime(row.t) + ' · 彩池流入 ' + moneyWan(row.inflow)
+        + ' · 彩池總額 ' + moneyWan(row.pool);
+    }
+  };
+}
+
+async function loadHistCandles(seq, dateId, scene) {
+  try {
+    const res = await fetch('/api/candles?scene=' + encodeURIComponent(scene)
+      + '&date_id=' + encodeURIComponent(dateId));
+    const data = await res.json();
+    if (!histLoadCurrent(seq, dateId, scene)) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    state.histCandles = data;
+    renderHistCandleControls(data);
+    drawHistCandles();
+  } catch (e) {
+    if (!histLoadCurrent(seq, dateId, scene)) return;
+    state.histCandles = { ready: false, message_zh: '燭圖載入失敗：' + (e.message || e) };
+    renderHistCandleControls(state.histCandles);
+    drawHistCandles();
   }
 }
 
@@ -4213,6 +4505,8 @@ async function loadHistScene() {
   if (!histLoadCurrent(seq, dateId, scene)) return;
   await loadHistMoneyList(seq, dateId, scene);
   if (!histLoadCurrent(seq, dateId, scene)) return;
+  await loadHistCandles(seq, dateId, scene);
+  if (!histLoadCurrent(seq, dateId, scene)) return;
   try {
     const cres = await fetch(
       '/api/curves?scene=' + encodeURIComponent(scene)
@@ -5276,6 +5570,10 @@ def _default_checkpoint_dir(store_path: str) -> str:
     return str(Path(store_path).resolve().parent / "checkpoints")
 
 
+def _default_candle_dir(store_path: str) -> str:
+    return str(default_candle_dir(store_path))
+
+
 def _default_results_dir(store_path: str) -> str:
     return str(default_results_dir(store_path))
 
@@ -5575,6 +5873,7 @@ class AppState:
         default_refresh_mode: str = "auto",
         curve_dir: str | None = None,
         checkpoint_dir: str | None = None,
+        candle_dir: str | None = None,
         results_dir: str | None = None,
         returns_dir: str | None = None,
         checkpoint_returns_dir: str | None = None,
@@ -5591,6 +5890,7 @@ class AppState:
         self.checkpoints = CheckpointBoardStore(
             checkpoint_dir or _default_checkpoint_dir(store_path)
         )
+        self.candles = CandleStore(candle_dir or default_candle_dir(store_path))
         self.results = ResultStore(results_dir or default_results_dir(store_path))
         self.returns = ReturnStore(returns_dir or default_returns_dir(store_path))
         returns_root = Path(returns_dir or default_returns_dir(store_path))
@@ -5634,8 +5934,11 @@ class AppState:
         self._finalized_days: set[int] = set()
         self._finalize_started = False
         self.last_retention: dict[str, Any] = self.run_retention()
-        persist_sealed_checkpoints(
-            self.store, self.checkpoints, late_window_sec=self.late_window_sec
+        persist_sealed_display(
+            self.store,
+            self.checkpoints,
+            self.candles,
+            late_window_sec=self.late_window_sec,
         )
         if enable_poller:
             self.start_poller()
@@ -5966,8 +6269,11 @@ class AppState:
 
     def finalize_days(self) -> list[int]:
         """Finalize finished race days; the live meeting waits until it ends."""
-        persist_sealed_checkpoints(
-            self.store, self.checkpoints, late_window_sec=self.late_window_sec
+        persist_sealed_display(
+            self.store,
+            self.checkpoints,
+            self.candles,
+            late_window_sec=self.late_window_sec,
         )
         live = self.poller.date_id if self.poller.meeting_active else None
         if self.poller.meeting_active and live is None:
@@ -6219,6 +6525,22 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
                 self._json(200, state.results_payload(scene, date_id=date_id))
+                return
+            if path == "/api/candles":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(
+                    200,
+                    candles_payload(
+                        state.candles,
+                        scene=scene,
+                        date_id=request_date_id(state, date_id),
+                    ),
+                )
                 return
             if path == "/api/checkpoints":
                 try:
@@ -6493,6 +6815,7 @@ def build_state_from_env() -> AppState:
         curve_dir=os.environ.get("CURVE_DIR") or _default_curve_dir(store_path),
         checkpoint_dir=os.environ.get("CHECKPOINT_DIR")
         or _default_checkpoint_dir(store_path),
+        candle_dir=os.environ.get("CANDLE_DIR") or _default_candle_dir(store_path),
         results_dir=os.environ.get("RESULTS_DIR") or _default_results_dir(store_path),
         returns_dir=os.environ.get("RETURNS_DIR") or _default_returns_dir(store_path),
         fetch_hkjc_results=_env_bool("FETCH_HKJC_RESULTS", True),

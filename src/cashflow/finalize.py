@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .candle_store import CandleStore, persist_sealed_candles
 from .candidates import has_candidates
 from .checkpoint_stats import CHECKPOINT_LABELS, fill_candidates
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
@@ -93,6 +94,20 @@ def persist_sealed_checkpoints(
                 date_id=date_id,
                 late_window_sec=late_window_sec,
             )
+
+
+def persist_sealed_display(
+    store: JsonlSnapshotStore,
+    checkpoints: CheckpointBoardStore,
+    candles: CandleStore,
+    *,
+    late_window_sec: float = DEFAULT_LATE_WINDOW_SEC,
+) -> None:
+    """Write sealed checkpoint and candle files. Does not settle 模擬投注."""
+    persist_sealed_checkpoints(
+        store, checkpoints, late_window_sec=late_window_sec
+    )
+    persist_sealed_candles(store, candles)
 
 
 def finalize_day(
