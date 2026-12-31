@@ -40,7 +40,8 @@ from .checkpoint_stats import (
     PICK_BOARD_IDS,
 )
 from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
-from .checkpoints import SEALED_LABEL
+from .checkpoints import SEALED_LABEL, frame_by_label
+from .consensus import WEIGHTS
 from .seal import effective_lifecycle, resolve_seal
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene
 from .curves import (
@@ -77,7 +78,7 @@ from .poller import Poller, PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .combo_store import ComboStore, default_combo_dir
 from .money_list import build_money_list
-from .finalize import FINALIZE_INTERVAL_SEC, finalize_pending_days
+from .finalize import FINALIZE_INTERVAL_SEC, finalize_pending_days, persist_sealed_checkpoints
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
 from .changelog import changelog_payload, render_changelog_html
@@ -5322,6 +5323,102 @@ def _checkpoint_reached(
     return False
 
 
+def _live_boards_from_frame(frame: Any) -> dict[str, Any]:
+    boards = dict(getattr(frame, "stat_boards", None) or {})
+    boards["latest_interval"] = interval_stat_rows(
+        [
+            {
+                "rank": row.rank,
+                "horse": row.horse,
+                "delta_investment_est": row.delta_investment_est,
+                "odds": row.odds,
+            }
+            for row in (getattr(frame, "leaderboard", None) or [])
+        ]
+    )
+    if "consensus" not in boards:
+        boards["consensus"] = {"horses": [], "weights": dict(WEIGHTS), "empty": True}
+    return boards
+
+
+def _sealed_stats_payload(
+    app: "AppState",
+    *,
+    scene: int,
+    date_id: int | None,
+) -> dict[str, Any]:
+    """Sealed stats read the stored checkpoint file. Do not recompute on open."""
+    board = app.checkpoints.load(scene, date_id=date_id) if date_id is not None else None
+    frames = list(board.frames) if board is not None else []
+    sealed_frame = frame_by_label(board, SEALED_LABEL) if board is not None else None
+    if sealed_frame is None and frames:
+        sealed_frame = frames[-1]
+    live = _live_boards_from_frame(sealed_frame) if sealed_frame is not None else {
+        "consensus": {"horses": [], "weights": dict(WEIGHTS), "empty": True},
+        "latest_interval": [],
+    }
+    previous_live = None
+    if len(frames) >= 2:
+        previous_live = _live_boards_from_frame(frames[-2])
+    nodes = []
+    for frame in frames:
+        nodes.append(
+            {
+                "label": frame.label,
+                "label_zh": checkpoint_label_zh(frame.label),
+                "t": frame.t,
+                "target_t": frame.target_t,
+                "reached": True,
+                "fixed": bool(board and board.stat_boards_locked),
+                "locked": bool(board and board.stat_boards_locked),
+                "lag_sec": frame.lag_sec,
+                "stale_sample": "stale_sample" in frame.flags,
+                "lag_zh": (
+                    f"快照落後 {round(frame.lag_sec)} 秒"
+                    if "stale_sample" in frame.flags and frame.lag_sec is not None
+                    else None
+                ),
+            }
+        )
+    boards = {}
+    for board_id in (
+        "consensus",
+        "latest_interval",
+        "odds_shorten",
+        "pla_catchup",
+        "rank_points",
+        "burst_count",
+    ):
+        boards[board_id] = build_board_timeline(
+            live_boards=live,
+            frames=frames,
+            board_id=board_id,
+            previous_live_boards=previous_live,
+        )
+    consensus = live.get("consensus") or {}
+    return {
+        "scene_num": scene,
+        "date_id": date_id,
+        "race_date": app.race_date_for(date_id),
+        "sealed": True,
+        "locked": bool(board and board.stat_boards_locked),
+        "scoring_version": None if board is None else board.scoring_version,
+        "anchor": None if board is None else board.anchor,
+        "post_time": None if board is None else board.post_time,
+        "labels": [frame.label for frame in frames] or list(CHECKPOINT_LABELS),
+        "nodes": nodes,
+        "live": live,
+        "boards": boards,
+        "weights": dict(consensus.get("weights") or WEIGHTS),
+        "hint_zh": (
+            "總覽列出綜合指數、區間資金指數、落飛指數、位置追趕指數、累計名次指數、突發流入指數的臨場前 6 名馬號和即時名次變動。"
+            "臨場顯示最新值。封盤前 T-N 距最新快照 N 分鐘，封盤後固定為封盤前 N 分鐘。檢查點分數和名次由該節點時間之前的快照重算後保存。"
+            "檢查點變動相對上一檢查點。即時名次變動相對上一幀計分。"
+            "封盤後節點鎖定。綜合指數的檢查點用該節點已存的區間排名和累計資金名次。"
+        ),
+    }
+
+
 def stats_payload(
     app: "AppState",
     *,
@@ -5330,10 +5427,14 @@ def stats_payload(
 ) -> dict[str, Any]:
     """Live board values plus stored checkpoint score/rank/change."""
     resolved = request_date_id(app, date_id)
+    if resolved is not None and app.store.scene_is_sealed(scene, resolved):
+        return _sealed_stats_payload(app, scene=scene, date_id=resolved)
     snaps = app.store.load_scene(scene, date_id=resolved)
     if resolved is None and snaps and snaps[-1].date_id is not None:
         resolved = snaps[-1].date_id
         snaps = [s for s in snaps if s.date_id == resolved]
+        if app.store.scene_is_sealed(scene, resolved):
+            return _sealed_stats_payload(app, scene=scene, date_id=resolved)
     board = ensure_checkpoints_for_scene(
         app.store,
         app.checkpoints,
@@ -5533,6 +5634,9 @@ class AppState:
         self._finalized_days: set[int] = set()
         self._finalize_started = False
         self.last_retention: dict[str, Any] = self.run_retention()
+        persist_sealed_checkpoints(
+            self.store, self.checkpoints, late_window_sec=self.late_window_sec
+        )
         if enable_poller:
             self.start_poller()
 
@@ -5706,6 +5810,20 @@ class AppState:
         self, scene: int, *, date_id: int | None = None
     ) -> dict[str, Any]:
         date_id = request_date_id(self, date_id)
+        if date_id is not None and self.store.scene_is_sealed(scene, date_id):
+            board = self.checkpoints.load(scene, date_id=date_id)
+            if board is None or not board.sealed:
+                return {
+                    "scene_num": scene,
+                    "date_id": date_id,
+                    "board": None,
+                    "message": "已封盤，等待已存檢查點",
+                }
+            return {
+                "scene_num": scene,
+                "date_id": date_id,
+                "board": board.to_dict(),
+            }
         board = ensure_checkpoints_for_scene(
             self.store,
             self.checkpoints,
@@ -5848,6 +5966,9 @@ class AppState:
 
     def finalize_days(self) -> list[int]:
         """Finalize finished race days; the live meeting waits until it ends."""
+        persist_sealed_checkpoints(
+            self.store, self.checkpoints, late_window_sec=self.late_window_sec
+        )
         live = self.poller.date_id if self.poller.meeting_active else None
         if self.poller.meeting_active and live is None:
             live = self.store.latest_date_id()
@@ -6226,16 +6347,6 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 date_from = (qs.get("from") or [None])[0]
                 date_to = (qs.get("to") or [None])[0]
-                fetch_flag = (qs.get("fetch") or [None])[0]
-                fetch = state.fetch_hkjc_results
-                if fetch_flag is not None:
-                    fetch = str(fetch_flag).strip().lower() not in {"0", "false", "off", "no"}
-                force = str((qs.get("force") or ["0"])[0]).strip().lower() in {
-                    "1",
-                    "true",
-                    "yes",
-                    "on",
-                }
                 checkpoint = (qs.get("checkpoint") or [None])[0]
                 if checkpoint and normalize_checkpoint_label(checkpoint) is None:
                     self._json(400, {"error": "invalid checkpoint"})
@@ -6248,8 +6359,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     date_id=date_id,
                     date_from=date_from,
                     date_to=date_to,
-                    fetch=fetch,
-                    force_fetch=force,
+                    fetch=False,
+                    force_fetch=False,
                     checkpoint=checkpoint,
                     checkpoint_returns=state.checkpoint_returns,
                     checkpoints=state.checkpoints,

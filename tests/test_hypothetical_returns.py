@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from conftest import seal_tail
+from conftest import seal_tail, settle_day
 
 from cashflow.hypothetical_returns import (
     UNIT_STAKE,
     add_settle,
     empty_bucket,
+    evaluate_hypothetical_returns,
     finalize_bucket,
     quinella_picks,
+    settle_and_store_meeting,
     settle_pool_bet,
     win_place_picks,
 )
@@ -17,7 +19,6 @@ from cashflow.models import OddsSnapshot
 from cashflow.result_store import ResultStore
 from cashflow.return_store import ReturnStore
 from cashflow.store import JsonlSnapshotStore
-from cashflow.hypothetical_returns import evaluate_hypothetical_returns
 
 
 def test_win_place_and_quinella_ticket_counts():
@@ -140,6 +141,7 @@ def test_unsealed_or_missing_results_are_unsettled(tmp_path):
     assert payload["n_unsettled"] == 1
     assert payload["unsettled"][0]["status_zh"] == "未結算"
     assert all(row["n_races"] == 0 for row in payload["rows"])
+    assert returns.load(573) is None
 
     store.append(
         _snap(
@@ -173,6 +175,11 @@ def test_unsealed_or_missing_results_are_unsettled(tmp_path):
             },
         },
     )
+    payload = evaluate_hypothetical_returns(
+        store, results, returns, pool="WIN", date_id=573, fetch=False
+    )
+    assert payload["n_unsettled"] == 1
+    settle_day(store, results, returns, 573)
     payload = evaluate_hypothetical_returns(
         store, results, returns, pool="WIN", date_id=573, fetch=False
     )
@@ -274,6 +281,7 @@ def test_stored_history_counts_miss_race_cost(tmp_path):
             },
         },
     )
+    settle_day(store, results, returns, 572)
     payload = evaluate_hypothetical_returns(
         store, results, returns, pool="WIN", date_id=572, fetch=False
     )
@@ -349,6 +357,7 @@ def test_date_range_keeps_period_cumulative_rate(tmp_path):
                 },
             },
         )
+        settle_day(store, results, returns, date_id)
     only_first = evaluate_hypothetical_returns(
         store,
         results,
@@ -463,6 +472,7 @@ def test_partial_stored_results_refetch_and_settle_new_races(tmp_path, monkeypat
             "races": {"1": _official_race(1, "1", 40.0)},
         },
     )
+    settle_and_store_meeting(store, results, returns, 574, fetch=False)
     first = evaluate_hypothetical_returns(
         store, results, returns, pool="WIN", date_id=574, fetch=False
     )
@@ -489,6 +499,12 @@ def test_partial_stored_results_refetch_and_settle_new_races(tmp_path, monkeypat
     monkeypatch.setattr(
         "cashflow.hypothetical_returns.fetch_and_parse_meeting", fake_fetch
     )
+    page = evaluate_hypothetical_returns(
+        store, results, returns, pool="WIN", date_id=574, fetch=True
+    )
+    assert calls == []
+    assert page["n_unsettled"] == 1
+    settle_and_store_meeting(store, results, returns, 574, fetch=True)
     payload = evaluate_hypothetical_returns(
         store, results, returns, pool="WIN", date_id=574, fetch=True
     )
@@ -532,6 +548,7 @@ def test_complete_stored_results_do_not_refetch(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "cashflow.hypothetical_returns.fetch_and_parse_meeting", boom
     )
+    settle_day(store, results, returns, 574)
     payload = evaluate_hypothetical_returns(
         store, results, returns, pool="WIN", date_id=574, fetch=True
     )
@@ -581,7 +598,8 @@ def test_force_refetches_complete_stored_results(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "cashflow.hypothetical_returns.fetch_and_parse_meeting", fake_fetch
     )
-    payload = evaluate_hypothetical_returns(
+    settle_day(store, results, returns, 574)
+    page = evaluate_hypothetical_returns(
         store,
         results,
         returns,
@@ -589,6 +607,14 @@ def test_force_refetches_complete_stored_results(tmp_path, monkeypatch):
         date_id=574,
         fetch=True,
         force_fetch=True,
+    )
+    assert calls == []
+    assert page["n_unsettled"] == 0
+    settle_and_store_meeting(
+        store, results, returns, 574, fetch=True, force_fetch=True
+    )
+    payload = evaluate_hypothetical_returns(
+        store, results, returns, pool="WIN", date_id=574, fetch=False
     )
     assert calls
     assert payload["n_unsettled"] == 0
@@ -606,7 +632,7 @@ def test_settled_returns_resettle_when_seal_anchor_moves(tmp_path):
     returns = ReturnStore(tmp_path / "returns")
     results.save(574, {"date_id": 574, "race_date": "2026-12-26", "status": "ok",
                        "races": {"1": _official_race(1, "1", 40.0), "2": _official_race(2, "1", 40.0)}})
-    evaluate_hypothetical_returns(store, results, returns, date_id=574, fetch=False)
+    settle_day(store, results, returns, 574)
     before = returns.load(574)["races"]["1"]
     assert before["scoring_version"] == 4
 
@@ -614,6 +640,8 @@ def test_settled_returns_resettle_when_seal_anchor_moves(tmp_path):
     moved = replace(last, fetched_at="2026-12-26T12:40:00+08:00", pool={"WIN": 5000.0, "PLA": 3000.0})
     store.extend(seal_tail([moved]))
     evaluate_hypothetical_returns(store, results, returns, date_id=574, fetch=False)
+    assert returns.load(574)["races"]["1"]["first_seal_at"] == before["first_seal_at"]
+    settle_day(store, results, returns, 574)
     assert returns.load(574)["races"]["1"]["first_seal_at"] == moved.fetched_at
 
 
@@ -624,7 +652,7 @@ def test_legacy_returns_are_kept_marked_and_filterable(tmp_path):
     returns = ReturnStore(tmp_path / "returns")
     results.save(574, {"date_id": 574, "race_date": "2026-12-26", "status": "ok",
                        "races": {"1": _official_race(1, "1", 40.0), "2": _official_race(2, "1", 40.0)}})
-    evaluate_hypothetical_returns(store, results, returns, date_id=574, fetch=False)
+    settle_day(store, results, returns, 574)
     stored = returns.load(574)
     legacy = stored["races"]["1"]
     legacy.pop("scoring_version")
@@ -642,3 +670,37 @@ def test_legacy_returns_are_kept_marked_and_filterable(tmp_path):
     )
     latest = next(row for row in current["rows"] if row["board"] == "latest_interval")
     assert latest["n_races"] == 1
+
+
+def test_page_read_does_not_load_snapshots_or_fetch(tmp_path, monkeypatch):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    _seed_two_sealed_races(store, 574)
+    results = ResultStore(tmp_path / "results")
+    returns = ReturnStore(tmp_path / "returns")
+    results.save(
+        574,
+        {
+            "date_id": 574,
+            "race_date": "2026-12-26",
+            "status": "ok",
+            "races": {
+                "1": _official_race(1, "1", 40.0),
+                "2": _official_race(2, "2", 55.0),
+            },
+        },
+    )
+    settle_day(store, results, returns, 574)
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("page request must not load snapshots or fetch results")
+
+    monkeypatch.setattr(store, "load_scene", boom)
+    monkeypatch.setattr(
+        "cashflow.hypothetical_returns.fetch_and_parse_meeting", boom
+    )
+    payload = evaluate_hypothetical_returns(
+        store, results, returns, pool="WIN", date_id=574, fetch=True
+    )
+    latest = next(row for row in payload["rows"] if row["board"] == "latest_interval")
+    assert latest["n_races"] == 2
+    assert payload["n_unsettled"] == 0
