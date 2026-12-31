@@ -2744,23 +2744,36 @@ function drawHistCandles() {
   rows.forEach((row) => {
     if (perHorse) {
       if (row.blank || row.gap) return;
-      ['open', 'close'].forEach((k) => {
+      ['open', 'close', 'high', 'low'].forEach((k) => {
         if (row[k] == null) return;
         allBodyVals.push(row[k]);
-        if (row.mark !== 'burst' && row.mark !== 'large') bodyVals.push(row[k]);
+        // Ordinary wicks stay on the axis. Burst marks and extreme outliers are labeled instead.
+        if (row.mark !== 'burst' && row.mark !== 'large' && row[k] >= -0.05 && row[k] <= 1.05) {
+          bodyVals.push(row[k]);
+        }
       });
     } else if (row.inflow != null && !row.blank) {
       bodyVals.push(row.inflow / 10000);
     }
   });
-  const scaleVals = bodyVals.length ? bodyVals : allBodyVals;
+  const scaleVals = (bodyVals.length ? bodyVals : allBodyVals).slice().sort((a, b) => a - b);
   if (scaleVals.length) {
-    yMin = Math.min(0, ...scaleVals);
-    yMax = Math.max(...scaleVals);
+    const at = (p) => {
+      const i = (scaleVals.length - 1) * p;
+      const lo = Math.floor(i), hi = Math.ceil(i);
+      return scaleVals[lo] + (scaleVals[hi] - scaleVals[lo]) * (i - lo);
+    };
+    // Follow the bulk of ordinary opens and closes. A single outlier stays labeled, not scaled in.
+    yMin = at(0.02);
+    yMax = at(0.98);
+    if (yMax - yMin < 0.08) {
+      yMin -= 0.04;
+      yMax += 0.04;
+    }
   }
   const span = Math.max(0.08, yMax - yMin);
-  yMin -= span * 0.08;
-  yMax += span * 0.12;
+  yMin -= span * 0.10;
+  yMax += span * 0.10;
   const xAt = (i) => pad.l + ((i + 0.5) / rows.length) * (W - pad.l - pad.r);
   const yAt = (v) => {
     const clipped = Math.max(yMin, Math.min(yMax, v));
@@ -2790,7 +2803,7 @@ function drawHistCandles() {
   ctx.textAlign = 'right';
   ctx.fillText(shortTime(rows[rows.length - 1].t), W - pad.r, H - 12);
   ctx.textAlign = 'left';
-  const bodyW = Math.max(4, Math.min(12, ((W - pad.l - pad.r) / rows.length) * 0.58));
+  const bodyW = Math.max(5, Math.min(14, ((W - pad.l - pad.r) / rows.length) * 0.62));
   if (perHorse) {
     ctx.strokeStyle = 'rgba(91, 141, 239, 0.85)';
     ctx.lineWidth = 1.2;
@@ -2829,21 +2842,29 @@ function drawHistCandles() {
       ctx.moveTo(x, yAt(high));
       ctx.lineTo(x, yAt(low));
       ctx.stroke();
-      const top = yAt(Math.max(row.open, row.close));
-      const bot = yAt(Math.min(row.open, row.close));
+      const topVal = Math.max(row.open, row.close);
+      const botVal = Math.min(row.open, row.close);
+      const top = yAt(topVal);
+      const bot = yAt(botVal);
       const rawH = Math.max(0, bot - top);
-      const h = Math.max(7, rawH);
+      const differs = Math.abs(row.close - row.open) > 0.004;
+      const h = differs ? Math.max(3, rawH) : Math.max(6, rawH);
       ctx.fillRect(x - bodyW / 2, top - (h - rawH) / 2, bodyW, h);
-      const overflowHigh = high > yMax + 1e-9;
-      const overflowLow = low < yMin - 1e-9;
-      if (overflowHigh || overflowLow || row.close > 1 || row.close < 0) {
+      const closeOut = row.close > yMax + 1e-9 || row.close < yMin - 1e-9;
+      if (closeOut || row.mark === 'burst' || row.mark === 'large') {
         ctx.fillStyle = '#e8eef4';
         ctx.font = '11px sans-serif';
         ctx.textAlign = 'center';
-        const shown = overflowHigh ? high : (overflowLow ? low : row.close);
-        const label = ((shown || 0) * 100).toFixed(1) + '%';
-        const ly = overflowHigh || row.close > 1 ? Math.max(pad.t + 12, yAt(Math.min(high, yMax)) - 6) : Math.min(H - pad.b - 4, yAt(Math.max(low, yMin)) + 14);
-        ctx.fillText(label, Math.min(W - 28, Math.max(pad.l + 16, x)), ly);
+        const label = ((row.close || 0) * 100).toFixed(1) + '%';
+        const above = (row.close || 0) >= yMax;
+        const ly = above ? 12 : H - 16;
+        ctx.fillText(label, Math.min(W - 28, Math.max(pad.l + 18, x)), ly);
+        if ((row.mark === 'burst' || row.mark === 'large' || closeOut) && high > yMax + 1e-9 && Math.abs(high - row.close) > 0.01) {
+          ctx.fillText('高 ' + (high * 100).toFixed(1) + '%', Math.min(W - 40, Math.max(pad.l + 24, x)), 24);
+        }
+        if ((row.mark === 'burst' || row.mark === 'large' || closeOut) && low < yMin - 1e-9 && Math.abs(low - row.close) > 0.01) {
+          ctx.fillText('低 ' + (low * 100).toFixed(1) + '%', Math.min(W - 40, Math.max(pad.l + 24, x)), H - 28);
+        }
         ctx.textAlign = 'left';
         ctx.fillStyle = color;
       }

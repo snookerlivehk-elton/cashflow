@@ -28,7 +28,7 @@ from .models import ComboMoney, OddsSnapshot
 from .sampling import LATE_BUCKET_SEC, scene_post_time, snapshot_time
 from .seal import sealed_view
 
-CANDLE_VERSION = 2
+CANDLE_VERSION = 3
 BUCKET_SEC = LATE_BUCKET_SEC
 MIN_T30_FRAMES = 120
 SPARSE_MEDIAN_GAP_SEC = 15.0
@@ -338,9 +338,12 @@ def _short_percents(
         if p1 is None or p2 is None:
             continue
         pool_inflow = p2 - p1
-        # A short interval only shapes high/low when its own pool inflow
-        # meets the same absolute bar as the 30-second candle.
-        if pool_inflow < bucket_threshold:
+        ta, tb = snapshot_time(t1), snapshot_time(t2)
+        duration = 0.0 if ta is None or tb is None else max(0.0, (tb - ta).total_seconds())
+        # Keep tiny pool moves out of high/low. Scale the candle bar by the
+        # short interval's own length, and ignore moves under $5,000.
+        floor = max(5_000.0, bucket_threshold * (duration / float(BUCKET_SEC)) if duration > 0 else bucket_threshold)
+        if pool_inflow < floor:
             continue
         m1 = _horse_money(t1, pool, prev1)
         m2 = _horse_money(t2, pool, prev2)
