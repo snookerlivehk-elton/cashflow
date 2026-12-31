@@ -89,6 +89,7 @@ from .finalize import (
     finalize_pending_days,
     persist_sealed_display,
 )
+from .history_archive import archived_history_days, history_scene_snapshots
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
 from .changelog import changelog_payload, render_changelog_html
@@ -469,6 +470,11 @@ PAGE_HTML = """<!DOCTYPE html>
     margin: 0.2rem 0 0.7rem;
   }
   .returns-tools select { min-width: 8rem; }
+  .returns-tools input[type="date"] {
+    font: inherit; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); padding: 0.42rem 0.7rem;
+    color-scheme: dark; min-width: 10.5rem; min-height: 2.4rem;
+  }
   .returns-tools label.returns-check { flex-direction: row; align-items: center; gap: 0.35rem; align-self: center; }
   .returns-tools .returns-check input { width: auto; margin: 0; }
   tr.returns-baseline td { border-top: 2px solid var(--line, #888); font-weight: 600; }
@@ -807,7 +813,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>綜合資金列表</h2>
-      <p class="hint help">顯示每匹馬的獨贏和位置金額、全彩池流入，以及連贏和位置Q 占比。金額由彩池總額和賠率估算。時間窗是<strong>最新一個突發時間格</strong>，與突發流入指數相同，由基準幀起計算；<strong>封盤</strong>後停在封盤時的數字。排名規則：按<strong>合計全彩池流入</strong>由大到小，相同則獨贏賠率較低的在前。合計全彩池流入是獨贏側＋位置，有組合賠率時包含連贏和位置Q；缺少組合賠率時仍按獨贏側＋位置。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。孖寶上、孖寶下分開展示，兩邊不要加總。每一欄旁邊保留<strong>市場熱門名次</strong>，按當時獨贏賠率由熱到冷。金額單位：萬。</p>
+      <p class="hint help">顯示每匹馬的獨贏和位置金額、全彩池流入，以及連贏和位置Q 的半份估算金額。金額由彩池總額和賠率估算。時間窗是<strong>最新一個突發時間格</strong>，與突發流入指數相同，由基準幀起計算；<strong>封盤</strong>後停在封盤時的數字。排名規則：按<strong>合計全彩池流入</strong>由大到小，相同則獨贏賠率較低的在前。合計全彩池流入是獨贏側＋位置，有組合賠率時包含連贏和位置Q；缺少組合賠率時仍按獨贏側＋位置。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。有組合賠率時，連贏和位置Q 顯示半份估算金額，全場合計等於該彩池總額；下方是半份估算流入。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。孖寶上、孖寶下分開展示，兩邊不要加總。每一欄旁邊保留<strong>市場熱門名次</strong>，按當時獨贏賠率由熱到冷。金額單位：萬。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
     </section>
@@ -931,11 +937,11 @@ PAGE_HTML = """<!DOCTYPE html>
           </select>
         </label>
         <label>開始日期
-          <input type="text" id="histReturnsFrom" inputmode="numeric" placeholder="YYYY-MM-DD" pattern="\\d{4}-\\d{2}-\\d{2}"/>
+          <input type="date" id="histReturnsFrom"/>
           <span class="iso-date" id="histReturnsFromIso"></span>
         </label>
         <label>結束日期
-          <input type="text" id="histReturnsTo" inputmode="numeric" placeholder="YYYY-MM-DD" pattern="\\d{4}-\\d{2}-\\d{2}"/>
+          <input type="date" id="histReturnsTo"/>
           <span class="iso-date" id="histReturnsToIso"></span>
         </label>
         <label class="returns-check"><input type="checkbox" id="histReturnsCurrentOnly"/> 只看目前計分版本</label>
@@ -953,13 +959,13 @@ PAGE_HTML = """<!DOCTYPE html>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money" hidden>
       <h2>綜合資金列表</h2>
-      <p class="hint">與臨場同一張表，按所選賽日和場次讀已存資料。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。金額單位：萬。</p>
+      <p class="hint">與臨場同一張表，按所選賽日和場次讀已存資料。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。有組合賠率時，連贏和位置Q 顯示半份估算金額，全場合計等於該彩池總額。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。金額單位：萬。</p>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
-      <p class="hint help">顯示所選馬在各彩池的<strong>資金陰陽燭</strong>，只作參考，不是正式指數。時間窗是 30 秒一格，由基準幀到<strong>封盤</strong>；歷史頁只讀已存檔，打開頁面不重算。規則：每根燭是該馬在這一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。金額單位：萬。</p>
+      <p class="hint help">顯示所選馬在各彩池的<strong>資金陰陽燭</strong>，只作參考，不是正式指數。時間窗是 30 秒一格，由基準幀到<strong>封盤</strong>。保留窗口內的賽日讀已存燭圖，打開頁面不重算；更早且已壓縮的賽日從壓縮快照重畫陰陽燭和節點。沒有壓縮快照時會寫明，不補造。規則：每根燭是該馬在這一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。金額單位：萬。</p>
       <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
       <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
       <p class="candle-banner" id="histCandleBanner" hidden></p>
@@ -1177,6 +1183,7 @@ const state = {
   histScene: null,
   histCurve: null,
   histCheckpoints: null,
+  histCheckpointEmpty: '',
   histCpLabel: null,
   histNodeReplayIndex: 0,
   histTimelineKey: null,
@@ -1352,11 +1359,25 @@ function fmt(n) {
   if (n == null || Number.isNaN(n)) return '—';
   return Number(n).toLocaleString('en-HK', { maximumFractionDigits: 0 });
 }
+function isoDateValue(raw) {
+  const text = String(raw || '').trim();
+  const dashed = text.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+  if (dashed) return dashed[0];
+  const compact = text.match(/^(\\d{4})(\\d{2})(\\d{2})$/);
+  if (compact) return compact[1] + '-' + compact[2] + '-' + compact[3];
+  return '';
+}
+function setDateInput(inputId, raw) {
+  const input = $(inputId);
+  if (!input) return;
+  const iso = isoDateValue(raw);
+  if (iso) input.value = iso;
+}
 function paintIsoDate(inputId, labelId) {
   const input = $(inputId);
   const label = $(labelId);
   if (!label) return;
-  label.textContent = input && input.value ? input.value : '';
+  label.textContent = isoDateValue(input && input.value);
 }
 const DISCLAIMER_ZH = '金額由彩池和賠率估算，不是官方單馬投注額。';
 function fmtOdds(n) {
@@ -2494,12 +2515,18 @@ function moneyCell(label, main, sub, cell, extra) {
     + '<span class="ml-main mono">' + main + '</span>'
     + '<span class="ml-sub mono">' + sub + moneyMark(mark) + '</span></td>';
 }
-function comboCell(label, cell) {
-  if (!cell) return moneyCell(label, '—', '', null);
-  const pts = cell.change == null ? 0 : Math.round(cell.change * 1000) / 10;
-  const change = cell.change == null ? '—' : (pts > 0 ? '+' : '') + (pts || 0).toFixed(1) + ' 點';
-  const flow = cell.inflow == null ? '' : ' · ' + moneyFlow(cell.inflow);
-  return moneyCell(label, pct(cell.share), change + flow, cell);
+function comboHalfInflow(cell) {
+  if (!cell || cell.inflow == null) return null;
+  return cell.inflow / 2;
+}
+function comboCell(label, cell, pool, threshold, largeThreshold) {
+  if (!cell || cell.share == null || !pool) return moneyCell(label, '—', '', null);
+  const inflow = comboHalfInflow(cell);
+  let mark = null;
+  if (inflow != null && threshold && inflow >= threshold) {
+    mark = largeThreshold && inflow > largeThreshold ? 'large' : 'burst';
+  }
+  return moneyCell(label, moneyWan(comboMoney(cell, pool)), inflow == null ? '—' : moneyFlow(inflow), { mark });
 }
 function comboMoney(cell, pool) {
   if (!cell || cell.share == null || !pool) return 0;
@@ -2599,7 +2626,7 @@ function renderMoneyList(data, boardId, metaId) {
     + (showUp ? '<th>孖寶上</th>' : '')
     + (showDown ? '<th>孖寶下</th>' : '')
     + '<th>合計</th>'
-    + (combos ? '<th>連贏%</th><th>位置Q%</th>' : '') + '</tr></thead><tbody>';
+    + (combos ? '<th>連贏</th><th>位置Q</th>' : '') + '</tr></thead><tbody>';
   rows.forEach((row) => {
     html += '<tr data-horse="' + row.horse + '"><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
       + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
@@ -2610,7 +2637,7 @@ function renderMoneyList(data, boardId, metaId) {
       + (showUp ? moneyCell('孖寶上', moneyWan(row.dbl_up && row.dbl_up.money), moneyFlow(row.dbl_up && row.dbl_up.inflow) + ' · ' + marketRankText(row), row.dbl_up) : '')
       + (showDown ? moneyCell('孖寶下', moneyWan(row.dbl_down && row.dbl_down.money), moneyFlow(row.dbl_down && row.dbl_down.inflow) + ' · ' + marketRankText(row), row.dbl_down) : '')
       + moneyCell('合計', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
-      + (combos ? comboCell('連贏', row.qin) + comboCell('位置Q', row.qpl) : '')
+      + (combos ? comboCell('連贏', row.qin, pools.QIN, data.threshold, data.large_threshold) + comboCell('位置Q', row.qpl, pools.QPL, data.threshold, data.large_threshold) : '')
       + '</tr>';
   });
   box.innerHTML = html + '</tbody></table>';
@@ -4011,7 +4038,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
   if (!board || !board.frames || !board.frames.length) {
     tabs.innerHTML = '';
     meta.textContent = '';
-    box.innerHTML = '<p class="empty">需要 ≥2 幀快照才可建立檢查點</p>';
+    box.innerHTML = '<p class="empty">' + (state.histCheckpointEmpty || '需要 ≥2 幀快照才可建立檢查點') + '</p>';
     return;
   }
   tabs.innerHTML = board.frames.map((f) => {
@@ -4525,14 +4552,14 @@ function renderHypotheticalReturns(data) {
   const fromEl = $('histReturnsFrom');
   const toEl = $('histReturnsTo');
   const available = data.available_dates || [];
-  if (fromEl && !fromEl.value && available.length) fromEl.value = available[0];
-  if (toEl && !toEl.value && available.length) toEl.value = available[available.length - 1];
-  if (fromEl) state.histReturnsFrom = fromEl.value || '';
-  if (toEl) state.histReturnsTo = toEl.value || '';
+  if (fromEl && !isoDateValue(fromEl.value) && available.length) setDateInput('histReturnsFrom', available[0]);
+  if (toEl && !isoDateValue(toEl.value) && available.length) setDateInput('histReturnsTo', available[available.length - 1]);
+  if (fromEl) state.histReturnsFrom = isoDateValue(fromEl.value);
+  if (toEl) state.histReturnsTo = isoDateValue(toEl.value);
   paintIsoDate('histReturnsFrom', 'histReturnsFromIso');
   paintIsoDate('histReturnsTo', 'histReturnsToIso');
-  const period = (data.date_from || state.histReturnsFrom || '—')
-    + ' 至 ' + (data.date_to || state.histReturnsTo || '—');
+  const period = (isoDateValue(data.date_from) || state.histReturnsFrom || '—')
+    + ' 至 ' + (isoDateValue(data.date_to) || state.histReturnsTo || '—');
   const bits = [
     '<span>期間 <strong>' + period + '</strong></span>',
     '<span>彩池 <strong>' + (data.pool_zh || data.pool || '—') + '</strong></span>',
@@ -4572,8 +4599,8 @@ async function loadHypotheticalReturns() {
   const fromEl = $('histReturnsFrom');
   const toEl = $('histReturnsTo');
   if (poolEl) state.histReturnsPool = poolEl.value || 'WIN';
-  if (fromEl) state.histReturnsFrom = fromEl.value || '';
-  if (toEl) state.histReturnsTo = toEl.value || '';
+  if (fromEl) state.histReturnsFrom = isoDateValue(fromEl.value);
+  if (toEl) state.histReturnsTo = isoDateValue(toEl.value);
   const seq = ++state.histReturnsSeq;
   const cpEl = $('histReturnsCheckpoint');
   if (cpEl) state.histReturnsCheckpoint = cpEl.value || '';
@@ -4607,12 +4634,16 @@ async function loadHistory() {
   if (!state.histDaysLoaded) $('histHint').textContent = '載入保留賽馬日…';
   try {
     const data = await (await fetch('/api/history')).json();
-    const days = data.days || [];
+    const workingDays = data.days || [];
+    const archivedDays = data.archived_days || [];
+    const days = workingDays.concat(archivedDays);
     rememberRaceDays(days);
     state.histDaysLoaded = true;
     $('histHint').textContent = '保留約 ' + (data.keep_race_days || 15)
       + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length
-      + ' 日 · 更早的賽日可在模擬投注回報查看';
+      + ' 日'
+      + (archivedDays.length ? ' · 已壓縮 ' + archivedDays.length + ' 日可看陰陽燭和節點' : '')
+      + ' · 更早的模擬投注可在模擬投注回報查看';
     if (!days.length) {
       $('dayNav').innerHTML = '';
       $('histSceneNav').innerHTML = '';
@@ -4622,13 +4653,15 @@ async function loadHistory() {
       await loadHypotheticalReturns();
       return;
     }
-    if (state.histDateId == null || !(data.date_ids || []).includes(state.histDateId)) {
+    const selectableIds = days.map((d) => d.date_id);
+    if (state.histDateId == null || !selectableIds.includes(state.histDateId)) {
       state.histDateId = days[0].date_id;
     }
     $('dayNav').innerHTML = days.map((d) => {
       const active = d.date_id === state.histDateId ? ' active' : '';
       return '<button type="button" class="' + active.trim() + '" data-day="'
-        + d.date_id + '">日 ' + raceDayLabel(d.date_id) + ' · ' + d.scene_count + ' 場</button>';
+        + d.date_id + '">日 ' + raceDayLabel(d.date_id) + ' · ' + d.scene_count + ' 場'
+        + (d.archived ? ' · 已壓縮' : '') + '</button>';
     }).join('');
     revealActiveDay($('dayNav'));
     $('dayNav').onclick = (ev) => {
@@ -4646,7 +4679,7 @@ async function loadHistory() {
     const sceneNums = (day.scenes || []).map((s) => s.scene_num);
     if (!sceneNums.length) {
       $('histSceneNav').innerHTML = '';
-      $('histMeta').textContent = '此日無場次資料';
+      $('histMeta').textContent = day.archive_error || '此日無場次資料';
       return;
     }
     if (state.histScene == null || !sceneNums.includes(state.histScene)) {
@@ -4712,6 +4745,7 @@ async function loadHistScene() {
     const data = await res.json();
     if (!histLoadCurrent(seq, dateId, scene)) return;
     state.histCheckpoints = data.board || null;
+    state.histCheckpointEmpty = data.message_zh || data.message || '';
     if (state.histCheckpoints && state.histCheckpoints.frames && state.histCheckpoints.frames.length) {
       const labels = state.histCheckpoints.frames.map((f) => f.label);
       if (!state.histCpLabel || !labels.includes(state.histCpLabel)) {
@@ -6201,6 +6235,21 @@ class AppState:
         )
         for day in payload["days"]:
             day["race_date"] = self.race_date_for(day["date_id"])
+        working_ids = {int(x) for x in payload.get("date_ids") or []}
+        checkpoint_keys = {
+            (int(did), int(scene))
+            for did, scene in self.checkpoints.list_scenes()
+            if did is not None
+        }
+        archived = archived_history_days(
+            self.store,
+            exclude_date_ids=working_ids,
+            checkpoint_index=checkpoint_keys,
+        )
+        for day in archived:
+            day["race_date"] = self.race_date_for(day["date_id"])
+        payload["archived_days"] = archived
+        payload["archived_date_ids"] = [day["date_id"] for day in archived]
         return payload
 
     def ops_payload(self, *, date_id: int | None = None) -> dict[str, Any]:
@@ -6292,6 +6341,8 @@ class AppState:
         self, scene: int, *, date_id: int | None = None
     ) -> dict[str, Any]:
         date_id = request_date_id(self, date_id)
+        if date_id is not None and not self.store.has_date(int(date_id)):
+            return self._archived_checkpoint_payload(scene, int(date_id))
         if date_id is not None and self.store.scene_is_sealed(scene, date_id):
             board = self.checkpoints.load(scene, date_id=date_id)
             if board is None or not board.sealed:
@@ -6325,6 +6376,39 @@ class AppState:
             "scene_num": scene,
             "date_id": board.date_id if date_id is None else date_id,
             "board": board.to_dict(),
+        }
+
+    def _archived_checkpoint_payload(self, scene: int, date_id: int) -> dict[str, Any]:
+        """History nodes for a day whose working snapshots were compressed."""
+        stored = self.checkpoints.load(scene, date_id=date_id)
+        snaps, source, error = history_scene_snapshots(self.store, scene, date_id)
+        if source == "archive" and len(snaps) >= 2:
+            board = self.checkpoints.upsert_from_snapshots(
+                snaps,
+                late_window_sec=self.late_window_sec,
+                top_n=0,
+                min_abs_delta_i=0.0,
+            )
+            if board is not None:
+                return {
+                    "scene_num": scene,
+                    "date_id": date_id,
+                    "board": board.to_dict(),
+                    "source": "archive",
+                }
+        if stored is not None and stored.frames:
+            return {
+                "scene_num": scene,
+                "date_id": date_id,
+                "board": stored.to_dict(),
+            }
+        message = error or "這個賽日沒有已壓縮快照，不能顯示這項資料。"
+        return {
+            "scene_num": scene,
+            "date_id": date_id,
+            "board": None,
+            "message": message,
+            "message_zh": message,
         }
 
     def replay_payload(
@@ -6808,6 +6892,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         state.candles,
                         scene=scene,
                         date_id=request_date_id(state, date_id),
+                        store=state.store,
                     ),
                 )
                 return

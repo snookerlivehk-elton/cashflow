@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 DEFAULT_RETENTION_RACE_DAYS = 15
 
 _SCENE_FILE_RE = re.compile(r"^(?P<date_id>\d+|na)_scene(?P<scene>\d+)\.json$")
+_ARCHIVE_FILE_RE = re.compile(r"^(?P<date_id>\d+)\.jsonl\.gz$")
 
 
 @dataclass
@@ -147,6 +148,19 @@ def default_archive_dir(store_path: str | Path) -> Path:
 
 def archive_path(store_path: str | Path, date_id: int) -> Path:
     return default_archive_dir(store_path) / f"{int(date_id)}.jsonl.gz"
+
+
+def list_archived_date_ids(store_path: str | Path) -> list[int]:
+    """Race days that still have a compressed snapshot archive. Does not delete."""
+    root = default_archive_dir(store_path)
+    if not root.is_dir():
+        return []
+    found: list[int] = []
+    for path in root.iterdir():
+        match = _ARCHIVE_FILE_RE.match(path.name)
+        if match and path.is_file():
+            found.append(int(match.group("date_id")))
+    return sorted(found)
 
 
 def load_archived_day(store_path: str | Path, date_id: int) -> dict[int, list[OddsSnapshot]]:

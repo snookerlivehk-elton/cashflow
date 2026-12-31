@@ -10,6 +10,7 @@ from cashflow.hypothetical_returns import (
     empty_bucket,
     evaluate_hypothetical_returns,
     finalize_bucket,
+    parse_race_date,
     quinella_picks,
     settle_and_store_meeting,
     settle_pool_bet,
@@ -19,6 +20,13 @@ from cashflow.models import OddsSnapshot
 from cashflow.result_store import ResultStore
 from cashflow.return_store import ReturnStore
 from cashflow.store import JsonlSnapshotStore
+
+
+def test_parse_race_date_accepts_iso_and_compact():
+    assert parse_race_date("2026-12-20").isoformat() == "2026-12-20"
+    assert parse_race_date("20261220").isoformat() == "2026-12-20"
+    assert parse_race_date("2026/12/20").isoformat() == "2026-12-20"
+    assert parse_race_date("not-a-date") is None
 
 
 def test_win_place_and_quinella_ticket_counts():
@@ -387,6 +395,18 @@ def test_date_range_keeps_period_cumulative_rate(tmp_path):
     assert period["return_rate"] == period["net"] / period["cost"]
     # The second day missed, so its cost stays in the period total.
     assert period["cost"] > first["cost"]
+    compact = evaluate_hypothetical_returns(
+        store,
+        results,
+        returns,
+        pool="WIN",
+        date_from="20261220",
+        date_to="20261220",
+        fetch=False,
+    )
+    assert compact["date_from"] == "2026-12-20"
+    assert compact["date_to"] == "2026-12-20"
+    assert compact["date_ids"] == [572]
 
 
 def _day_snap(

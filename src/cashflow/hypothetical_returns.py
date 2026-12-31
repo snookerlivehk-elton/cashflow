@@ -1049,6 +1049,8 @@ def parse_race_date(raw: Any) -> date | None:
     if not text:
         return None
     try:
+        if len(text) == 8 and text.isdigit():
+            return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
         return date.fromisoformat(text[:10])
     except ValueError:
         return None
