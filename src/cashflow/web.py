@@ -257,11 +257,11 @@ PAGE_HTML = """<!DOCTYPE html>
     background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
   }
   #histCandleCanvas {
-    width: 100%; height: 300px; display: block;
+    width: 100%; height: 360px; display: block; cursor: pointer;
     background: rgba(20, 27, 35, 0.85); border: 1px solid var(--line); border-radius: 8px;
   }
   @media (max-width: 640px) {
-    #histCandleCanvas { height: 340px; }
+    #histCandleCanvas { height: 400px; }
   }
   .candle-tools { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.2rem 0 0.55rem; }
   .candle-tools button {
@@ -281,6 +281,9 @@ PAGE_HTML = """<!DOCTYPE html>
   .legend i {
     display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px;
     margin-right: 0.3rem; vertical-align: -0.05rem;
+  }
+  .legend i.hollow {
+    background: transparent !important; border: 1.5px solid #3d9a6a; box-sizing: border-box;
   }
   .rank-picks {
     display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;
@@ -936,7 +939,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
-      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
+      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
       <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
       <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
       <p class="candle-banner" id="histCandleBanner" hidden></p>
@@ -1163,6 +1166,7 @@ const state = {
   histCandles: null,
   histCandlePool: 'WIN',
   histCandleHorse: null,
+  histCandlePick: null,
   histDaysLoaded: false,
   liveMoneyList: null,
   guideReturns: null,
@@ -2296,6 +2300,7 @@ function clearHistSceneView() {
   state.histCpLabel = null;
   state.histMoneyList = null;
   state.histCandles = null;
+  state.histCandlePick = null;
   state.histTimelineKey = null;
   paintHistMeta();
   if ($('histPoolStrip')) $('histPoolStrip').innerHTML = '';
@@ -2650,6 +2655,7 @@ function renderHistCandleControls(data) {
     const btn = ev.target.closest('button[data-pool]');
     if (!btn || btn.disabled) return;
     state.histCandlePool = btn.getAttribute('data-pool');
+    state.histCandlePick = null;
     renderHistCandleControls(state.histCandles);
     drawHistCandles();
   };
@@ -2670,6 +2676,7 @@ function renderHistCandleControls(data) {
     const btn = ev.target.closest('button[data-horse]');
     if (!btn) return;
     state.histCandleHorse = btn.getAttribute('data-horse');
+    state.histCandlePick = null;
     renderHistCandleControls(state.histCandles);
     drawHistCandles();
   };
@@ -2680,6 +2687,36 @@ function candleMarkZh(mark) {
   if (mark === 'burst') return '突發';
   if (mark === 'ordinary') return '普通流入';
   return '';
+}
+function candlePct(v) {
+  if (v == null || Number.isNaN(v)) return '—';
+  return (Number(v) * 100).toFixed(1) + '%';
+}
+function candleStatusZh(row, perHorse) {
+  if (!row) return '—';
+  if (row.gap) return '缺幀';
+  if (row.blank) return '留空';
+  if (!perHorse) return '彩池總額';
+  return candleMarkZh(row.mark) || '普通流入';
+}
+function candleDetailText(row, spec, horse, perHorse) {
+  if (!row) return '';
+  const pool = (spec && spec.label_zh) || '—';
+  const horseText = perHorse && horse ? horse : '—';
+  const rel = perHorse ? candlePct(row.rel_pct != null ? row.rel_pct : row.close) : '—';
+  const horseIn = perHorse ? moneyWan(row.horse_inflow) : '—';
+  const poolIn = moneyWan(perHorse ? row.pool_inflow : row.inflow);
+  return '時間 ' + shortTime(row.t)
+    + ' · 彩池 ' + pool
+    + ' · 馬 ' + horseText
+    + ' · 開 ' + (perHorse ? candlePct(row.open) : '—')
+    + ' · 高 ' + (perHorse ? candlePct(row.high) : '—')
+    + ' · 低 ' + (perHorse ? candlePct(row.low) : '—')
+    + ' · 收 ' + (perHorse ? candlePct(row.close) : '—')
+    + ' · 相對百分比 ' + rel
+    + ' · 該馬流入 ' + horseIn
+    + ' · 彩池流入 ' + poolIn
+    + ' · ' + candleStatusZh(row, perHorse);
 }
 
 function drawHistCandles() {
@@ -2737,7 +2774,7 @@ function drawHistCandles() {
   ctx.clearRect(0, 0, cssW, cssH);
   W = cssW;
   H = cssH;
-  const pad = { l: W < 520 ? 62 : 58, r: 18, t: 22, b: 36 };
+  const pad = { l: W < 520 ? 64 : 58, r: W < 520 ? 28 : 22, t: 22, b: 68 };
   let yMin = 0, yMax = 0.01;
   const bodyVals = [];
   const allBodyVals = [];
@@ -2798,11 +2835,59 @@ function drawHistCandles() {
   ctx.textAlign = 'right';
   ctx.fillText(perHorse ? ((yMax * 100).toFixed(0) + '%') : moneyWan(yMax * 10000), pad.l - 6, pad.t + 4);
   ctx.fillText(perHorse ? ((yMin * 100).toFixed(0) + '%') : moneyWan(yMin * 10000), pad.l - 6, H - pad.b);
+  const slot = (W - pad.l - pad.r) / rows.length;
+  const minLabelGap = W < 520 ? 40 : 42;
+  const labelEvery = Math.max(1, Math.ceil(minLabelGap / Math.max(slot, 1)));
+  const picked = (state.histCandlePick != null && state.histCandlePick >= 0 && state.histCandlePick < rows.length)
+    ? state.histCandlePick : null;
+  const labeled = [];
+  const farEnough = (i, gap) => labeled.every((j) => Math.abs(xAt(i) - xAt(j)) >= gap);
+  labeled.push(0);
+  for (let i = labelEvery; i < rows.length - 1; i += labelEvery) {
+    if (picked != null && Math.abs(xAt(i) - xAt(picked)) < minLabelGap) continue;
+    if (farEnough(i, minLabelGap)) labeled.push(i);
+  }
+  const last = rows.length - 1;
+  if (picked !== last && (picked == null || Math.abs(xAt(last) - xAt(picked)) >= minLabelGap)) {
+    for (let k = labeled.length - 1; k >= 0; k -= 1) {
+      if (labeled[k] !== 0 && labeled[k] !== picked && Math.abs(xAt(last) - xAt(labeled[k])) < minLabelGap) labeled.splice(k, 1);
+    }
+    if (!labeled.includes(last)) labeled.push(last);
+  }
+  if (picked != null && !labeled.includes(picked)) labeled.push(picked);
+  ctx.font = '10px sans-serif';
+  rows.forEach((row, i) => {
+    const x = xAt(i);
+    ctx.strokeStyle = picked === i ? '#e8eef4' : '#3a4654';
+    ctx.beginPath();
+    ctx.moveTo(x, H - pad.b);
+    ctx.lineTo(x, H - pad.b + (picked === i ? 7 : 4));
+    ctx.stroke();
+  });
+  labeled.forEach((i) => {
+    const selected = picked === i;
+    const label = selected ? shortTime(rows[i].t) : shortTime(rows[i].t).slice(0, 5);
+    ctx.save();
+    ctx.fillStyle = selected ? '#e8eef4' : '#8b9aab';
+    ctx.font = selected ? '11px sans-serif' : '10px sans-serif';
+    ctx.translate(xAt(i), H - 50);
+    ctx.rotate(-Math.PI / 4);
+    ctx.textAlign = 'right';
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
+  });
+  ctx.fillStyle = '#8b9aab';
   ctx.textAlign = 'left';
-  ctx.fillText(shortTime(rows[0].t), pad.l, H - 12);
-  ctx.textAlign = 'right';
-  ctx.fillText(shortTime(rows[rows.length - 1].t), W - pad.r, H - 12);
-  ctx.textAlign = 'left';
+  if (state.histCandlePick != null && state.histCandlePick >= 0 && state.histCandlePick < rows.length) {
+    const x = xAt(state.histCandlePick);
+    ctx.strokeStyle = '#e8eef4';
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, pad.t);
+    ctx.lineTo(x, H - pad.b);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   const bodyW = Math.max(6, Math.min(16, ((W - pad.l - pad.r) / rows.length) * 0.68));
   if (perHorse) {
     ctx.strokeStyle = 'rgba(91, 141, 239, 0.85)';
@@ -2831,17 +2916,12 @@ function drawHistCandles() {
     }
     if (perHorse) {
       if (row.blank || row.open == null || row.close == null) return;
-      const up = row.close >= row.open;
-      const color = row.mark === 'large' ? '#f0c14b' : (row.mark === 'burst' ? '#e08a3c' : (up ? '#3d9a6a' : '#c45c5c'));
+      const color = row.mark === 'large' ? '#f0c14b' : (row.mark === 'burst' ? '#e08a3c' : '#3d9a6a');
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
       ctx.lineWidth = row.mark === 'burst' || row.mark === 'large' ? 2 : 1.4;
       const high = row.high == null ? Math.max(row.open, row.close) : row.high;
       const low = row.low == null ? Math.min(row.open, row.close) : row.low;
-      ctx.beginPath();
-      ctx.moveTo(x, yAt(high));
-      ctx.lineTo(x, yAt(low));
-      ctx.stroke();
       const topVal = Math.max(row.open, row.close);
       const botVal = Math.min(row.open, row.close);
       const top = yAt(topVal);
@@ -2849,7 +2929,24 @@ function drawHistCandles() {
       const rawH = Math.max(0, bot - top);
       const differs = Math.abs(row.close - row.open) > 0.004;
       const h = differs ? Math.max(4, rawH) : Math.max(2, rawH);
-      ctx.fillRect(x - bodyW / 2, top - (h - rawH) / 2, bodyW, h);
+      const bodyTop = top - (h - rawH) / 2;
+      const bodyBot = bodyTop + h;
+      ctx.beginPath();
+      ctx.moveTo(x, yAt(high));
+      ctx.lineTo(x, bodyTop);
+      ctx.moveTo(x, bodyBot);
+      ctx.lineTo(x, yAt(low));
+      ctx.stroke();
+      if (!differs) {
+        ctx.beginPath();
+        ctx.moveTo(x - bodyW / 2, bodyTop);
+        ctx.lineTo(x + bodyW / 2, bodyTop);
+        ctx.stroke();
+      } else if (row.close > row.open) {
+        ctx.strokeRect(x - bodyW / 2, bodyTop, bodyW, h);
+      } else {
+        ctx.fillRect(x - bodyW / 2, bodyTop, bodyW, h);
+      }
       const closeOut = row.close > yMax + 1e-9 || row.close < yMin - 1e-9;
       if (closeOut || row.mark === 'burst' || row.mark === 'large') {
         ctx.fillStyle = '#e8eef4';
@@ -2857,13 +2954,13 @@ function drawHistCandles() {
         ctx.textAlign = 'center';
         const label = ((row.close || 0) * 100).toFixed(1) + '%';
         const above = (row.close || 0) >= yMax;
-        const ly = above ? 12 : H - 16;
+        const ly = above ? 12 : H - pad.b - 8;
         ctx.fillText(label, Math.min(W - 28, Math.max(pad.l + 18, x)), ly);
         if ((row.mark === 'burst' || row.mark === 'large' || closeOut) && high > yMax + 1e-9 && Math.abs(high - row.close) > 0.01) {
           ctx.fillText('高 ' + (high * 100).toFixed(1) + '%', Math.min(W - 40, Math.max(pad.l + 24, x)), 24);
         }
         if ((row.mark === 'burst' || row.mark === 'large' || closeOut) && low < yMin - 1e-9 && Math.abs(low - row.close) > 0.01) {
-          ctx.fillText('低 ' + (low * 100).toFixed(1) + '%', Math.min(W - 40, Math.max(pad.l + 24, x)), H - 28);
+          ctx.fillText('低 ' + (low * 100).toFixed(1) + '%', Math.min(W - 40, Math.max(pad.l + 24, x)), H - pad.b - 8);
         }
         ctx.textAlign = 'left';
         ctx.fillStyle = color;
@@ -2878,46 +2975,36 @@ function drawHistCandles() {
   });
   if (legend) {
     legend.innerHTML = perHorse
-      ? '<span><i style="background:#3d9a6a"></i>佔比上升</span>'
-        + '<span><i style="background:#c45c5c"></i>佔比回落</span>'
+      ? '<span><i class="hollow"></i>空心：收市高於開市</span>'
+        + '<span><i style="background:#3d9a6a"></i>實心：收市低於開市</span>'
         + '<span><i style="background:#e08a3c"></i>突發</span>'
         + '<span><i style="background:#f0c14b"></i>大額</span>'
         + '<span><i style="background:#5b8def"></i>持份參考</span>'
         + '<span>黃虛線：缺幀</span>'
       : '<span>彩池總額流入</span><span>黃虛線：缺幀</span>';
   }
-  canvas.onmousemove = (ev) => {
-    if (!readout) return;
+  function nearestCandle(clientX) {
     const rect = canvas.getBoundingClientRect();
-    const x = ev.clientX - rect.left;
+    const x = clientX - rect.left;
     let best = 0, bestD = 1e9;
     rows.forEach((row, i) => {
       const d = Math.abs(xAt(i) - x);
       if (d < bestD) { bestD = d; best = i; }
     });
-    const row = rows[best];
-    if (row.gap) {
-      readout.textContent = shortTime(row.t) + ' · 缺幀，不補造高低';
-      return;
-    }
-    if (perHorse) {
-      if (row.blank) {
-        readout.textContent = shortTime(row.t) + ' · 彩池流入未達門檻，留空'
-          + (row.pool_inflow == null ? '' : ' · 彩池流入 ' + moneyWan(row.pool_inflow));
-        return;
-      }
-      readout.textContent = shortTime(row.t)
-        + ' · 開 ' + ((row.open || 0) * 100).toFixed(1) + '%'
-        + ' 高 ' + ((row.high || 0) * 100).toFixed(1) + '%'
-        + ' 低 ' + ((row.low || 0) * 100).toFixed(1) + '%'
-        + ' 收 ' + ((row.close || 0) * 100).toFixed(1) + '%'
-        + ' · 該馬流入 ' + moneyWan(row.horse_inflow)
-        + ' · 彩池流入 ' + moneyWan(row.pool_inflow)
-        + (row.mark ? ' · ' + candleMarkZh(row.mark) : '');
-    } else {
-      readout.textContent = shortTime(row.t) + ' · 彩池流入 ' + moneyWan(row.inflow)
-        + ' · 彩池總額 ' + moneyWan(row.pool);
-    }
+    return best;
+  }
+  function showCandleDetail(index) {
+    if (!readout || index == null || !rows[index]) return;
+    readout.textContent = candleDetailText(rows[index], spec, horse, perHorse);
+  }
+  if (state.histCandlePick != null) showCandleDetail(state.histCandlePick);
+  canvas.onmousemove = (ev) => {
+    if (state.histCandlePick != null) return;
+    showCandleDetail(nearestCandle(ev.clientX));
+  };
+  canvas.onclick = (ev) => {
+    state.histCandlePick = nearestCandle(ev.clientX);
+    drawHistCandles();
   };
 }
 
