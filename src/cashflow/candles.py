@@ -26,7 +26,7 @@ from .attribution import implied_investments
 from .double_pool import pool_dbl, snapshot_at_or_before, split_by_win
 from .models import ComboMoney, OddsSnapshot
 from .sampling import LATE_BUCKET_SEC, scene_post_time, snapshot_time
-from .seal import sealed_view
+from .seal import resolve_seal, sealed_view
 
 CANDLE_VERSION = 5
 BUCKET_SEC = LATE_BUCKET_SEC
@@ -364,6 +364,26 @@ def _scene_has_combos(snaps: list[OddsSnapshot]) -> bool:
     return any(isinstance(snap.combo, ComboMoney) for snap in snaps)
 
 
+def _closed_bucket_epoch(start: datetime, end: datetime) -> float | None:
+    """Last clock-aligned 30-second boundary that is already closed."""
+    end_epoch = end.timestamp()
+    aligned = [
+        edge for edge in _bucket_ends(start, end)
+        if edge < end_epoch - 1e-6 and abs(edge / BUCKET_SEC - round(edge / BUCKET_SEC)) < 1e-6
+    ]
+    return aligned[-1] if aligned else None
+
+
+def _row_epoch(row: dict[str, Any]) -> float | None:
+    raw = row.get("t")
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(str(raw)).timestamp()
+    except ValueError:
+        return None
+
+
 def build_candle_board(
     snapshots: list[OddsSnapshot],
     *,
@@ -371,18 +391,73 @@ def build_candle_board(
     last_scene: int | None = None,
 ) -> dict[str, Any] | None:
     """Build one sealed race's candle file payload, or None if not sealed."""
+    return _build_candle_board(
+        snapshots,
+        previous_snaps=previous_snaps,
+        last_scene=last_scene,
+        live=False,
+    )
+
+
+def build_live_candle_board(
+    snapshots: list[OddsSnapshot],
+    *,
+    previous_snaps: list[OddsSnapshot] | None = None,
+    last_scene: int | None = None,
+    resume: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Build candles from T-30 to the latest live frame. None before T-30."""
+    return _build_candle_board(
+        snapshots,
+        previous_snaps=previous_snaps,
+        last_scene=last_scene,
+        live=True,
+        resume=resume,
+    )
+
+
+def _build_candle_board(
+    snapshots: list[OddsSnapshot],
+    *,
+    previous_snaps: list[OddsSnapshot] | None,
+    last_scene: int | None,
+    live: bool,
+    resume: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     if not snapshots:
         return None
-    snaps, seal = sealed_view(snapshots)
-    if not seal.sealed or seal.anchor_index is None:
-        return None
-    anchor_i = seal.anchor_index
-    view = snaps[: anchor_i + 1]
+    sealed_flag = False
+    seal_at = None
+    if live:
+        ordered = sorted(snapshots, key=lambda snap: snap.fetched_at)
+        seal = resolve_seal(ordered)
+        if seal.sealed and seal.anchor_index is not None:
+            snaps, seal = sealed_view(snapshots)
+            anchor_i = seal.anchor_index
+            view = snaps[: anchor_i + 1]
+            sealed_flag = True
+            seal_at = seal.anchor_at
+        else:
+            view = ordered
+            anchor_i = len(view) - 1
+    else:
+        snaps, seal = sealed_view(snapshots)
+        if not seal.sealed or seal.anchor_index is None:
+            return None
+        anchor_i = seal.anchor_index
+        view = snaps[: anchor_i + 1]
+        sealed_flag = True
+        seal_at = seal.anchor_at
     previous = []
     if previous_snaps:
-        previous, _prev_seal = sealed_view(previous_snaps)
+        if live and not resolve_seal(list(previous_snaps)).sealed:
+            previous = sorted(previous_snaps, key=lambda snap: snap.fetched_at)
+        else:
+            previous, _prev_seal = sealed_view(previous_snaps)
     start, end_ts, post_epoch = _window_bounds(view, anchor_i)
     if start is None or end_ts is None:
+        return None
+    if live and end_ts < start:
         return None
     post_dt = scene_post_time(view) or end_ts
     density = _density(view, start, end_ts)
@@ -397,6 +472,32 @@ def build_candle_board(
     has_combos = _scene_has_combos(view)
     bucket_ends = _bucket_ends(start, end_ts)
     like = end_ts
+    resume_epoch = None
+    resume_pools = None
+    if live and resume and resume.get("closed_epoch") is not None and resume.get("pools"):
+        if list(resume.get("horses") or []) == horses and resume.get("window_start") == start.isoformat():
+            resume_epoch = float(resume["closed_epoch"])
+            resume_pools = resume["pools"]
+            shape_ok = True
+            for pool in HORSE_POOLS:
+                cached_pool = resume_pools.get(pool) or {}
+                per_horse = _pool_has_horses(pool, view)
+                if pool == POOL_DBL_UP and last_race and pool_dbl(view[-1]) is None:
+                    per_horse = False
+                if pool == POOL_DBL_DOWN and first_race and not previous:
+                    per_horse = False
+                if pool == POOL_DBL_UP and pool_dbl(view[-1]) is None and all(
+                    pool_dbl(snap) is None for snap in view
+                ):
+                    per_horse = False
+                if bool(cached_pool.get("per_horse")) != bool(per_horse):
+                    shape_ok = False
+                    break
+            if shape_ok:
+                bucket_ends = [edge for edge in bucket_ends if edge > resume_epoch + 1e-6]
+            else:
+                resume_epoch = None
+                resume_pools = None
 
     pools: dict[str, Any] = {}
     for pool in HORSE_POOLS:
@@ -413,6 +514,25 @@ def build_candle_board(
         horse_rows: dict[str, list[dict[str, Any]]] = {h: [] for h in horses} if per_horse else {}
         prev_close: dict[str, float | None] = {h: None for h in horses}
         prev_end = start.timestamp()
+        cached_pool = resume_pools.get(pool) if resume_pools else None
+        if resume_epoch is not None and cached_pool and bool(cached_pool.get("per_horse")) == bool(per_horse):
+            totals = [
+                row for row in (cached_pool.get("pool_totals") or [])
+                if (_row_epoch(row) or 0) <= resume_epoch + 1e-6
+            ]
+            if per_horse:
+                cached_horses = cached_pool.get("horses") or {}
+                for horse in horses:
+                    kept = [
+                        row for row in (cached_horses.get(horse) or [])
+                        if (_row_epoch(row) or 0) <= resume_epoch + 1e-6
+                    ]
+                    horse_rows[horse] = kept
+                    for row in reversed(kept):
+                        if row.get("close") is not None and not row.get("blank") and not row.get("gap"):
+                            prev_close[horse] = row.get("close")
+                            break
+            prev_end = resume_epoch
         for end_epoch in bucket_ends:
             t_label = _iso(end_epoch, like)
             indexes, gap = _interval_frames(view, prev_end, end_epoch)
@@ -521,8 +641,10 @@ def build_candle_board(
         "candle_version": CANDLE_VERSION,
         "date_id": date_id,
         "scene_num": scene_num,
-        "sealed": True,
-        "seal_at": seal.anchor_at,
+        "sealed": sealed_flag,
+        "seal_at": seal_at,
+        "live": bool(live),
+        "closed_epoch": _closed_bucket_epoch(start, end_ts),
         "post_time": None if post_dt is None else post_dt.isoformat(),
         "window_start": start.isoformat(),
         "bucket_sec": BUCKET_SEC,

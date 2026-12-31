@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .candles import CANDLE_VERSION, build_candle_board
+from .candles import CANDLE_VERSION, build_candle_board, build_live_candle_board
 from .models import OddsSnapshot
 from .seal import resolve_seal
 from .store import JsonlSnapshotStore
@@ -141,3 +141,89 @@ def candles_payload(
     out = dict(stored)
     out["ready"] = True
     return out
+
+
+def _snap_stamp(snaps: list[OddsSnapshot]) -> tuple[int, str | None]:
+    if not snaps:
+        return (0, None)
+    return (len(snaps), snaps[-1].fetched_at)
+
+
+class LiveCandleCache:
+    """Keep the live candle board between polls.
+
+    An unchanged snapshot stamp returns the cached board. A longer stamp
+    reuses closed 30-second buckets and rebuilds only the open tail.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: dict[tuple[int | None, int], dict[str, Any]] = {}
+        self.full_builds = 0
+        self.tail_builds = 0
+        self.cache_hits = 0
+
+    def payload(
+        self,
+        store: JsonlSnapshotStore,
+        *,
+        scene: int,
+        date_id: int | None,
+    ) -> dict[str, Any]:
+        snaps = store.load_scene(scene, date_id=date_id) if date_id is not None else []
+        previous = (
+            store.load_scene(scene - 1, date_id=date_id)
+            if date_id is not None and scene > 1
+            else []
+        )
+        scenes = store.scenes_for(int(date_id)) if date_id is not None else []
+        last_scene = max(scenes) if scenes else scene
+        sealed_now = bool(date_id is not None and store.scene_is_sealed(scene, date_id))
+        stamp = (_snap_stamp(snaps), _snap_stamp(previous), last_scene, sealed_now)
+        key = (date_id, int(scene))
+        with self._lock:
+            cached = self._items.get(key)
+            if cached and cached.get("stamp") == stamp and cached.get("payload"):
+                self.cache_hits += 1
+                out = dict(cached["payload"])
+                out["ready"] = True
+                out["update"] = "cached"
+                return out
+            resume = None
+            if (
+                cached
+                and cached.get("payload")
+                and cached.get("stamp")
+                and stamp[0][0] > cached["stamp"][0][0]
+                and cached["stamp"][1] == stamp[1]
+                and cached["stamp"][2] == stamp[2]
+                and cached["stamp"][3] == stamp[3]
+                and not sealed_now
+            ):
+                resume = cached["payload"]
+        built = build_live_candle_board(
+            snaps,
+            previous_snaps=previous,
+            last_scene=last_scene,
+            resume=resume,
+        )
+        if built is None:
+            return {
+                "ready": False,
+                "scene_num": scene,
+                "date_id": date_id,
+                "live": True,
+                "message_zh": "T-30 後才顯示資金陰陽燭。",
+            }
+        with self._lock:
+            if resume is not None and built.get("closed_epoch") is not None:
+                self.tail_builds += 1
+                update = "tail"
+            else:
+                self.full_builds += 1
+                update = "full"
+            built = dict(built)
+            built["ready"] = True
+            built["update"] = update
+            self._items[key] = {"stamp": stamp, "payload": built}
+            return dict(built)
