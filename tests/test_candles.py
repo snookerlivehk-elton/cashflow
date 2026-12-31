@@ -399,9 +399,87 @@ def test_history_page_has_candle_tab():
     assert "botStart" in PAGE_HTML
     live = PAGE_HTML[PAGE_HTML.find('id="view-live"') : PAGE_HTML.find('id="view-history"')]
     assert "histCandleCanvas" not in live
+    interval = live[live.find('id="intervalTopPanel"') : live.find('id="rankPointsPanel"')]
+    assert "liveCandleCanvas" in interval
+    assert "T-30 後顯示" in interval
+    assert "左右滑動看完整時間" in interval
+    assert 'id="consensusPanel"' in live
+    assert 'id="rankPointsPanel"' in live
+    assert 'id="indexShortenPanel"' in live
+    assert 'id="indexGapPanel"' in live
     assert "佔比上升" not in PAGE_HTML
     assert "佔比回落" not in PAGE_HTML
     assert "估算" not in hist[hist.find("資金陰陽燭") : hist.find("歷史區間排名曲線")]
+
+
+def _live_series():
+    rows = _dense_series(burst=True)
+    # Drop the quiet seal tail so the race is still live.
+    return [row for row in rows if row.lifecycle not in {"SEALED"} and (row.scene_status or 0) < 5]
+
+
+def test_live_candles_wait_until_t30_and_reuse_closed_buckets(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "snapshots.jsonl")
+    live_rows = _live_series()
+    before = [row for row in live_rows if row.fetched_at < "2026-12-16T19:30:00+08:00"]
+    store.extend(before)
+    state = AppState(
+        store_path=str(tmp_path / "snapshots.jsonl"),
+        scenes=[2],
+        default_scene=2,
+        window=0,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        fetch_hkjc_results=False,
+        candle_dir=str(tmp_path / "candles"),
+    )
+    early = state.live_candles.payload(store, scene=2, date_id=575)
+    assert early["ready"] is False
+    assert "T-30" in early["message_zh"]
+
+    mid = [row for row in live_rows if row.fetched_at <= "2026-12-16T19:50:20+08:00"]
+    store.extend(mid[len(before):])
+    first = state.live_candles.payload(store, scene=2, date_id=575)
+    assert first["ready"] is True
+    assert first["sealed"] is False
+    assert first["update"] == "full"
+    assert first["pools"]["WIN"]["horses"]["1"]
+    again = state.live_candles.payload(store, scene=2, date_id=575)
+    assert again["update"] == "cached"
+    assert state.live_candles.full_builds == 1
+    assert state.live_candles.cache_hits == 1
+
+    later = [row for row in live_rows if "2026-12-16T19:50:20+08:00" < row.fetched_at <= "2026-12-16T19:51:10+08:00"]
+    store.extend(later)
+    updated = state.live_candles.payload(store, scene=2, date_id=575)
+    assert updated["update"] == "tail"
+    fresh = state.live_candles.__class__().payload(store, scene=2, date_id=575)
+    assert updated["pools"]["WIN"]["horses"]["1"] == fresh["pools"]["WIN"]["horses"]["1"]
+    kept = [
+        row for row in first["pools"]["WIN"]["horses"]["1"]
+        if row["t"] <= "2026-12-16T19:50:00+08:00"
+    ]
+    assert kept
+    assert updated["pools"]["WIN"]["horses"]["1"][: len(kept)] == kept
+
+    handler = make_handler(state)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=8)
+        conn.request("GET", "/api/live-candles?scene=2&date_id=575")
+        payload = json.loads(conn.getresponse().read())
+        assert payload["ready"] is True
+        assert payload["update"] == "cached"
+        conn.request("GET", "/api/candles?scene=2&date_id=575")
+        hist = json.loads(conn.getresponse().read())
+        assert hist["ready"] is False
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        state.stop_poller()
 
 
 def test_official_scoring_constants_unchanged():

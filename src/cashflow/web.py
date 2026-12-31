@@ -43,7 +43,7 @@ from .checkpoint_store import CheckpointBoardStore, ensure_checkpoints_for_scene
 from .checkpoints import SEALED_LABEL, frame_by_label
 from .consensus import WEIGHTS
 from .seal import effective_lifecycle, resolve_seal
-from .candle_store import CandleStore, candles_payload, default_candle_dir
+from .candle_store import CandleStore, LiveCandleCache, candles_payload, default_candle_dir
 from .curve_store import CurveSeriesStore, ensure_curve_for_scene
 from .curves import (
     DEFAULT_LATE_WINDOW_SEC,
@@ -261,12 +261,12 @@ PAGE_HTML = """<!DOCTYPE html>
     border: 1px solid var(--line); border-radius: 8px;
     background: rgba(20, 27, 35, 0.85);
   }
-  #histCandleCanvas {
+  #histCandleCanvas, #liveCandleCanvas {
     width: 100%; height: 360px; display: block; cursor: pointer;
     background: transparent;
   }
   @media (max-width: 640px) {
-    #histCandleCanvas { height: 400px; }
+    #histCandleCanvas, #liveCandleCanvas { height: 400px; }
   }
   .candle-tools { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.2rem 0 0.55rem; }
   .candle-tools button {
@@ -801,6 +801,19 @@ PAGE_HTML = """<!DOCTYPE html>
       <p class="hint">按最近一次彩池或賠率有變動的相鄰幀排名。全彩池流入＝獨贏側＋位置，有組合賠率時再加連贏和位置Q。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。缺少組合賠率時仍按獨贏側＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
+      <div id="liveCandleBlock" hidden>
+        <h2>資金陰陽燭</h2>
+        <p class="hint">T-30 後顯示，放在區間資金指數旁邊。每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。金額單位：萬。</p>
+        <div class="candle-tools" id="liveCandlePools" aria-label="臨場燭圖彩池"></div>
+        <div class="rank-picks" id="liveCandleHorses" aria-label="臨場燭圖馬匹"></div>
+        <p class="candle-banner" id="liveCandleBanner" hidden></p>
+        <div class="cp-meta" id="liveCandleMeta"></div>
+        <div class="candle-scroll" id="liveCandleScroll">
+          <canvas id="liveCandleCanvas" width="900" height="280"></canvas>
+        </div>
+        <div class="legend" id="liveCandleLegend"></div>
+        <div class="candle-readout" id="liveCandleReadout"></div>
+      </div>
     </section>
     <section class="panel" id="rankPointsPanel" data-section-tab="rank" hidden>
       <h2>累計名次指數</h2>
@@ -1174,6 +1187,10 @@ const state = {
   histCandlePool: 'WIN',
   histCandleHorse: null,
   histCandlePick: null,
+  liveCandles: null,
+  liveCandlePool: 'WIN',
+  liveCandleHorse: null,
+  liveCandlePick: null,
   histDaysLoaded: false,
   liveMoneyList: null,
   guideReturns: null,
@@ -1435,6 +1452,9 @@ function redrawSectionCharts(page, tab) {
   }
   if (page === 'history' && tab === 'candles') {
     drawHistCandles();
+  }
+  if (page === 'live' && tab === 'interval') {
+    drawLiveCandles();
   }
 }
 
@@ -2194,6 +2214,9 @@ function clearLiveSceneView() {
   if ($('liveGuide')) $('liveGuide').innerHTML = '<p class="empty">載入觀察指引…</p>';
   if ($('liveMoveList')) $('liveMoveList').innerHTML = '<p class="empty">載入中…</p>';
   state.liveMoneyList = null;
+  state.liveCandles = null;
+  state.liveCandlePick = null;
+  if ($('liveCandleBlock')) $('liveCandleBlock').hidden = true;
   state.cpLabel = null;
   state.cpLabelPinned = false;
   state.cpFetchSeq += 1;
@@ -2641,51 +2664,83 @@ function candlePoolSpec(data, poolId) {
   return data && data.pools ? data.pools[poolId] : null;
 }
 
+function candleChart(kind) {
+  const live = kind === 'live';
+  return {
+    pools: live ? 'liveCandlePools' : 'histCandlePools',
+    horses: live ? 'liveCandleHorses' : 'histCandleHorses',
+    canvas: live ? 'liveCandleCanvas' : 'histCandleCanvas',
+    legend: live ? 'liveCandleLegend' : 'histCandleLegend',
+    meta: live ? 'liveCandleMeta' : 'histCandleMeta',
+    banner: live ? 'liveCandleBanner' : 'histCandleBanner',
+    readout: live ? 'liveCandleReadout' : 'histCandleReadout',
+    scroll: live ? 'liveCandleScroll' : 'histCandleScroll',
+    data: () => live ? state.liveCandles : state.histCandles,
+    pool: () => live ? state.liveCandlePool : state.histCandlePool,
+    setPool: (value) => { if (live) state.liveCandlePool = value; else state.histCandlePool = value; },
+    horse: () => live ? state.liveCandleHorse : state.histCandleHorse,
+    setHorse: (value) => { if (live) state.liveCandleHorse = value; else state.histCandleHorse = value; },
+    pick: () => live ? state.liveCandlePick : state.histCandlePick,
+    setPick: (value) => { if (live) state.liveCandlePick = value; else state.histCandlePick = value; },
+    redraw: () => { if (live) drawLiveCandles(); else drawHistCandles(); },
+    rerender: (data) => renderCandleControls(kind, data),
+  };
+}
+
 function renderHistCandleControls(data) {
-  const poolBox = $('histCandlePools');
-  const horseBox = $('histCandleHorses');
+  renderCandleControls('hist', data);
+}
+
+function renderLiveCandleControls(data) {
+  renderCandleControls('live', data);
+}
+
+function renderCandleControls(kind, data) {
+  const chart = candleChart(kind);
+  const poolBox = $(chart.pools);
+  const horseBox = $(chart.horses);
   if (!poolBox || !horseBox) return;
   const pools = [
     ['WIN', '獨贏'], ['PLA', '位置'], ['DBL_UP', '孖寶上'], ['DBL_DOWN', '孖寶下'],
     ['QIN', '連贏'], ['QPL', '位置Q'],
   ];
-  if (!state.histCandlePool) state.histCandlePool = 'WIN';
+  if (!chart.pool()) chart.setPool('WIN');
   poolBox.innerHTML = pools.map(([id, label]) => {
     const spec = candlePoolSpec(data, id);
     const disabled = data && data.ready && spec && spec.per_horse === false
       && !(spec.pool_totals && spec.pool_totals.length);
-    const cls = id === state.histCandlePool ? 'active' : '';
+    const cls = id === chart.pool() ? 'active' : '';
     return '<button type="button" data-pool="' + id + '" class="' + cls + '"'
       + (disabled ? ' disabled' : '') + '>' + label + '</button>';
   }).join('');
   poolBox.onclick = (ev) => {
     const btn = ev.target.closest('button[data-pool]');
     if (!btn || btn.disabled) return;
-    state.histCandlePool = btn.getAttribute('data-pool');
-    state.histCandlePick = null;
-    renderHistCandleControls(state.histCandles);
-    drawHistCandles();
+    chart.setPool(btn.getAttribute('data-pool'));
+    chart.setPick(null);
+    chart.rerender(chart.data());
+    chart.redraw();
   };
-  const spec = candlePoolSpec(data, state.histCandlePool);
+  const spec = candlePoolSpec(data, chart.pool());
   const horses = (data && data.horses) || [];
   if (!spec || spec.per_horse === false) {
     horseBox.innerHTML = '<span class="pick-label">此彩池只顯示總額</span>';
     return;
   }
-  if (state.histCandleHorse == null || !horses.includes(state.histCandleHorse)) {
-    state.histCandleHorse = horses[0] || null;
+  if (chart.horse() == null || !horses.includes(chart.horse())) {
+    chart.setHorse(horses[0] || null);
   }
   horseBox.innerHTML = '<span class="pick-label">馬</span>' + horses.map((h) => {
-    const on = h === state.histCandleHorse ? ' on' : '';
+    const on = h === chart.horse() ? ' on' : '';
     return '<button type="button" class="rank-pick' + on + '" data-horse="' + h + '">' + h + '</button>';
   }).join('');
   horseBox.onclick = (ev) => {
     const btn = ev.target.closest('button[data-horse]');
     if (!btn) return;
-    state.histCandleHorse = btn.getAttribute('data-horse');
-    state.histCandlePick = null;
-    renderHistCandleControls(state.histCandles);
-    drawHistCandles();
+    chart.setHorse(btn.getAttribute('data-horse'));
+    chart.setPick(null);
+    chart.rerender(chart.data());
+    chart.redraw();
   };
 }
 
@@ -2727,11 +2782,20 @@ function candleDetailText(row, spec, horse, perHorse) {
 }
 
 function drawHistCandles() {
-  const canvas = $('histCandleCanvas');
-  const legend = $('histCandleLegend');
-  const meta = $('histCandleMeta');
-  const banner = $('histCandleBanner');
-  const readout = $('histCandleReadout');
+  drawCandleChart('hist');
+}
+
+function drawLiveCandles() {
+  drawCandleChart('live');
+}
+
+function drawCandleChart(kind) {
+  const chart = candleChart(kind);
+  const canvas = $(chart.canvas);
+  const legend = $(chart.legend);
+  const meta = $(chart.meta);
+  const banner = $(chart.banner);
+  const readout = $(chart.readout);
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   let W = canvas.clientWidth || canvas.width;
@@ -2739,7 +2803,7 @@ function drawHistCandles() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (legend) legend.innerHTML = '';
-  const data = state.histCandles;
+  const data = chart.data();
   if (!data || !data.ready) {
     ctx.fillStyle = '#8b9aab';
     ctx.font = '14px sans-serif';
@@ -2752,13 +2816,13 @@ function drawHistCandles() {
     banner.hidden = !note;
     banner.textContent = note;
   }
-  const spec = candlePoolSpec(data, state.histCandlePool || 'WIN');
+  const spec = candlePoolSpec(data, chart.pool() || 'WIN');
   if (!spec) {
     if (meta) meta.textContent = '此彩池尚無燭圖';
     return;
   }
   const perHorse = spec.per_horse !== false;
-  const horse = state.histCandleHorse;
+  const horse = chart.horse();
   const rows = perHorse && horse && spec.horses ? (spec.horses[horse] || []) : (spec.pool_totals || []);
   if (meta) {
     meta.textContent = (spec.label_zh || '') + (perHorse && horse ? (' · 馬 ' + horse) : ' · 彩池總額')
@@ -2770,7 +2834,7 @@ function drawHistCandles() {
     ctx.fillText('此彩池沒有可畫的格子', 24, H / 2);
     return;
   }
-  const scroller = $('histCandleScroll');
+  const scroller = $(chart.scroll);
   const viewW = Math.max(280, Math.floor((scroller && scroller.clientWidth) || canvas.clientWidth || canvas.width));
   const narrow = viewW < 640;
   const cssW = narrow
@@ -2852,8 +2916,8 @@ function drawHistCandles() {
   const slot = (W - pad.l - pad.r) / rows.length;
   const minLabelGap = narrow ? 40 : 42;
   const labelEvery = Math.max(1, Math.ceil(minLabelGap / Math.max(slot, 1)));
-  const picked = (state.histCandlePick != null && state.histCandlePick >= 0 && state.histCandlePick < rows.length)
-    ? state.histCandlePick : null;
+  const picked = (chart.pick() != null && chart.pick() >= 0 && chart.pick() < rows.length)
+    ? chart.pick() : null;
   const labeled = [];
   const farEnough = (i, gap) => labeled.every((j) => Math.abs(xAt(i) - xAt(j)) >= gap);
   labeled.push(0);
@@ -2892,8 +2956,8 @@ function drawHistCandles() {
   });
   ctx.fillStyle = '#8b9aab';
   ctx.textAlign = 'left';
-  if (state.histCandlePick != null && state.histCandlePick >= 0 && state.histCandlePick < rows.length) {
-    const x = xAt(state.histCandlePick);
+  if (chart.pick() != null && chart.pick() >= 0 && chart.pick() < rows.length) {
+    const x = xAt(chart.pick());
     ctx.strokeStyle = '#e8eef4';
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
@@ -3047,9 +3111,9 @@ function drawHistCandles() {
     if (!readout || index == null || !rows[index]) return;
     readout.textContent = candleDetailText(rows[index], spec, horse, perHorse);
   }
-  if (state.histCandlePick != null) showCandleDetail(state.histCandlePick);
+  if (chart.pick() != null) showCandleDetail(chart.pick());
   canvas.onmousemove = (ev) => {
-    if (state.histCandlePick != null) return;
+    if (chart.pick() != null) return;
     showCandleDetail(nearestCandle(ev.clientX));
   };
   canvas.onpointerdown = (ev) => {
@@ -3058,8 +3122,8 @@ function drawHistCandles() {
   canvas.onclick = (ev) => {
     const downX = Number(canvas.dataset.downX);
     if (Number.isFinite(downX) && Math.abs(ev.clientX - downX) > 8) return;
-    state.histCandlePick = nearestCandle(ev.clientX);
-    drawHistCandles();
+    chart.setPick(nearestCandle(ev.clientX));
+    chart.redraw();
   };
 }
 
@@ -3078,6 +3142,29 @@ async function loadHistCandles(seq, dateId, scene) {
     state.histCandles = { ready: false, message_zh: '燭圖載入失敗：' + (e.message || e) };
     renderHistCandleControls(state.histCandles);
     drawHistCandles();
+  }
+}
+
+
+async function loadLiveCandles(seq, scene) {
+  seq = seq == null ? state.loadSeq : seq;
+  scene = scene == null ? state.scene : scene;
+  const block = $('liveCandleBlock');
+  try {
+    const res = await fetch('/api/live-candles?scene=' + encodeURIComponent(scene));
+    const data = await res.json();
+    if (!liveLoadCurrent(seq, scene)) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    state.liveCandles = data;
+    const show = !!(data && data.ready);
+    if (block) block.hidden = !show;
+    if (!show) return;
+    renderLiveCandleControls(data);
+    drawLiveCandles();
+  } catch (e) {
+    if (!liveLoadCurrent(seq, scene)) return;
+    state.liveCandles = { ready: false, message_zh: '燭圖載入失敗：' + (e.message || e) };
+    if (block) block.hidden = true;
   }
 }
 
@@ -4075,6 +4162,7 @@ async function load(live, opts) {
       await loadCurve(seq, scene);
       await loadCheckpoints(seq, scene);
       await loadConsensus(seq, scene);
+      await loadLiveCandles(seq, scene);
       await loadGuideReturns();
       renderLiveOverview();
       state.secondaryAt = Date.now();
@@ -4090,6 +4178,7 @@ async function load(live, opts) {
         loadCurve(seq, scene);
       }
       await loadConsensus(seq, scene);
+      await loadLiveCandles(seq, scene);
     }
     if (!liveLoadCurrent(seq, scene)) return;
     if (data.race_state === 'sealed' || data.race_state === 'finished'
@@ -6103,6 +6192,7 @@ class AppState:
             checkpoint_dir or _default_checkpoint_dir(store_path)
         )
         self.candles = CandleStore(candle_dir or default_candle_dir(store_path))
+        self.live_candles = LiveCandleCache()
         self.results = ResultStore(results_dir or default_results_dir(store_path))
         self.returns = ReturnStore(returns_dir or default_returns_dir(store_path))
         returns_root = Path(returns_dir or default_returns_dir(store_path))
@@ -6749,6 +6839,22 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     200,
                     candles_payload(
                         state.candles,
+                        scene=scene,
+                        date_id=request_date_id(state, date_id),
+                    ),
+                )
+                return
+            if path == "/api/live-candles":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(
+                    200,
+                    state.live_candles.payload(
+                        state.store,
                         scene=scene,
                         date_id=request_date_id(state, date_id),
                     ),
