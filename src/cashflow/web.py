@@ -2744,11 +2744,11 @@ function drawHistCandles() {
   rows.forEach((row) => {
     if (perHorse) {
       if (row.blank || row.gap) return;
-      ['open', 'close', 'high', 'low'].forEach((k) => {
+      ['open', 'close'].forEach((k) => {
         if (row[k] == null) return;
         allBodyVals.push(row[k]);
-        // Ordinary wicks stay on the axis. Burst marks and extreme outliers are labeled instead.
-        if (row.mark !== 'burst' && row.mark !== 'large' && row[k] >= -0.05 && row[k] <= 1.05) {
+        // Axis follows ordinary candle bodies. A negative outlier stays labeled, not scaled in.
+        if (row.mark !== 'burst' && row.mark !== 'large' && row[k] >= 0 && row[k] <= 1.05) {
           bodyVals.push(row[k]);
         }
       });
@@ -2803,7 +2803,7 @@ function drawHistCandles() {
   ctx.textAlign = 'right';
   ctx.fillText(shortTime(rows[rows.length - 1].t), W - pad.r, H - 12);
   ctx.textAlign = 'left';
-  const bodyW = Math.max(5, Math.min(14, ((W - pad.l - pad.r) / rows.length) * 0.62));
+  const bodyW = Math.max(6, Math.min(16, ((W - pad.l - pad.r) / rows.length) * 0.68));
   if (perHorse) {
     ctx.strokeStyle = 'rgba(91, 141, 239, 0.85)';
     ctx.lineWidth = 1.2;
@@ -2848,7 +2848,7 @@ function drawHistCandles() {
       const bot = yAt(botVal);
       const rawH = Math.max(0, bot - top);
       const differs = Math.abs(row.close - row.open) > 0.004;
-      const h = differs ? Math.max(3, rawH) : Math.max(6, rawH);
+      const h = differs ? Math.max(4, rawH) : Math.max(2, rawH);
       ctx.fillRect(x - bodyW / 2, top - (h - rawH) / 2, bodyW, h);
       const closeOut = row.close > yMax + 1e-9 || row.close < yMin - 1e-9;
       if (closeOut || row.mark === 'burst' || row.mark === 'large') {

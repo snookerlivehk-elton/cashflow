@@ -402,4 +402,4 @@ def test_official_scoring_constants_unchanged():
     assert candle_threshold(late, post_dt=parse_fetched_at(POST)) == 60_000.0
     sealish = _snap(1, win_pool=2_000_000, dbl=800_000, lifecycle="AT_POST")
     assert candle_threshold(sealish, post_dt=parse_fetched_at(POST)) == 675_000.0
-    assert CANDLE_VERSION == 4
+    assert CANDLE_VERSION == 5

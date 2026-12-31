@@ -28,7 +28,7 @@ from .models import ComboMoney, OddsSnapshot
 from .sampling import LATE_BUCKET_SEC, scene_post_time, snapshot_time
 from .seal import sealed_view
 
-CANDLE_VERSION = 4
+CANDLE_VERSION = 5
 BUCKET_SEC = LATE_BUCKET_SEC
 MIN_T30_FRAMES = 120
 SPARSE_MEDIAN_GAP_SEC = 15.0
@@ -411,6 +411,7 @@ def build_candle_board(
             per_horse = False
         totals: list[dict[str, Any]] = []
         horse_rows: dict[str, list[dict[str, Any]]] = {h: [] for h in horses} if per_horse else {}
+        prev_close: dict[str, float | None] = {h: None for h in horses}
         prev_end = start.timestamp()
         for end_epoch in bucket_ends:
             t_label = _iso(end_epoch, like)
@@ -478,14 +479,16 @@ def build_candle_board(
                     row = _empty_candle(t_label, gap=True, blank=True, threshold=threshold)
                     horse_rows[horse].append(row)
                     continue
-                # Open: first short slice that meets the burst threshold, else the bucket percent.
+                # Open: previous cell's 30-second close, so the body shows the change.
+                # A short slice below the burst threshold still cannot set high or low.
                 # Close: this bucket's own relative percent. Unchanged.
-                open_pct = shorts[0] if shorts else bucket_pct
                 close_pct = bucket_pct if bucket_pct is not None else (shorts[-1] if shorts else samples[-1])
+                open_pct = prev_close[horse] if prev_close[horse] is not None else close_pct
                 wick = [open_pct, close_pct, *shorts]
                 wick = [value for value in wick if value is not None]
                 high_pct = max(wick)
                 low_pct = min(wick)
+                prev_close[horse] = close_pct
                 mark = _mark(horse_inflow, pool_inflow or 0.0, threshold or 0.0)
                 horse_rows[horse].append(
                     {
