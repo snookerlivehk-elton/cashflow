@@ -8,4 +8,5 @@ build/
 data/*.jsonl
 data/results/
 data/returns/
+data/candles/
 !data/.gitkeep
