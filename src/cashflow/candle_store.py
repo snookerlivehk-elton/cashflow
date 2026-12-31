@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .candles import CANDLE_VERSION, build_candle_board
+from .history_archive import archived_day_scenes, history_scene_snapshots
 from .models import OddsSnapshot
 from .seal import resolve_seal
 from .store import JsonlSnapshotStore
@@ -123,13 +124,67 @@ def persist_sealed_candles(
             )
 
 
+def _candles_from_archive(
+    store: JsonlSnapshotStore,
+    candles: CandleStore,
+    *,
+    scene: int,
+    date_id: int,
+) -> dict[str, Any]:
+    """Rebuild one archived race from compressed snapshots. Do not invent frames."""
+    snaps, source, error = history_scene_snapshots(store, scene, date_id)
+    if error or source != "archive":
+        stored = candles.load(scene, date_id=date_id)
+        if stored is not None and not error:
+            out = dict(stored)
+            out["ready"] = True
+            return out
+        return {
+            "ready": False,
+            "scene_num": scene,
+            "date_id": date_id,
+            "message_zh": error or "這個賽日沒有已壓縮快照，不能顯示這項資料。",
+        }
+    seal = resolve_seal(snaps)
+    if not seal.sealed:
+        return {
+            "ready": False,
+            "scene_num": scene,
+            "date_id": date_id,
+            "message_zh": "這個已壓縮賽日尚未確認封盤，不能顯示陰陽燭。",
+        }
+    previous, _prev_source, _prev_error = history_scene_snapshots(store, scene - 1, date_id)
+    day_scenes, _day_error = archived_day_scenes(store, date_id)
+    last_scene = max(day_scenes) if day_scenes else scene
+    payload = build_candle_board(
+        snaps,
+        previous_snaps=previous if scene > 1 else [],
+        last_scene=last_scene,
+    )
+    if payload is None:
+        return {
+            "ready": False,
+            "scene_num": scene,
+            "date_id": date_id,
+            "message_zh": "已壓縮快照不足以畫出陰陽燭。",
+        }
+    candles.save(payload)
+    out = dict(payload)
+    out["ready"] = True
+    out["source"] = "archive"
+    return out
+
+
 def candles_payload(
     candles: CandleStore,
     *,
     scene: int,
     date_id: int | None,
+    store: JsonlSnapshotStore | None = None,
 ) -> dict[str, Any]:
-    """Read a stored candle file. Do not recompute from snapshots."""
+    """Read a stored candle file. Archived days may rebuild from gzip snapshots."""
+    if store is not None and date_id is not None and not store.has_date(int(date_id)):
+        return _candles_from_archive(store, candles, scene=scene, date_id=int(date_id))
     stored = candles.load(scene, date_id=date_id)
     if stored is None:
         return {

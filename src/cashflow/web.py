@@ -84,6 +84,7 @@ from .finalize import (
     finalize_pending_days,
     persist_sealed_display,
 )
+from .history_archive import archived_history_days, history_scene_snapshots
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
 from .changelog import changelog_payload, render_changelog_html
@@ -942,7 +943,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
-      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
+      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。保留窗口內的賽日讀已存燭圖，打開頁面不重算。更早且已壓縮的賽日從壓縮快照重畫陰陽燭和節點。沒有壓縮快照時會寫明，不補造。金額單位：萬。</p>
       <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
       <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
       <p class="candle-banner" id="histCandleBanner" hidden></p>
@@ -1160,6 +1161,7 @@ const state = {
   histScene: null,
   histCurve: null,
   histCheckpoints: null,
+  histCheckpointEmpty: '',
   histCpLabel: null,
   histNodeReplayIndex: 0,
   histTimelineKey: null,
@@ -3994,7 +3996,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
   if (!board || !board.frames || !board.frames.length) {
     tabs.innerHTML = '';
     meta.textContent = '';
-    box.innerHTML = '<p class="empty">需要 ≥2 幀快照才可建立檢查點</p>';
+    box.innerHTML = '<p class="empty">' + (state.histCheckpointEmpty || '需要 ≥2 幀快照才可建立檢查點') + '</p>';
     return;
   }
   tabs.innerHTML = board.frames.map((f) => {
@@ -4590,12 +4592,16 @@ async function loadHistory() {
   if (!state.histDaysLoaded) $('histHint').textContent = '載入保留賽馬日…';
   try {
     const data = await (await fetch('/api/history')).json();
-    const days = data.days || [];
+    const workingDays = data.days || [];
+    const archivedDays = data.archived_days || [];
+    const days = workingDays.concat(archivedDays);
     rememberRaceDays(days);
     state.histDaysLoaded = true;
     $('histHint').textContent = '保留約 ' + (data.keep_race_days || 15)
       + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length
-      + ' 日 · 更早的賽日可在模擬投注回報查看';
+      + ' 日'
+      + (archivedDays.length ? ' · 已壓縮 ' + archivedDays.length + ' 日可看陰陽燭和節點' : '')
+      + ' · 更早的模擬投注可在模擬投注回報查看';
     if (!days.length) {
       $('dayNav').innerHTML = '';
       $('histSceneNav').innerHTML = '';
@@ -4605,13 +4611,15 @@ async function loadHistory() {
       await loadHypotheticalReturns();
       return;
     }
-    if (state.histDateId == null || !(data.date_ids || []).includes(state.histDateId)) {
+    const selectableIds = days.map((d) => d.date_id);
+    if (state.histDateId == null || !selectableIds.includes(state.histDateId)) {
       state.histDateId = days[0].date_id;
     }
     $('dayNav').innerHTML = days.map((d) => {
       const active = d.date_id === state.histDateId ? ' active' : '';
       return '<button type="button" class="' + active.trim() + '" data-day="'
-        + d.date_id + '">日 ' + raceDayLabel(d.date_id) + ' · ' + d.scene_count + ' 場</button>';
+        + d.date_id + '">日 ' + raceDayLabel(d.date_id) + ' · ' + d.scene_count + ' 場'
+        + (d.archived ? ' · 已壓縮' : '') + '</button>';
     }).join('');
     revealActiveDay($('dayNav'));
     $('dayNav').onclick = (ev) => {
@@ -4629,7 +4637,7 @@ async function loadHistory() {
     const sceneNums = (day.scenes || []).map((s) => s.scene_num);
     if (!sceneNums.length) {
       $('histSceneNav').innerHTML = '';
-      $('histMeta').textContent = '此日無場次資料';
+      $('histMeta').textContent = day.archive_error || '此日無場次資料';
       return;
     }
     if (state.histScene == null || !sceneNums.includes(state.histScene)) {
@@ -4695,6 +4703,7 @@ async function loadHistScene() {
     const data = await res.json();
     if (!histLoadCurrent(seq, dateId, scene)) return;
     state.histCheckpoints = data.board || null;
+    state.histCheckpointEmpty = data.message_zh || data.message || '';
     if (state.histCheckpoints && state.histCheckpoints.frames && state.histCheckpoints.frames.length) {
       const labels = state.histCheckpoints.frames.map((f) => f.label);
       if (!state.histCpLabel || !labels.includes(state.histCpLabel)) {
@@ -6184,6 +6193,21 @@ class AppState:
         )
         for day in payload["days"]:
             day["race_date"] = self.race_date_for(day["date_id"])
+        working_ids = {int(x) for x in payload.get("date_ids") or []}
+        checkpoint_keys = {
+            (int(did), int(scene))
+            for did, scene in self.checkpoints.list_scenes()
+            if did is not None
+        }
+        archived = archived_history_days(
+            self.store,
+            exclude_date_ids=working_ids,
+            checkpoint_index=checkpoint_keys,
+        )
+        for day in archived:
+            day["race_date"] = self.race_date_for(day["date_id"])
+        payload["archived_days"] = archived
+        payload["archived_date_ids"] = [day["date_id"] for day in archived]
         return payload
 
     def ops_payload(self, *, date_id: int | None = None) -> dict[str, Any]:
@@ -6275,6 +6299,8 @@ class AppState:
         self, scene: int, *, date_id: int | None = None
     ) -> dict[str, Any]:
         date_id = request_date_id(self, date_id)
+        if date_id is not None and not self.store.has_date(int(date_id)):
+            return self._archived_checkpoint_payload(scene, int(date_id))
         if date_id is not None and self.store.scene_is_sealed(scene, date_id):
             board = self.checkpoints.load(scene, date_id=date_id)
             if board is None or not board.sealed:
@@ -6308,6 +6334,39 @@ class AppState:
             "scene_num": scene,
             "date_id": board.date_id if date_id is None else date_id,
             "board": board.to_dict(),
+        }
+
+    def _archived_checkpoint_payload(self, scene: int, date_id: int) -> dict[str, Any]:
+        """History nodes for a day whose working snapshots were compressed."""
+        stored = self.checkpoints.load(scene, date_id=date_id)
+        snaps, source, error = history_scene_snapshots(self.store, scene, date_id)
+        if source == "archive" and len(snaps) >= 2:
+            board = self.checkpoints.upsert_from_snapshots(
+                snaps,
+                late_window_sec=self.late_window_sec,
+                top_n=0,
+                min_abs_delta_i=0.0,
+            )
+            if board is not None:
+                return {
+                    "scene_num": scene,
+                    "date_id": date_id,
+                    "board": board.to_dict(),
+                    "source": "archive",
+                }
+        if stored is not None and stored.frames:
+            return {
+                "scene_num": scene,
+                "date_id": date_id,
+                "board": stored.to_dict(),
+            }
+        message = error or "這個賽日沒有已壓縮快照，不能顯示這項資料。"
+        return {
+            "scene_num": scene,
+            "date_id": date_id,
+            "board": None,
+            "message": message,
+            "message_zh": message,
         }
 
     def replay_payload(
@@ -6701,6 +6760,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         state.candles,
                         scene=scene,
                         date_id=request_date_id(state, date_id),
+                        store=state.store,
                     ),
                 )
                 return
