@@ -936,7 +936,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
-      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
+      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。普通流入燭身同一顏色，升跌看收市相對開市。圖上有時間刻度，點一格可看該格時間、開高低收和流入。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
       <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
       <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
       <p class="candle-banner" id="histCandleBanner" hidden></p>
@@ -2913,8 +2913,7 @@ function drawHistCandles() {
     }
     if (perHorse) {
       if (row.blank || row.open == null || row.close == null) return;
-      const up = row.close >= row.open;
-      const color = row.mark === 'large' ? '#f0c14b' : (row.mark === 'burst' ? '#e08a3c' : (up ? '#3d9a6a' : '#c45c5c'));
+      const color = row.mark === 'large' ? '#f0c14b' : (row.mark === 'burst' ? '#e08a3c' : '#3d9a6a');
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
       ctx.lineWidth = row.mark === 'burst' || row.mark === 'large' ? 2 : 1.4;
@@ -2960,8 +2959,7 @@ function drawHistCandles() {
   });
   if (legend) {
     legend.innerHTML = perHorse
-      ? '<span><i style="background:#3d9a6a"></i>佔比上升</span>'
-        + '<span><i style="background:#c45c5c"></i>佔比回落</span>'
+      ? '<span><i style="background:#3d9a6a"></i>普通流入</span>'
         + '<span><i style="background:#e08a3c"></i>突發</span>'
         + '<span><i style="background:#f0c14b"></i>大額</span>'
         + '<span><i style="background:#5b8def"></i>持份參考</span>'

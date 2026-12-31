@@ -389,6 +389,9 @@ def test_history_page_has_candle_tab():
     assert "留空" in PAGE_HTML
     assert "該馬流入" in PAGE_HTML
     assert "彩池流入" in PAGE_HTML
+    assert "燭身同一顏色" in hist
+    assert "佔比上升" not in PAGE_HTML
+    assert "佔比回落" not in PAGE_HTML
     assert "估算" not in hist[hist.find("資金陰陽燭") : hist.find("歷史區間排名曲線")]
 
 
