@@ -2788,7 +2788,7 @@ function drawHistCandles() {
   W = cssW;
   H = cssH;
   const keepScroll = scroller ? scroller.scrollLeft : 0;
-  const pad = { l: narrow ? 64 : 58, r: narrow ? 28 : 22, t: 56, b: 68 };
+  const pad = { l: narrow ? 64 : 58, r: narrow ? 28 : 22, t: 72, b: 100 };
   let yMin = 0, yMax = 0.01;
   const bodyVals = [];
   const allBodyVals = [];
@@ -2884,7 +2884,7 @@ function drawHistCandles() {
     ctx.save();
     ctx.fillStyle = selected ? '#e8eef4' : '#8b9aab';
     ctx.font = selected ? '11px sans-serif' : '10px sans-serif';
-    ctx.translate(xAt(i), H - 50);
+    ctx.translate(xAt(i), H - 48);
     ctx.rotate(-Math.PI / 4);
     ctx.textAlign = 'right';
     ctx.fillText(label, 0, 0);
@@ -2966,12 +2966,12 @@ function drawHistCandles() {
       if (closeOut || row.mark === 'burst' || row.mark === 'large') {
         const label = ((row.close || 0) * 100).toFixed(1) + '%';
         const above = (row.close || 0) >= yMax;
-        pctLabels.push({ text: label, x, y: above ? 16 : H - pad.b - 10, above });
+        pctLabels.push({ text: label, x, above });
         if ((row.mark === 'burst' || row.mark === 'large' || closeOut) && high > yMax + 1e-9 && Math.abs(high - row.close) > 0.01) {
-          pctLabels.push({ text: '高 ' + (high * 100).toFixed(1) + '%', x, y: 34, above: true });
+          pctLabels.push({ text: '高 ' + (high * 100).toFixed(1) + '%', x, above: true });
         }
         if ((row.mark === 'burst' || row.mark === 'large' || closeOut) && low < yMin - 1e-9 && Math.abs(low - row.close) > 0.01) {
-          pctLabels.push({ text: '低 ' + (low * 100).toFixed(1) + '%', x, y: H - pad.b - 10, above: false });
+          pctLabels.push({ text: '低 ' + (low * 100).toFixed(1) + '%', x, above: false });
         }
       }
     } else if (row.inflow != null && !row.blank) {
@@ -2986,26 +2986,40 @@ function drawHistCandles() {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#e8eef4';
   const placed = [];
+  const labelStep = 18;
+  const topStart = 14;
+  const botStart = H - pad.b + 16;
+  const boxOf = (x, y, w) => ({ left: x - w / 2, right: x + w / 2, top: y - 12, bottom: y + 3 });
+  const boxesOverlap = (a, b) => (
+    a.left < b.right + 6 && a.right + 6 > b.left
+    && a.top < b.bottom + 3 && a.bottom + 3 > b.top
+  );
   pctLabels.forEach((item) => {
     const w = ctx.measureText(item.text).width;
-    let x = Math.min(W - 6 - w / 2, Math.max(pad.l + 6 + w / 2, item.x));
-    let y = item.y;
-    const overlaps = () => placed.some((p) => Math.abs(p.y - y) < 16 && Math.abs(p.x - x) < (p.w + w) / 2 + 6);
-    let guard = 0;
-    while (overlaps() && guard < 12) {
-      y += item.above ? 16 : -16;
-      if (item.above && y > pad.t - 2) {
-        y = item.y;
-        x = Math.min(W - 6 - w / 2, x + 24);
+    const baseX = Math.min(W - 8 - w / 2, Math.max(pad.l + 8 + w / 2, item.x));
+    let chosen = null;
+    const rowsToTry = item.above ? 3 : 2;
+    const nudges = [0, 18, -18, 36, -36];
+    for (let row = 0; row < rowsToTry && !chosen; row += 1) {
+      const y = item.above ? topStart + row * labelStep : botStart + row * labelStep;
+      if (item.above && y > pad.t - 10) break;
+      if (!item.above && y > H - 58) break;
+      for (const dx of nudges) {
+        const x = Math.min(W - 8 - w / 2, Math.max(pad.l + 8 + w / 2, baseX + dx));
+        const box = boxOf(x, y, w);
+        if (!placed.some((p) => boxesOverlap(box, p))) {
+          chosen = { x, y, box };
+          break;
+        }
       }
-      if (!item.above && y < H - pad.b - 46) {
-        y = item.y;
-        x = Math.min(W - 6 - w / 2, x + 24);
-      }
-      guard += 1;
     }
-    placed.push({ x, y, w });
-    ctx.fillText(item.text, x, y);
+    if (!chosen) {
+      const y = item.above ? Math.min(pad.t - 12, topStart + 2 * labelStep) : botStart;
+      const x = Math.min(W - 8 - w / 2, Math.max(pad.l + 8 + w / 2, baseX));
+      chosen = { x, y, box: boxOf(x, y, w) };
+    }
+    placed.push(chosen.box);
+    ctx.fillText(item.text, chosen.x, chosen.y);
   });
   ctx.textAlign = 'left';
   if (scroller) scroller.scrollLeft = keepScroll;

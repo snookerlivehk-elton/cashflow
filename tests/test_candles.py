@@ -395,6 +395,8 @@ def test_history_page_has_candle_tab():
     assert "strokeRect" in PAGE_HTML
     assert "histCandleScroll" in PAGE_HTML
     assert "左右滑動看完整時間" in hist
+    assert "boxesOverlap" in PAGE_HTML
+    assert "botStart" in PAGE_HTML
     live = PAGE_HTML[PAGE_HTML.find('id="view-live"') : PAGE_HTML.find('id="view-history"')]
     assert "histCandleCanvas" not in live
     assert "佔比上升" not in PAGE_HTML
