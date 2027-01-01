@@ -166,6 +166,26 @@ def test_fund_board_attaches_stored_horse_cards(tmp_path):
     assert detail["jockey"] == "乙騎" and detail["trainer"] == "丙練"
 
 
+def test_history_fund_replay_keeps_scene_seq():
+    from cashflow.web import PAGE_HTML
+
+    slider = PAGE_HTML[
+        PAGE_HTML.find("const slider = box.querySelector('[data-fund-replay]')")
+        : PAGE_HTML.find("function fundDetailScore")
+    ]
+    assert "loadHistMoneyList(null," not in PAGE_HTML
+    assert "loadHistMoneyList(state.histSceneSeq, state.histDateId, state.histScene)" in slider
+    assert "loadMoneyList(state.loadSeq, state.scene)" in slider
+    hist_fn = PAGE_HTML[
+        PAGE_HTML.find("function histMoneyListCurrent(")
+        : PAGE_HTML.find("function candlePoolSpec")
+    ]
+    assert "histLoadCurrent(seq, dateId, scene)" in hist_fn
+    assert "histMoneyListCurrent(seq, dateId, scene)" in hist_fn
+    assert "state.histFundReplayAt" in hist_fn
+    assert "&at=" in hist_fn
+
+
 def test_replay_minute_matches_live_cumulative_snapshot():
     snaps = _series()
     minutes = minute_snapshots(snaps)
@@ -194,6 +214,25 @@ def test_replay_minute_matches_live_cumulative_snapshot():
     assert detail["intervals"]
     assert detail["intervals"][-1]["fetched_at"] == replay["as_of"]
     assert detail["intervals"][-1]["win"]["money"] == live_rows["1"]["win"]["money"]
+
+
+def test_fund_board_payload_replay_at_minute_changes_scores(tmp_path):
+    snaps = seal_tail(_series())
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    store.extend(snaps)
+    minutes = minute_snapshots(snaps)
+    early = fund_board_payload(store, scene=5, date_id=571, at=minutes[2]["fetched_at"])
+    late = fund_board_payload(store, scene=5, date_id=571, at=minutes[-3]["fetched_at"])
+    close = fund_board_payload(store, scene=5, date_id=571)
+    assert early["replay"] is True
+    assert early["as_of"] == minutes[2]["fetched_at"]
+    assert late["as_of"] == minutes[-3]["fetched_at"]
+    assert early["pools"]["WIN"] != late["pools"]["WIN"]
+    early_hot = {row["horse"]: row["combined"]["score_text"] for row in early["rows"]}
+    late_hot = {row["horse"]: row["combined"]["score_text"] for row in late["rows"]}
+    assert early_hot != late_hot
+    assert close["sealed"] is True
+    assert close["pools"]["WIN"] != early["pools"]["WIN"]
 
 
 def test_fund_board_payload_adds_display_fields_without_changing_scores(tmp_path):
