@@ -60,6 +60,10 @@ def test_board_one_row_per_horse_without_combo_split():
     assert "熱錢" in (out.get("hint_zh") or "")
     assert "綜合分數" not in (out.get("hint_zh") or "")
     assert "綜合指數" in (out.get("hint_zh") or "")
+    assert "向上箭頭" not in (out.get("hint_zh") or "")
+    assert "rise" not in row["combined"]
+    assert "rise" not in row["win"]
+    assert "rise" not in row["pla"]
     assert "DBL" not in out["pools"]
     assert SCORING_VERSION == 4
 

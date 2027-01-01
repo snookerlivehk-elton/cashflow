@@ -56,7 +56,6 @@ HINT_ZH = (
     "連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分，這兩類也不加入熱錢。"
     "落飛標在獨贏賠率，位置追趕標在位置賠率。"
     "分類流入達到現行突發門檻標突發；展示上同時以綠色標異常，超過門檻 4 倍以棕色標非常異常。"
-    "分數較上一分鐘或上一區間上升畫向上箭頭。"
     "孖寶上、孖寶下欄先留空，未有每個節點組合賠率前不顯示、不估算。"
     "馬號旁的突是合計突發次數，0 次不顯示，不塗進分類分數格。"
     "表上方可用指數選擇看綜合指數、落飛指數及其他指數前 6，按下總覽列出各類前 6，不計入分類分數。"
@@ -151,25 +150,18 @@ def _inflows(before: OddsSnapshot, after: OddsSnapshot) -> dict[str, dict[str, f
 def _cell(
     money: float | None,
     *,
-    prev_score: float | None,
     inflow: float | None,
     threshold: float | None,
 ) -> dict[str, Any] | None:
     if money is None:
         return None
     score = money_to_score(money)
-    rise = (
-        score is not None
-        and prev_score is not None
-        and score > prev_score + 1e-12
-    )
     return {
         "money": money,
         "score": score,
         "score_text": format_fund_score(score),
         "inflow": inflow,
         "mark": inflow_mark(inflow, threshold),
-        "rise": rise,
     }
 
 
@@ -192,14 +184,12 @@ def _sum_cells(cells: list[dict[str, Any] | None]) -> dict[str, Any] | None:
     inflow = sum(float(v) for v in inflows) if inflows else None
     marks = [cell.get("mark") for cell in present]
     mark = "large" if "large" in marks else ("burst" if "burst" in marks else None)
-    rise = any(bool(cell.get("rise")) for cell in present)
     return {
         "money": money,
         "score": score,
         "score_text": format_fund_score(score),
         "inflow": inflow,
         "mark": mark,
-        "rise": rise,
     }
 
 
@@ -345,22 +335,12 @@ def build_fund_board(
     prev_idx = _previous_index(grid)
     before = scope[prev_idx] if prev_idx != grid.end else None
     threshold, duration = (None, 0.0) if before is None else _live_threshold(before, now, grid)
-    prev_frame = before
-    if at:
-        earlier = [item for item in minutes if item["fetched_at"] < now.fetched_at]
-        if earlier:
-            prev_at = earlier[-1]["fetched_at"]
-            prev_match = next((snap for snap in scope if snap.fetched_at == prev_at), None)
-            if prev_match is not None:
-                prev_frame = prev_match
     bucket = _latest_bucket(snaps, grid)
     if bucket and before is not None and bucket[1].fetched_at == now.fetched_at:
         threshold = float(bucket[2]["threshold"]) if bucket[2].get("short") else None
 
     now_hold = _holdings(now)
-    prev_hold = _holdings(prev_frame) if prev_frame is not None else None
     split_now = _has_combo_split(now)
-    split_prev = bool(prev_frame and _has_combo_split(prev_frame))
     flows = _inflows(before, now) if before is not None else {k: {} for k in CATEGORY_KEYS}
 
     first = baseline_snapshot(snaps) or scope[grid.start]
@@ -374,14 +354,8 @@ def build_fund_board(
         cells: dict[str, dict[str, Any] | None] = {}
         for key in CATEGORY_KEYS:
             money = _category_money(now_hold, key, horse, split_now)
-            prev_money = (
-                None
-                if prev_hold is None
-                else _category_money(prev_hold, key, horse, split_prev)
-            )
             cells[key] = _cell(
                 money,
-                prev_score=money_to_score(prev_money),
                 inflow=(flows.get(key) or {}).get(horse),
                 threshold=threshold,
             )
@@ -389,18 +363,6 @@ def build_fund_board(
         if split_now:
             combined_parts.extend([cells["qin"], cells["qpl"]])
         combined = _sum_cells(combined_parts)
-        if combined is not None and prev_hold is not None:
-            prev_parts = []
-            for key in CATEGORY_KEYS:
-                if key in {"qin", "qpl"} and not split_prev:
-                    continue
-                prev_money = _category_money(prev_hold, key, horse, split_prev)
-                if prev_money is None:
-                    continue
-                prev_parts.append(prev_money)
-            if prev_parts:
-                prev_combined = money_to_score(sum(prev_parts))
-                combined["rise"] = combined["score"] > (prev_combined or 0) + 1e-12
         rows.append({
             "horse": horse,
             "odds_win": now.win.get(horse),
@@ -504,7 +466,6 @@ def build_fund_horse(
         out["hint_zh"] = "回放列出該馬每分鐘快照的累計分類分數、原始估算金額和賠率。不重算區間。"
     else:
         frames = _interval_frames(snaps, grid)
-    prev_scores: dict[str, float | None] = {key: None for key in CATEGORY_KEYS}
     intervals = []
     for snap in frames:
         hold = _holdings(snap)
@@ -519,17 +480,12 @@ def build_fund_horse(
             money = _category_money(hold, key, horse, split)
             cell = _cell(
                 money,
-                prev_score=prev_scores[key],
                 inflow=None,
                 threshold=None,
             )
             row[key] = cell
-            if cell is not None:
-                prev_scores[key] = cell["score"]
-                if key in {"win", "pla"} or split:
-                    parts.append(cell)
-            elif key in {"qin", "qpl"}:
-                prev_scores[key] = None
+            if cell is not None and (key in {"win", "pla"} or split):
+                parts.append(cell)
         row["combined"] = _sum_cells(parts)
         intervals.append(row)
     out["intervals"] = intervals

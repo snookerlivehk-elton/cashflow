@@ -554,9 +554,6 @@ PAGE_HTML = """<!DOCTYPE html>
   table.funds .score.anom.burst, table.funds .score.severe.burst {
     color: #9b0f1a; text-shadow: 0 0 2px #fff, 0 0 3px #fff;
   }
-  table.funds .up { color: #1f7a2e; font-size: 0.7rem; margin-left: 2px; font-weight: 800; }
-  table.funds .score.anom .up, table.funds .score.severe .up { color: #fff; }
-  table.funds .score.burst .up, table.funds .score.anom.burst .up, table.funds .score.severe.burst .up { color: #9b0f1a; }
   table.funds tr.ml-focus td { outline: 2px solid #e87722; }
   .fund-legend { display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; margin-top: 0.7rem; font-size: 0.78rem; color: var(--muted); }
   .fund-swatch { width: 0.85rem; height: 0.85rem; display: inline-block; vertical-align: -2px; margin-right: 0.25rem; }
@@ -2837,8 +2834,7 @@ function fundScoreCell(cell) {
   if (mark === 'large') cls.push('severe');
   else if (mark === 'burst') cls.push('anom');
   if (mark === 'burst' || mark === 'large') cls.push('burst');
-  const arrow = cell.rise ? '<span class="up">▲</span>' : '';
-  return '<td class="' + cls.join(' ') + '">' + (cell.score_text || '—') + arrow + '</td>';
+  return '<td class="' + cls.join(' ') + '">' + (cell.score_text || '—') + '</td>';
 }
 function fundOddsCell(odds, flag, tag, kind) {
   const cls = 'fund-odds ' + (flag ? ('odds ' + kind) : 'odds');
@@ -3083,7 +3079,6 @@ function renderFundBoard(data, boardId, metaId, detailId) {
   html += '<div class="fund-legend">'
     + '<span><i class="fund-swatch green"></i>綠色：異常</span>'
     + '<span><i class="fund-swatch brown"></i>棕色：非常異常</span>'
-    + '<span>▲ 向上箭頭：累計分數上升</span>'
     + '<span>橙色獨贏賠率：落飛</span>'
     + '<span>藍色位置賠率：位置追趕</span>'
     + '<span>深紅粗體數字：突發</span>'
