@@ -445,6 +445,15 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "/api/fund-board" in PAGE_HTML
     assert "1萬＝0.1分" in PAGE_HTML
     assert "<th>馬名</th><th>檔位</th>" in PAGE_HTML
+    assert "<th>熱錢</th>" in PAGE_HTML
+    assert "<th>熱錢</th><th>獨贏</th><th>位置</th>" in PAGE_HTML
+    assert "綜合分數" not in PAGE_HTML
+    assert "<th>綜合</th>" not in PAGE_HTML
+    assert "熱錢＝已有分類估算投注額加總" in PAGE_HTML
+    assert "熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算" in PAGE_HTML
+    assert "綜合指數" in PAGE_HTML
+    assert "展示，非正式綜合指數" not in PAGE_HTML
+    assert "fund-banner" not in PAGE_HTML
     assert 'id="liveOverviewPanel" data-section-tab="overview"' in PAGE_HTML
     assert 'id="moneyListPanel" data-section-tab="money" hidden' in PAGE_HTML
     assert "function renderLiveOverview(" in PAGE_HTML

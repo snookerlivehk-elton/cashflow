@@ -52,6 +52,11 @@ def test_board_one_row_per_horse_without_combo_split():
     assert row["combined"]["score_text"] == format_fund_score(row["combined"]["score"])
     assert "dbl" not in row
     assert "孖寶先不加" in (out.get("combined_rule_zh") or "")
+    assert "熱錢" in (out.get("combined_rule_zh") or "")
+    assert "綜合分數" not in (out.get("combined_rule_zh") or "")
+    assert "熱錢" in (out.get("hint_zh") or "")
+    assert "綜合分數" not in (out.get("hint_zh") or "")
+    assert "綜合指數" in (out.get("hint_zh") or "")
     assert "DBL" not in out["pools"]
     assert SCORING_VERSION == 4
 

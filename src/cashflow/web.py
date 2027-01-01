@@ -431,11 +431,6 @@ PAGE_HTML = """<!DOCTYPE html>
     .money-list td.ml-total .ml-main, .money-list td.ml-total .ml-sub { display: inline; }
     .money-list td.ml-cell::before { content: attr(data-label); display: block; font-size: 0.66rem; color: var(--muted); }
   }
-  .fund-banner {
-    background: #fff4d6; border: 1px solid #e0b44a; color: #7a4b00;
-    font-size: 0.95rem; font-weight: 700; text-align: center;
-    padding: 0.45rem 0.7rem; margin: 0 0 0.7rem; border-radius: 4px;
-  }
   .fund-pools {
     display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center;
     background: #f8fafc; color: #1b2430; border: 1px solid #c9d2dc;
@@ -869,7 +864,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
-      <p class="hint">展示用單場資金表，每匹馬一行，並顯示馬名和檔位。沒有資料就留空。分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。綜合分數是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。連贏、位置Q 沒有組合賠率時這兩類不加。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。落飛標在獨贏賠率，位置追趕標在位置賠率。分類流入達到現行突發門檻時，數字用深紅粗體，並以綠色標異常；超過門檻 4 倍以棕色標非常異常。未開跑場次即時更新。即日已跑完場次可在同一介面以 1 分鐘快照回放，只顯示該分鐘已累計的投注額和分數，不重算區間。臨場和回放在同一時刻的累計數字相同。指數、突發、落飛、位置追趕仍按原來時間格。點馬號可看該馬分類分數和賠率。孖寶欄先不做。此表不進入正式綜合指數，也不改突發正式計分。</p>
+      <p class="hint">展示用單場資金表，每匹馬一行，並顯示馬名和檔位。沒有資料就留空。分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。連贏、位置Q 沒有組合賠率時這兩類不加。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。落飛標在獨贏賠率，位置追趕標在位置賠率。分類流入達到現行突發門檻時，數字用深紅粗體，並以綠色標異常；超過門檻 4 倍以棕色標非常異常。未開跑場次即時更新。即日已跑完場次可在同一介面以 1 分鐘快照回放，只顯示該分鐘已累計的投注額和分數，不重算區間。臨場和回放在同一時刻的累計數字相同。指數、突發、落飛、位置追趕仍按原來時間格。點馬號可看該馬分類分數和賠率。孖寶欄先不做。此表不進入正式綜合指數，也不改突發正式計分。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
       <div class="fund-detail" id="fundHorseDetail" hidden></div>
@@ -2723,16 +2718,15 @@ function renderFundBoard(data, boardId, metaId, detailId) {
   } else if (data && !data.sealed) {
     html += '<div class="fund-replay">臨場即時更新</div>';
   }
-  html += '<div class="fund-banner">展示，非正式綜合指數</div>';
   html += '<div class="fund-pools">'
     + fundPoolText('獨贏', pools.WIN)
     + fundPoolText('位置', pools.PLA)
     + fundPoolText('連贏', pools.QIN)
     + fundPoolText('位置Q', pools.QPL)
     + '<span>分數：1萬＝0.1分</span>'
-    + '<span>綜合＝已有分類估算投注額加總，孖寶先不加</span></div>';
+    + '<span>熱錢＝已有分類估算投注額加總，孖寶先不加</span></div>';
   html += '<div class="fund-wrap"><table class="funds"><thead><tr>'
-    + '<th>馬號</th><th>馬名</th><th>檔位</th><th>獨贏賠率</th><th>位置賠率</th><th>綜合分數</th>'
+    + '<th>馬號</th><th>馬名</th><th>檔位</th><th>獨贏賠率</th><th>位置賠率</th><th>熱錢</th>'
     + '<th>獨贏分數</th><th>位置分數</th>';
   if (combos) html += '<th>連贏分數</th><th>位置Q分數</th>';
   html += '</tr></thead><tbody>';
@@ -2806,7 +2800,7 @@ async function openFundHorse(horse, board, detailId) {
       + '檔位 ' + (data.draw || '') + ' · 騎師 ' + (data.jockey || '') + ' · 練馬師 ' + (data.trainer || '')
       + '。分數／原始估算金額（萬）。原始金額只放在此詳細介面。</p>';
     html += '<div class="fund-wrap"><table><thead><tr><th>時間</th><th>獨贏賠率</th><th>位置賠率</th>'
-      + '<th>綜合</th><th>獨贏</th><th>位置</th>';
+      + '<th>熱錢</th><th>獨贏</th><th>位置</th>';
     if (combos) html += '<th>連贏</th><th>位置Q</th>';
     html += '</tr></thead><tbody>';
     rows.forEach((row) => {
