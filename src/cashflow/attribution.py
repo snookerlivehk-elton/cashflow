@@ -46,6 +46,24 @@ def allocate_interval_from_floor(
     }
 
 
+def interval_holding_deltas(
+    before: dict[str, float],
+    after: dict[str, float],
+    pool_delta: float,
+) -> dict[str, float]:
+    """Holding difference between two frames, then the same floor allocation.
+
+    Holdings themselves are inputs only. The returned amounts are interval
+    deltas. Missing horses count as zero on that frame.
+    """
+    horses = set(before) | set(after)
+    raw = {
+        horse: float(after.get(horse, 0.0)) - float(before.get(horse, 0.0))
+        for horse in horses
+    }
+    return allocate_interval_from_floor(raw, pool_delta)
+
+
 def implied_shares(odds: dict[str, float]) -> dict[str, float]:
     weights = {h: 1.0 / o for h, o in odds.items() if o and o > 0}
     total = sum(weights.values())

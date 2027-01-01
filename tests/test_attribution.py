@@ -163,3 +163,21 @@ def test_negative_delta_uses_lowest_horse_as_baseline():
 def test_allocate_interval_from_floor_leaves_non_negative_raw():
     raw = {"1": 40_000.0, "2": 10_000.0, "3": 0.0}
     assert allocate_interval_from_floor(raw, 50_000.0) == raw
+
+
+def test_confirmed_two_horse_example_allocates_pool_delta():
+    t1 = _win_snap("2026-12-16T20:00:00+08:00", 1_000_000, {"1": 2.5, "2": 12.0})
+    t2 = _win_snap("2026-12-16T20:00:10+08:00", 1_025_000, {"1": 3.0, "2": 10.0})
+    before = implied_investments(t1.win, t1.pool_win)
+    after = implied_investments(t2.win, t2.pool_win)
+    raw = {horse: after[horse] - before[horse] for horse in before}
+    assert abs(raw["1"] - (-39_124.67)) < 1.0
+    assert abs(raw["2"] - 64_124.67) < 1.0
+
+    delta = attribute_win_delta(t1, t2, skip_unchanged=False)
+    assert delta is not None
+    by_horse = {horse.horse: horse.delta_investment_est for horse in delta.horses}
+    assert abs(by_horse["1"]) < 1e-6
+    assert abs(by_horse["2"] - 25_000) < 1e-6
+    assert abs(sum(by_horse.values()) - 25_000) < 1e-6
+    assert all(horse.investment_t2 == after[horse.horse] for horse in delta.horses)
