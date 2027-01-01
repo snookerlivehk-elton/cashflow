@@ -479,29 +479,35 @@ PAGE_HTML = """<!DOCTYPE html>
     display: inline-block; margin-left: 0.2rem; font-size: 0.68rem; font-weight: 800; color: #9b0f1a;
   }
   .fund-summary {
-    display: flex; flex-direction: column; gap: 0.35rem;
-    margin: 0 0 0.55rem; font-size: 0.84rem; color: #e8eef5;
+    display: flex; flex-direction: column; gap: 0.45rem;
+    margin: 0 0 0.65rem; font-size: 0.9rem; color: #1b2430;
   }
-  .fund-summary-row { display: flex; flex-wrap: wrap; gap: 0.4rem 0.55rem; align-items: center; }
-  .fund-summary b { font-weight: 700; color: #fff; }
-  .fund-picks { display: inline-flex; flex-wrap: wrap; gap: 0.28rem; align-items: center; }
+  .fund-summary-row {
+    display: flex; flex-wrap: wrap; gap: 0.45rem 0.7rem; align-items: center;
+    min-height: 3.35rem; padding: 0.42rem 0.7rem;
+    background: #fff6d8; border-radius: 10px;
+  }
+  .fund-summary b { font-weight: 700; color: #1b2430; }
+  .fund-picks { display: inline-flex; flex-wrap: wrap; gap: 0.42rem; align-items: center; }
   .fund-pick {
     position: relative; display: inline-flex; align-items: center; justify-content: center;
-    min-width: 1.55rem; height: 1.55rem; padding: 0 0.2rem; border-radius: 999px;
-    font-weight: 800; color: #e8eef5;
+    width: 2.55rem; height: 2.55rem; min-width: 2.55rem; padding: 0;
+    border-radius: 50%; border: 1.5px solid #d4a017;
+    background: #fff; color: #1d4f91;
+    font-weight: 800; font-size: 1.05rem; line-height: 1;
   }
-  .fund-pick.ringed { border: 2px solid #d4a017; background: #fff; color: #8a6a12; }
-  .fund-pick.p1 { background: #d32f2f; border-color: #b71c1c; color: #fff; }
-  .fund-pick.p2 { background: #2e7d32; border-color: #1b5e20; color: #fff; }
-  .fund-pick.p3 { background: #1565c0; border-color: #0d47a1; color: #fff; }
-  .fund-pick.p4 { background: #ef6c00; border-color: #e65100; color: #fff; }
+  .fund-pick.ringed { border-color: #d4a017; background: #fff; color: #1d4f91; }
+  .fund-pick.p1 { background: #d32f2f; border-color: #d32f2f; color: #fff; }
+  .fund-pick.p2 { background: #2e9a3a; border-color: #2e9a3a; color: #fff; }
+  .fund-pick.p3 { background: #1e6fd9; border-color: #1e6fd9; color: #fff; }
+  .fund-pick.p4 { background: #ef8a1f; border-color: #ef8a1f; color: #fff; }
   .fund-pick .mark {
-    position: absolute; top: -0.42rem; left: -0.12rem; font-size: 0.58rem; line-height: 1;
-    font-weight: 800;
+    position: absolute; top: -0.28rem; left: -0.22rem;
+    min-width: 1.02rem; height: 1.02rem; padding: 0 0.12rem;
+    border-radius: 999px; background: #1c1c1c; color: #f0c14a;
+    font-size: 0.62rem; line-height: 1; font-weight: 800;
+    display: inline-flex; align-items: center; justify-content: center;
   }
-  .fund-pick.p1 .mark { color: #ffe082; }
-  .fund-pick.p2 .mark { color: #c8e6c9; }
-  .fund-pick.p3 .mark { color: #bbdefb; }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
   table.funds thead .horse-name,
   table.funds thead .horse-name .fund-sort { color: #fff; text-align: center; }
@@ -2850,8 +2856,7 @@ function fundSortHead(label, key, sort, extraClass) {
 }
 function fundPickHtml(item, hasResults) {
   const horse = item && item.horse != null ? String(item.horse) : '';
-  if (!hasResults) return '<span class="fund-pick">' + horse + '</span>';
-  const place = item && item.finish_place;
+  const place = hasResults && item ? item.finish_place : null;
   let cls = 'fund-pick ringed';
   let mark = '';
   if (place === 1) { cls += ' p1'; mark = 'W'; }

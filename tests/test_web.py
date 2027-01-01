@@ -456,6 +456,8 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "fund-summary-row" in PAGE_HTML
     assert "綜合指數前 6" in PAGE_HTML
     assert "落飛指數" in PAGE_HTML
+    assert "width: 2.55rem; height: 2.55rem" in PAGE_HTML
+    assert "min-height: 3.35rem" in PAGE_HTML
     assert "fundSortHead('馬名', 'name', sort, 'horse-name')" in PAGE_HTML
     assert "熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算" in PAGE_HTML
     assert "綜合指數" in PAGE_HTML
