@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .attribution import implied_investments, interval_holding_deltas
+from .attribution import implied_investments, priced_interval_deltas
 from .models import OddsSnapshot
 from .seal import sealed_view
 
@@ -23,7 +23,7 @@ ESTIMATE_ZH = "估算"
 HINT_ZH = (
     "正式資金指數的獨贏側已含孖寶。孖寶上、孖寶下仍是分邊展示。"
     "孖寶彩池是已保存的總額。每匹馬的孖寶上和孖寶下都參照該場獨贏賠率拆分："
-    "用 1／賠率 正規化後，乘以對應的孖寶彩池。"
+    "用 1／賠率 正規化後，乘以對應的孖寶彩池。獨贏 999 是顯示上限，不進拆分。"
     "孖寶上用本場彩池，孖寶下用上一場彩池。兩邊各自加總等於各自的彩池，不要相加。"
     "每日最後一場沒有孖寶上。第 1 場沒有上一場快照時沒有孖寶下。"
 )
@@ -94,7 +94,7 @@ def _leg_inflows(
     after = split_by_win(after_win, after_pool)
     if not before or not after:
         return None
-    return interval_holding_deltas(before, after, after_pool - before_pool)
+    return priced_interval_deltas(before, after, after_pool - before_pool)
 
 
 def empty_double(*, last_race: bool = False, first_race: bool = False) -> dict[str, Any]:

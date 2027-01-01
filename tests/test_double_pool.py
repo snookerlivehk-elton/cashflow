@@ -31,6 +31,27 @@ def test_split_matches_win_pool_method():
     assert abs(sum(split_by_win(win, pool).values()) - pool) < 1e-6
 
 
+def test_double_split_excludes_win_999():
+    win = {"1": 2.0, "2": 4.0, "3": 999.0}
+    pool = 1_000_000.0
+    money = split_by_win(win, pool)
+    assert set(money) == {"1", "2"}
+    assert "3" not in money
+    assert abs(sum(money.values()) - pool) < 1e-6
+    current = [
+        replace(snap, win={**snap.win, "3": 999.0})
+        for snap in _with_dbl(_series(), 800_000, scene=2)
+    ]
+    previous = _with_dbl(_series(), 500_000, scene=1)
+    out = build_money_list(current, previous_snapshots=previous, last_scene=9)
+    horses = {row["horse"] for row in out["rows"]}
+    assert "3" not in horses
+    assert current[-1].win["3"] == 999.0
+    assert abs(sum(row["dbl_up"]["money"] for row in out["rows"]) - 800_000) < 1e-3
+    now_pool = out["pools"]["WIN"]
+    assert abs(sum(row["win"]["money"] for row in out["rows"]) - now_pool) < 1e-3
+
+
 def test_up_and_down_each_sum_to_their_pool_and_are_not_added():
     current = _with_dbl(_series(), 800_000, scene=2)
     previous = _with_dbl(_series(), 500_000, scene=1)
