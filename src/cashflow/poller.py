@@ -187,6 +187,16 @@ class Poller:
             self.ops.record("helper_fail", str(exc))
             self.schedule = {}
 
+    def _save_rank_runners(self, scene_num: int, rank_raw: dict[str, Any]) -> None:
+        if self.date_id is None or self.config.dry_run:
+            return
+        try:
+            from .horse_cards import default_runner_dir, save_rank_runners
+
+            save_rank_runners(default_runner_dir(self.store.path), self.date_id, scene_num, rank_raw)
+        except Exception as exc:  # noqa: BLE001 - identity cards must not stop polling
+            log.warning("runner card save failed scene=%s: %s", scene_num, exc)
+
     def _save_form(self, helper: dict[str, Any]) -> None:
         if self.date_id is None or self.config.dry_run:
             return
@@ -860,6 +870,7 @@ class Poller:
             self._throttle()
             rank_raw = self.client.fetch_rank(scene_num)
             rank = parse_rank_lifecycle(rank_raw)
+            self._save_rank_runners(scene_num, rank_raw)
             self._last_global_poll = self.clock()
         except Exception as exc:  # noqa: BLE001 — keep poller alive
             log.warning("rank fetch failed scene=%s: %s", scene_num, exc)

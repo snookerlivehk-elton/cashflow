@@ -9,4 +9,6 @@ data/*.jsonl
 data/results/
 data/returns/
 data/candles/
+data/form/
+data/runners/
 !data/.gitkeep

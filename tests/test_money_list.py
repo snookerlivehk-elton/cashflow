@@ -122,7 +122,8 @@ def test_money_list_shows_combo_half_share_money():
 
     assert "<th>連贏%</th>" not in PAGE_HTML
     assert "全場合計 200%" not in PAGE_HTML
-    assert "連贏和位置Q 顯示半份估算金額" in PAGE_HTML
+    assert "連贏、位置Q 尚無組合賠率，不顯示每匹馬拆分" in PAGE_HTML
+    assert "資金表（展示）" in PAGE_HTML
     section = PAGE_HTML[PAGE_HTML.index("function moneyWan("):PAGE_HTML.index("async function loadMoneyList")]
     node = shutil.which("node")
     if node is None:

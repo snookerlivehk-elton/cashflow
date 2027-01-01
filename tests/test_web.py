@@ -214,11 +214,12 @@ def test_http_endpoints(tmp_path):
         assert "晚窗起點到所選節點" in html
         assert "全彩池流入" in html
         assert "孖寶" in html
-        assert "合計全彩池流入</strong>由大到小" in html
+        assert "資金表（展示）" in html
+        assert "1萬＝0.1分" in html
         assert "觀察指引，不是保證命中" not in html
         assert "資金陰陽燭" in html
-        assert "點一筆會跳到該馬在綜合資金列表的位置" in html
-        assert "兩邊不要加總" in html
+        assert "點一筆會跳到該馬在資金表的位置" in html
+        assert "不進入正式綜合指數" in html
         assert "該間隔<strong>全彩池流入</strong>合計" in html
         assert "基準幀到現在，直至封盤" in html
         assert "突發次數" in html
@@ -238,9 +239,9 @@ def test_http_endpoints(tmp_path):
         assert "落飛是獨贏賠率下跌，回飛是獨贏賠率上升" in html
         money_help = html.split('id="moneyListPanel"', 1)[1].split("</p>", 1)[0]
         assert 'class="hint help"' in money_help
-        assert "最新一個突發時間格" in money_help
+        assert "資金表" in money_help
         assert "封盤" in money_help
-        assert "合計全彩池流入</strong>由大到小" in money_help
+        assert "1萬＝0.1分" in money_help
         assert "/api/anomalies" in html
         assert "/api/rank-points" in html
         assert "落飛指數" in html
@@ -477,7 +478,10 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' }" in PAGE_HTML
     assert "defaultTab: 'overview'" in PAGE_HTML
     assert "{ id: 'overview', title: '總覽' }" in PAGE_HTML
-    assert "{ id: 'money', title: '綜合資金列表' }" in PAGE_HTML
+    assert "{ id: 'money', title: '資金表（展示）' }" in PAGE_HTML
+    assert "/api/fund-board" in PAGE_HTML
+    assert "1萬＝0.1分" in PAGE_HTML
+    assert "<th>馬名</th><th>檔位</th>" in PAGE_HTML
     assert 'id="liveOverviewPanel" data-section-tab="overview"' in PAGE_HTML
     assert 'id="moneyListPanel" data-section-tab="money" hidden' in PAGE_HTML
     assert "function renderLiveOverview(" in PAGE_HTML
@@ -539,8 +543,8 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "查看最近已存賽日" in PAGE_HTML
     assert 'id="histMoneyListPanel"' in PAGE_HTML
     assert "金額由彩池和賠率估算，不是官方單馬投注額。" in PAGE_HTML
-    assert "連贏和位置Q 沒有真實組合賠率時只顯示彩池總額" in PAGE_HTML
-    assert "不補造每匹馬份額" in PAGE_HTML
+    assert "連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分" in PAGE_HTML
+    assert "不顯示每匹馬拆分" in PAGE_HTML
     hist_load = PAGE_HTML[
         PAGE_HTML.find("async function loadHistScene()") : PAGE_HTML.find("async function loadOps()")
     ]
