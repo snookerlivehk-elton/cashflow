@@ -3113,7 +3113,7 @@ function renderFundBoard(data, boardId, metaId, detailId) {
       if (!item) return;
       if (hist) {
         state.histFundReplayAt = item.fetched_at;
-        loadHistMoneyList(null, state.histDateId, state.histScene);
+        loadHistMoneyList(state.histSceneSeq, state.histDateId, state.histScene);
       } else {
         state.fundReplayAt = item.fetched_at;
         loadMoneyList(state.loadSeq, state.scene);
@@ -3193,6 +3193,11 @@ async function loadMoneyList(seq, scene) {
     $('moneyListMeta').textContent = '';
   }
 }
+function histMoneyListCurrent(seq, dateId, scene) {
+  if (seq != null) return histLoadCurrent(seq, dateId, scene);
+  return Number(state.histDateId) === Number(dateId)
+    && Number(state.histScene) === Number(scene);
+}
 async function loadHistMoneyList(seq, dateId, scene) {
   try {
     let q = '?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId);
@@ -3203,14 +3208,14 @@ async function loadHistMoneyList(seq, dateId, scene) {
     ]);
     const money = await moneyRes.json();
     const data = await boardRes.json();
-    if (!histLoadCurrent(seq, dateId, scene)) return;
+    if (!histMoneyListCurrent(seq, dateId, scene)) return;
     if (!moneyRes.ok) throw new Error(money.error || moneyRes.statusText);
     if (!boardRes.ok) throw new Error(data.error || boardRes.statusText);
     state.histMoneyList = money;
     renderFundBoard(data, 'histMoneyListBoard', 'histMoneyListMeta', 'histFundHorseDetail');
     paintPoolStrip('histPoolStrip', money);
   } catch (e) {
-    if (!histLoadCurrent(seq, dateId, scene)) return;
+    if (!histMoneyListCurrent(seq, dateId, scene)) return;
     if ($('histMoneyListBoard')) $('histMoneyListBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('histMoneyListMeta')) $('histMoneyListMeta').textContent = '';
   }
