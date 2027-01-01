@@ -6,6 +6,8 @@ Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (i
 
 **J18 资金流拉取 API（简体）：** [docs/j18-moneyflow-api.zh-CN.md](docs/j18-moneyflow-api.zh-CN.md) — `/api/v1` 鉴权、接口一览与响应示例。
 
+**临场总览推荐马号 API（简体）：** [docs/live-picks-api.zh-CN.md](docs/live-picks-api.zh-CN.md) — 按场次读取临场总览各策略当前靠前马号。
+
 ## Requirements
 
 - Python 3.10+
@@ -50,7 +52,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
-Live board copy: **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (獨贏側 + 位置, where 獨贏側 is WIN plus 孖寶, plus 連贏 and 位置Q when stored); **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
+Live board copy: **資金表（展示）** shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶; **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (獨贏側 + 位置, where 獨贏側 is WIN plus 孖寶, plus 連贏 and 位置Q when stored); **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
@@ -62,7 +64,9 @@ Live board copy: **區間資金指數** is the money inflow of the latest adjace
 | `GET /api/candles?scene=&date_id=` | 已存每匹馬資金陰陽燭。歷史頁只讀此檔，打開頁面不重算 |
 | `GET /api/results?scene=&date_id=` | Stored official finishing order for history boards (read only) |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
-| `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q share (reference only; freezes at 封盤) |
+| `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q half-share money (reference only; freezes at 封盤) |
+| `GET /api/fund-board?scene=&date_id=&at=` | Display-only funds table: one horse per row, category scores at 1萬＝0.1分. Includes stored horse name, draw, jockey and trainer when present. Combined score sums available category estimated amounts, then converts at 1萬＝0.1分. 孖寶 is not added yet. `at` reads that minute's stored snapshot cumulative amounts. Does not change official indices |
+| `GET /api/fund-horse?scene=&horse=&date_id=&at=` | One horse's category scores, raw amounts, odds, name, draw, jockey and trainer. `at` lists minute snapshots. Read only |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
 | `GET /api/index-boards?scene=&date_id=` | 落飛 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
@@ -287,7 +291,7 @@ Stats count positive-score top 6 entries on the same fixed time buckets. Checkpo
 Reference boards only. Computed on the same fixed time buckets from the baseline frame through 封盤. Ranking is **event count**.
 
 - **突發流入指數:** an event is one bucket whose money inflow reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. Inflow includes 連贏 and 位置Q when combination odds are stored. The 30-second buckets use 40,000 from T-15 to T-5 and 60,000 from T-5 to T-3. Over 4× that threshold is 大額流入. Thresholds are unchanged pending real next-race-day combo data.
-- **即時流入異常:** horses whose latest bucket reaches that money threshold.
+- **即時流入異常:** horses whose latest bucket reaches that money threshold, ordered by that bucket's combined amount from largest to smallest. Equal amounts keep horse-number order. The live overview, the live anomaly tab, and `/api/v1/live-picks?board=anomaly` use this order.
 
 Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).
 
@@ -338,6 +342,7 @@ src/cashflow/
   rank_points.py       # time-bucket rank points (reference board)
   index_boards.py      # baseline 落飛指數 / 位置追趕指數 (reference boards)
   combo_inflow.py      # per-horse 連贏/位置Q money for scoring
+  fund_board.py        # display-only funds table scores
   leaderboard.py       # money-inflow ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1

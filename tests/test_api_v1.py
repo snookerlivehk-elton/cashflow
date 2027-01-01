@@ -308,6 +308,163 @@ def test_v1_picks_match_overview_and_follow_scene(tmp_path):
         state.stop_poller()
 
 
+def _live_overview_horses(rows, *, positive_only=False):
+    ranked = []
+    for row in rows or []:
+        if row.get("horse") is None or row.get("rank") is None:
+            continue
+        rank = int(row["rank"])
+        if rank < 1 or rank > 6:
+            continue
+        if positive_only and float(row.get("score") or 0) <= 0:
+            continue
+        ranked.append((rank, row["horse"]))
+    ranked.sort(key=lambda item: (item[0], int(item[1]) if str(item[1]).isdigit() else str(item[1])))
+    horses = []
+    for _, horse in ranked[:6]:
+        horses.append(int(horse) if str(horse).isdigit() else horse)
+    return horses
+
+
+def _ui_live_rows(conn, scene, board):
+    if board == "consensus":
+        conn.request("GET", f"/api/consensus?scene={scene}")
+        return json.loads(conn.getresponse().read()).get("horses") or []
+    if board == "interval":
+        conn.request("GET", f"/api/leaderboard?scene={scene}")
+        return json.loads(conn.getresponse().read()).get("leaderboard") or []
+    if board == "rank":
+        conn.request("GET", f"/api/rank-points?scene={scene}")
+        return json.loads(conn.getresponse().read()).get("leaderboard") or []
+    if board in {"shorten", "gap"}:
+        conn.request("GET", f"/api/index-boards?scene={scene}")
+        payload = json.loads(conn.getresponse().read())
+        key = "shorten" if board == "shorten" else "gap_widen"
+        return ((payload.get(key) or {}).get("leaderboard") or [])
+    if board == "cum":
+        conn.request("GET", f"/api/checkpoints?scene={scene}")
+        checkpoint = json.loads(conn.getresponse().read()).get("board") or {}
+        frames = checkpoint.get("frames") or []
+        chosen = None
+        if checkpoint.get("sealed"):
+            chosen = next((frame for frame in frames if frame.get("label") == "SEALED"), None)
+        latest = checkpoint.get("latest_label")
+        if chosen is None and latest:
+            chosen = next((frame for frame in frames if frame.get("label") == latest), None)
+        if chosen is None and frames:
+            chosen = frames[-1]
+        return (chosen or {}).get("cumulative_leaderboard") or []
+    conn.request("GET", f"/api/anomalies?scene={scene}")
+    payload = json.loads(conn.getresponse().read())
+    if board == "burst":
+        return [
+            row
+            for row in (payload.get("count_board") or [])
+            if float(row.get("event_count") or 0) > 0
+        ]
+    rows = []
+    for index, row in enumerate(payload.get("live_board") or [], start=1):
+        item = dict(row)
+        item["rank"] = index
+        rows.append(item)
+    return rows
+
+
+def test_v1_live_picks_match_live_overview_and_follow_scene(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    _seed(store)
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-16T20:18:10+08:00",
+            date_id=571,
+            scene_num=6,
+            win={"3": 4.2, "8": 7.1, "9": 11.0},
+            pla={"3": 1.6, "8": 2.2, "9": 3.1},
+            pool={"WIN": 2100000, "PLA": 800000},
+            lifecycle="LATE",
+            scene_status=1,
+        )
+    )
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-16T20:18:30+08:00",
+            date_id=571,
+            scene_num=6,
+            win={"3": 3.8, "8": 7.4, "9": 11.0},
+            pla={"3": 1.5, "8": 2.3, "9": 3.1},
+            pool={"WIN": 2140000, "PLA": 830000},
+            lifecycle="LATE",
+            scene_status=1,
+        )
+    )
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5, 6],
+        default_scene=5,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=100,
+        min_delta_p=1000,
+        api_key=None,
+    )
+    httpd, port = _serve(state)
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=8)
+        boards = (
+            "consensus",
+            "interval",
+            "rank",
+            "shorten",
+            "gap",
+            "cum",
+            "burst",
+            "anomaly",
+        )
+        for scene in (5, 6):
+            for board in boards:
+                expected = _live_overview_horses(
+                    _ui_live_rows(conn, scene, board),
+                    positive_only=board in {"shorten", "gap"},
+                )
+                conn.request("GET", f"/api/v1/live-picks?board={board}&scene={scene}")
+                res = conn.getresponse()
+                payload = json.loads(res.read())
+                assert res.status == 200
+                assert payload["api_version"] == "v1"
+                assert payload["board"] == board
+                assert payload["scene"] == scene
+                assert payload["date_id"] == 571
+                assert payload["horses"] == expected
+
+        conn.request("GET", "/api/v1/live-picks?board=interval&scene=5")
+        scene5 = json.loads(conn.getresponse().read())
+        conn.request("GET", "/api/v1/live-picks?board=interval&scene=6")
+        scene6 = json.loads(conn.getresponse().read())
+        assert scene5["scene"] == 5
+        assert scene6["scene"] == 6
+        assert scene5["horses"] != scene6["horses"]
+
+        conn.request("GET", "/api/v1/live-picks?board=consensus")
+        defaulted = json.loads(conn.getresponse().read())
+        assert defaulted["scene"] == 5
+
+        conn.request("GET", "/api/v1/live-picks?board=nope&scene=5")
+        bad = conn.getresponse()
+        assert bad.status == 400
+        bad.read()
+
+        conn.request("GET", "/api/v1/picks?board=latest_interval&scene=5")
+        stats = conn.getresponse()
+        assert stats.status == 200
+        stats.read()
+    finally:
+        httpd.shutdown()
+        state.stop_poller()
+
+
 def test_v1_requires_api_key_when_configured(tmp_path):
     store_path = tmp_path / "s.jsonl"
     store = JsonlSnapshotStore(store_path)
@@ -374,6 +531,90 @@ def test_v1_requires_api_key_when_configured(tmp_path):
         cfg = json.loads(conn.getresponse().read())
         assert cfg["auth_required"] is True
         assert cfg["default_scene"] == 5
+    finally:
+        httpd.shutdown()
+        state.stop_poller()
+
+
+def test_v1_live_picks_anomaly_follows_amount_order(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    horses = [str(i) for i in range(1, 8)]
+    win1 = {horse: 8.0 for horse in horses}
+    win2 = {
+        "1": 6.4,
+        "2": 6.0,
+        "3": 5.6,
+        "4": 5.2,
+        "5": 4.8,
+        "6": 4.4,
+        "7": 4.0,
+    }
+    pla1 = {horse: max(1.2, round(odds * 0.45, 2)) for horse, odds in win1.items()}
+    pla2 = {horse: max(1.2, round(odds * 0.45, 2)) for horse, odds in win2.items()}
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-20T10:00:00+08:00",
+            date_id=572,
+            scene_num=5,
+            win=win1,
+            pla=pla1,
+            pool={"WIN": 5_000_000, "PLA": 2_000_000},
+            lifecycle="OPEN",
+            scene_status=0,
+        )
+    )
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-20T10:05:00+08:00",
+            date_id=572,
+            scene_num=5,
+            win=win2,
+            pla=pla2,
+            pool={"WIN": 8_000_000, "PLA": 3_200_000},
+            lifecycle="OPEN",
+            scene_status=0,
+        )
+    )
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-20T10:10:00+08:00",
+            date_id=572,
+            scene_num=5,
+            win=win2,
+            pla=pla2,
+            pool={"WIN": 8_000_000, "PLA": 3_200_000},
+            lifecycle="OPEN",
+            scene_status=0,
+        )
+    )
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5],
+        default_scene=5,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=100,
+        min_delta_p=1000,
+        api_key=None,
+    )
+    httpd, port = _serve(state)
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=8)
+        conn.request("GET", "/api/anomalies?scene=5")
+        anomalies = json.loads(conn.getresponse().read())
+        live_horses = [row["horse"] for row in anomalies["live_board"]]
+        assert live_horses == ["7", "6", "5", "4", "3", "2", "1"]
+        assert live_horses[:6] != ["1", "2", "3", "4", "5", "6"]
+
+        conn.request("GET", "/api/v1/live-picks?board=anomaly&scene=5")
+        res = conn.getresponse()
+        payload = json.loads(res.read())
+        assert res.status == 200
+        assert payload["horses"] == [7, 6, 5, 4, 3, 2]
+        assert payload["horses"] != [1, 2, 3, 4, 5, 6]
     finally:
         httpd.shutdown()
         state.stop_poller()

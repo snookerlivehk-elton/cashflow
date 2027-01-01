@@ -78,12 +78,16 @@ from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .poller import Poller, PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .combo_store import ComboStore, default_combo_dir
+from .form_store import default_form_dir
+from .fund_board import attach_fund_display, build_fund_board, build_fund_horse, minute_snapshots
+from .parse import parse_helper_title
 from .money_list import build_money_list
 from .finalize import (
     FINALIZE_INTERVAL_SEC,
     finalize_pending_days,
     persist_sealed_display,
 )
+from .history_archive import archived_history_days, history_scene_snapshots
 from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
 from .store import JsonlSnapshotStore, meeting_date_id
 from .changelog import changelog_payload, render_changelog_html
@@ -144,14 +148,28 @@ PAGE_HTML = """<!DOCTYPE html>
   .banner.offday { border-color: var(--focus); color: var(--text); background: #152033; }
   .banner.info { color: var(--text); }
   .scene-nav {
-    display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.85rem;
+    display: flex; flex-wrap: nowrap; gap: 0.4rem; margin-bottom: 0.65rem;
+    overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0.1rem 0 0.35rem;
   }
   .scene-nav button {
-    font: inherit; min-width: 2.6rem; padding: 0.4rem 0.55rem;
-    border-radius: 6px; border: 1px solid var(--line);
+    font: inherit; flex: 0 0 auto; min-width: 3.15rem; padding: 0.42rem 0.55rem 0.38rem;
+    border-radius: 8px; border: 1px solid var(--line); border-top: 4px solid #3d9a6a;
     background: var(--panel); color: var(--text); cursor: pointer;
-    font-weight: 600; font-size: 0.85rem;
+    font-weight: 700; font-size: 0.95rem;
   }
+  .race-card {
+    display: flex; flex-wrap: wrap; gap: 0.35rem 0.85rem; align-items: center;
+    margin: 0 0 0.55rem; font-size: 0.86rem; color: var(--text);
+  }
+  .race-card strong { font-weight: 700; }
+  .header-pool {
+    margin: 0 0 0.65rem; border: 1px solid var(--line); border-radius: 6px;
+    background: #121b24; padding: 0.15rem 0.55rem 0.2rem;
+  }
+  .header-pool summary {
+    cursor: pointer; color: var(--muted); font-size: 0.78rem; padding: 0.28rem 0;
+  }
+  .header-pool[open] { padding-bottom: 0.45rem; }
   .scene-nav button .tag {
     display: block; font-size: 0.65rem; font-weight: 500; color: var(--muted);
     margin-top: 0.1rem;
@@ -441,6 +459,107 @@ PAGE_HTML = """<!DOCTYPE html>
     .money-list td.ml-total .ml-main, .money-list td.ml-total .ml-sub { display: inline; }
     .money-list td.ml-cell::before { content: attr(data-label); display: block; font-size: 0.66rem; color: var(--muted); }
   }
+  .fund-pools {
+    display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center;
+    background: #f8fafc; color: #1b2430; border: 1px solid #c9d2dc;
+    padding: 0.45rem 0.7rem; margin: 0 0 0.7rem; font-size: 0.82rem;
+  }
+  .fund-pools b { font-weight: 700; }
+  .fund-wrap { overflow-x: auto; background: #fff; border-radius: 4px; }
+  table.funds {
+    width: max-content; max-width: none; min-width: 0; border-collapse: collapse; table-layout: fixed;
+    color: #1b2430; font-size: 0.86rem; background: #fff;
+  }
+  table.funds th, table.funds td {
+    border: 1px solid #c5ced8; text-align: center; padding: 0.28rem 0.08rem;
+    width: 2.55rem; height: 2.35rem; box-sizing: border-box;
+  }
+  table.funds thead th {
+    background: #1a3d7c; color: #fff; font-weight: 700; font-size: 0.72rem; line-height: 1.2;
+    white-space: normal;
+  }
+  table.funds .fund-horse { width: 4.15rem; }
+  table.funds .horse-name { width: 12.5rem; min-width: 12.5rem; max-width: none; }
+  table.funds .fund-odds { width: 3.7rem; }
+  table.funds .score { width: 2.55rem; }
+  table.funds .fund-dbl { width: 2.7rem; color: var(--muted); }
+  table.funds .fund-sort {
+    background: none; border: 0; color: inherit; font: inherit; font-weight: 700;
+    cursor: pointer; padding: 0; width: 100%;
+  }
+  table.funds .fund-burst {
+    display: inline-block; margin-left: 0.2rem; font-size: 0.68rem; font-weight: 800; color: #9b0f1a;
+  }
+  .fund-summary {
+    display: flex; flex-direction: column; gap: 0.45rem;
+    margin: 0 0 0.65rem; font-size: 0.9rem; color: #1b2430;
+  }
+  .fund-summary-row {
+    display: flex; flex-wrap: wrap; gap: 0.45rem 0.7rem; align-items: center;
+    min-height: 3.35rem; padding: 0.42rem 0.7rem;
+    background: #fff6d8; border-radius: 10px;
+  }
+  .fund-summary b { font-weight: 700; color: #1b2430; }
+  .fund-picks { display: inline-flex; flex-wrap: wrap; gap: 0.42rem; align-items: center; }
+  .fund-pick {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 2.55rem; height: 2.55rem; min-width: 2.55rem; padding: 0;
+    border-radius: 50%; border: 1.5px solid #d4a017;
+    background: #fff; color: #1d4f91;
+    font-weight: 800; font-size: 1.05rem; line-height: 1;
+  }
+  .fund-pick.ringed { border-color: #d4a017; background: #fff; color: #1d4f91; }
+  .fund-pick.p1 { background: #d32f2f; border-color: #d32f2f; color: #fff; }
+  .fund-pick.p2 { background: #2e9a3a; border-color: #2e9a3a; color: #fff; }
+  .fund-pick.p3 { background: #1e6fd9; border-color: #1e6fd9; color: #fff; }
+  .fund-pick.p4 { background: #ef8a1f; border-color: #ef8a1f; color: #fff; }
+  .fund-pick .mark {
+    position: absolute; top: -0.28rem; left: -0.22rem;
+    min-width: 1.02rem; height: 1.02rem; padding: 0 0.12rem;
+    border-radius: 999px; background: #1c1c1c; color: #f0c14a;
+    font-size: 0.62rem; line-height: 1; font-weight: 800;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
+  table.funds thead .horse-name,
+  table.funds thead .horse-name .fund-sort { color: #fff; text-align: center; }
+  table.funds tbody .horse-name { text-align: left; padding-left: 6px; color: #1548a0; font-weight: 700; }
+  table.funds thead .fund-dbl { color: #fff; }
+  table.funds .horse-link {
+    background: none; border: 0; color: #1548a0; font: inherit; font-weight: 700;
+    cursor: pointer; padding: 0;
+  }
+  table.funds .odds.fly { color: #c05612; font-weight: 800; }
+  table.funds .odds.chase { color: #1e5bb8; font-weight: 800; }
+  table.funds .odds .tag { display: inline-block; margin-left: 3px; font-size: 0.7rem; font-weight: 800; }
+  table.funds .score { font-weight: 700; }
+  table.funds .score.anom { background: #2e9a3a !important; color: #fff; }
+  table.funds .score.severe { background: #8a4b22 !important; color: #fff; }
+  table.funds .score.burst { color: #9b0f1a; font-weight: 800; }
+  table.funds .score.anom.burst, table.funds .score.severe.burst {
+    color: #9b0f1a; text-shadow: 0 0 2px #fff, 0 0 3px #fff;
+  }
+  table.funds .up { color: #1f7a2e; font-size: 0.7rem; margin-left: 2px; font-weight: 800; }
+  table.funds .score.anom .up, table.funds .score.severe .up { color: #fff; }
+  table.funds .score.burst .up, table.funds .score.anom.burst .up, table.funds .score.severe.burst .up { color: #9b0f1a; }
+  table.funds tr.ml-focus td { outline: 2px solid #e87722; }
+  .fund-legend { display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; margin-top: 0.7rem; font-size: 0.78rem; color: var(--muted); }
+  .fund-swatch { width: 0.85rem; height: 0.85rem; display: inline-block; vertical-align: -2px; margin-right: 0.25rem; }
+  .fund-swatch.green { background: #2e9a3a; }
+  .fund-swatch.brown { background: #8a4b22; }
+  .fund-replay {
+    display: flex; flex-wrap: wrap; gap: 0.45rem 0.8rem; align-items: center;
+    margin: 0 0 0.55rem; font-size: 0.82rem; color: var(--muted);
+  }
+  .fund-replay input { width: min(280px, 100%); }
+  .fund-detail { margin-top: 0.85rem; }
+  .fund-detail table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  .fund-detail th, .fund-detail td { border-bottom: 1px solid var(--line); padding: 0.3rem 0.35rem; text-align: right; }
+  .fund-detail th:first-child, .fund-detail td:first-child { text-align: left; }
+  @media (max-width: 640px) {
+    table.funds { font-size: 0.78rem; }
+    table.funds th, table.funds td { padding: 0.24rem 0.08rem; }
+  }
   .pool-strip {
     display: flex; flex-wrap: wrap; gap: 0.45rem 0.9rem; margin: 0.35rem 0 0.7rem;
     font-size: 0.82rem; color: var(--muted);
@@ -464,6 +583,11 @@ PAGE_HTML = """<!DOCTYPE html>
     margin: 0.2rem 0 0.7rem;
   }
   .returns-tools select { min-width: 8rem; }
+  .returns-tools input[type="date"] {
+    font: inherit; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); padding: 0.42rem 0.7rem;
+    color-scheme: dark; min-width: 10.5rem; min-height: 2.4rem;
+  }
   .returns-tools label.returns-check { flex-direction: row; align-items: center; gap: 0.35rem; align-self: center; }
   .returns-tools .returns-check input { width: auto; margin: 0; }
   tr.returns-baseline td { border-top: 2px solid var(--line, #888); font-weight: 600; }
@@ -674,6 +798,27 @@ PAGE_HTML = """<!DOCTYPE html>
     display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;
     margin: 0 0 0.85rem;
   }
+  #liveSectionTabs, #histSectionTabs {
+    display: flex; flex-wrap: nowrap; align-items: stretch; gap: 0;
+    overflow-x: auto; -webkit-overflow-scrolling: touch;
+    width: fit-content; max-width: 100%;
+    margin: 0 0 0.85rem; padding: 0.18rem;
+    border-radius: 999px; background: #243140;
+  }
+  #liveSectionTabs button, #histSectionTabs button {
+    flex: 0 0 auto; border: 0; border-radius: 999px;
+    background: transparent; color: #c5d0dc;
+    padding: 0.38rem 0.78rem; white-space: nowrap;
+  }
+  #liveSectionTabs button.active, #histSectionTabs button.active {
+    background: #15202b; color: #fff; border-color: transparent;
+  }
+  #liveSectionTabs .section-more,
+  #liveSectionTabs .section-more-menu,
+  #histSectionTabs .section-more,
+  #histSectionTabs .section-more-menu { display: none !important; }
+  #liveSectionTabs button[data-more-item="1"],
+  #histSectionTabs button[data-more-item="1"] { display: inline-flex; }
   .section-tabs button {
     font: inherit; border-radius: 6px; border: 1px solid var(--line);
     background: var(--panel); color: var(--muted); padding: 0.38rem 0.7rem;
@@ -689,11 +834,21 @@ PAGE_HTML = """<!DOCTYPE html>
   .section-tabs.more-open .section-more-menu { display: flex; }
   .live-overview-rows { display: flex; flex-direction: column; gap: 0.4rem; }
   .live-overview-row {
-    display: grid; grid-template-columns: 8.4rem minmax(0, 1fr);
+    display: grid; grid-template-columns: 8.4rem minmax(0, 1fr) auto;
     gap: 0.35rem 0.55rem; align-items: center;
     padding: 0.4rem 0.5rem; border: 1px solid var(--line); border-radius: 8px;
     background: rgba(26,34,44,0.72);
   }
+  .live-overview-copy {
+    all: unset; cursor: pointer; box-sizing: border-box;
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 3.1rem; min-height: 1.7rem; padding: 0.18rem 0.48rem;
+    border-radius: 999px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text);
+    font-size: 0.72rem; font-weight: 700; line-height: 1; white-space: nowrap;
+  }
+  .live-overview-copy:hover { border-color: var(--accent); }
+  .live-overview-copy.copied { border-color: #1f8a46; color: #8fd4a8; }
   .live-overview-label {
     all: unset; cursor: pointer; box-sizing: border-box;
     display: flex; align-items: center; justify-content: center;
@@ -729,12 +884,15 @@ PAGE_HTML = """<!DOCTYPE html>
   .live-overview-pick .chg { font-size: 0.68rem; font-weight: 700; }
   .live-overview-row .empty { padding: 0.15rem 0; margin: 0; }
   @media (max-width: 640px) {
-    .live-overview-row { grid-template-columns: 1fr; }
+    .live-overview-row { grid-template-columns: minmax(0, 1fr) auto; }
     .live-overview-label { justify-content: flex-start; }
+    .live-overview-copy { grid-column: 2; grid-row: 1; }
+    .live-overview-picks, .live-overview-row .empty { grid-column: 1 / -1; }
     .live-overview-picks { gap: 0.12rem 0.22rem; }
     .live-overview-pick { gap: 0.12rem; }
     .live-overview-pick .horse { width: 1.28rem; height: 1.28rem; font-size: 0.72rem; }
     .live-overview-pick .num { font-size: 0.66rem; }
+    .live-overview-copy { min-width: 2.6rem; font-size: 0.62rem; padding: 0.14rem 0.32rem; }
   }
   #histRaceChrome[hidden],
   [data-section-tab][hidden] { display: none !important; }
@@ -786,12 +944,16 @@ PAGE_HTML = """<!DOCTYPE html>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
     <div class="board-help" id="liveBoardHelp">
       <h2>怎麼看這些表</h2>
-      <p><strong>綜合資金列表</strong>把每匹馬的估算金額和最新一個突發時間格的流入放在同一行。區間資金指數看<strong>最近一次有變動的間隔</strong>的資金變化：按該段相鄰幀的全彩池流入排序。獨贏側是獨贏加孖寶，有組合賠率時再加連贏和位置Q。新快照若池子和賠率都沒變，保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。</p>
+      <p><strong>資金表（展示）</strong>每匹馬一行，顯示馬名和各分類估算投注。熱錢是獨贏、位置、連贏、位置Q 的估算投注額加總後換算，孖寶先不加。這張表只供展示，不進入正式綜合指數。區間資金指數看<strong>最近一次有變動的間隔</strong>的資金變化：按該段相鄰幀的全彩池流入排序。獨贏側是獨贏加孖寶，有組合賠率時再加連贏和位置Q。新快照若池子和賠率都沒變，保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。</p>
       <p><strong>區間資金指數</strong>是這一小段裡每匹馬進了多少錢，可用來找剛剛突然湧入的冷馬，以及獨贏或位置哪一邊比較熱。<strong>檢查點區間資金／排名</strong>可切換最新快照前 30 分鐘至封盤，比較各檢查點區間誰在吸金。<strong>累計資金參考</strong>是從臨場起點累積到檢查點的金額，只作對照。</p>
     </div>
-    <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
-    <div class="pool-strip" id="livePoolStrip" aria-label="彩池總額"></div>
-    <div class="meta" id="meta"></div>
+    <div class="race-card" id="liveRaceCard" aria-label="本場資料"></div>
+    <details class="header-pool" id="livePoolFold">
+      <summary>彩池與區間數字</summary>
+      <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
+      <div class="pool-strip" id="livePoolStrip" aria-label="彩池總額"></div>
+      <div class="meta" id="meta"></div>
+    </details>
     <div class="flags" id="flags"></div>
     <nav class="section-tabs" id="liveSectionTabs" aria-label="臨場分頁"></nav>
     <section class="panel" id="liveOverviewPanel" data-section-tab="overview">
@@ -801,15 +963,16 @@ PAGE_HTML = """<!DOCTYPE html>
       <p class="live-overview-legend" id="liveOverviewLegend">馬號由熱到冷：<span><i class="heat-hot"></i>熱 ≤5</span><span><i class="heat-mid"></i>中 ≤12</span><span><i class="heat-cold"></i>冷</span></p>
       <div id="liveOverview"><p class="empty">載入中…</p></div>
       <h2>異動列</h2>
-      <p class="hint">只列達到現有突發門檻、大額，或獨贏落飛／回飛的紀錄。點一筆會跳到該馬在綜合資金列表的位置。門檻沿用現行絕對金額。</p>
+      <p class="hint">只列達到現有突發門檻、大額，或獨贏落飛／回飛的紀錄。點一筆會跳到該馬在資金表的位置。門檻沿用現行絕對金額。</p>
       <div class="move-list" id="liveMoveList"><p class="empty">尚無異動</p></div>
       <p class="offday-link" id="offdayHistoryLink" hidden><button type="button" class="action" id="offdayHistoryBtn">查看最近已存賽日</button></p>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
-      <h2>綜合資金列表</h2>
-      <p class="hint">每匹馬一行，金額由彩池總額和賠率估算。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。合計流入是全彩池流入，有組合賠率時包含連贏和位置Q。流入按最新一個突發時間格計算。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。有組合賠率時，連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示，兩邊不要加總。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。封盤後停在封盤時的數字。金額單位：萬。</p>
+      <h2>資金表（展示）</h2>
+      <p class="hint">展示用單場資金表，每匹馬一行，並顯示馬名。沒有資料就留空。分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。連贏、位置Q 沒有組合賠率時這兩類不加。孖寶上、孖寶下欄留空，未有每個節點組合賠率前不顯示、不估算。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。落飛標在獨贏賠率，位置追趕標在位置賠率。分類流入達到現行突發門檻時，數字用深紅粗體，並以綠色標異常；超過門檻 4 倍以棕色標非常異常。馬號旁的突是合計突發次數，0 次不顯示。表上方列出綜合指數前 6 和落飛指數，不計入分類分數。預設按熱錢由高至低，可點欄名改排。未開跑場次即時更新。即日已跑完場次可在同一介面以 1 分鐘快照回放，只顯示該分鐘已累計的投注額和分數，不重算區間。臨場和回放在同一時刻的累計數字相同。指數、突發、落飛、位置追趕仍按原來時間格。點馬號可看該馬分類分數和賠率。此表不進入正式綜合指數，也不改突發正式計分。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
+      <div class="fund-detail" id="fundHorseDetail" hidden></div>
     </section>
     <section class="panel" id="intervalTopPanel" data-section-tab="interval" hidden>
       <h2>區間資金指數</h2>
@@ -891,7 +1054,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="liveAnomalyPanel" data-section-tab="anomaly" hidden>
       <h2>即時流入異常（參考）</h2>
-      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、獨贏側、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏側＋位置。這一段不再達標就會下榜。</p>
+      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。按該格合計金額由大至小排列，金額相同時再按馬號。顯示時間、獨贏側、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏側＋位置。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="consensusPanel" data-section-tab="consensus" hidden>
@@ -931,11 +1094,11 @@ PAGE_HTML = """<!DOCTYPE html>
           </select>
         </label>
         <label>開始日期
-          <input type="text" id="histReturnsFrom" inputmode="numeric" placeholder="YYYY-MM-DD" pattern="\\d{4}-\\d{2}-\\d{2}"/>
+          <input type="date" id="histReturnsFrom"/>
           <span class="iso-date" id="histReturnsFromIso"></span>
         </label>
         <label>結束日期
-          <input type="text" id="histReturnsTo" inputmode="numeric" placeholder="YYYY-MM-DD" pattern="\\d{4}-\\d{2}-\\d{2}"/>
+          <input type="date" id="histReturnsTo"/>
           <span class="iso-date" id="histReturnsToIso"></span>
         </label>
         <label class="returns-check"><input type="checkbox" id="histReturnsCurrentOnly"/> 只看目前計分版本</label>
@@ -948,18 +1111,23 @@ PAGE_HTML = """<!DOCTYPE html>
     <div id="histRaceChrome" hidden>
       <div class="day-nav" id="dayNav"></div>
       <div class="scene-nav" id="histSceneNav"></div>
-      <div class="meta" id="histMeta"></div>
-      <div class="pool-strip" id="histPoolStrip" aria-label="歷史彩池總額"></div>
+      <div class="race-card" id="histRaceCard" aria-label="本場資料"></div>
+      <details class="header-pool" id="histPoolFold">
+        <summary>彩池與區間數字</summary>
+        <div class="meta" id="histMeta"></div>
+        <div class="pool-strip" id="histPoolStrip" aria-label="歷史彩池總額"></div>
+      </details>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money" hidden>
-      <h2>綜合資金列表</h2>
-      <p class="hint">與臨場同一張表，按所選賽日和場次讀已存資料。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。金額單位：萬。</p>
+      <h2>資金表（展示）</h2>
+      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。馬號旁的突是合計突發次數。表上方列出綜合指數前 6 和落飛指數。預設按熱錢由高至低，可點欄名改排。已跑完場次可用 1 分鐘快照回放，顯示該分鐘已累計的投注額和分數，不重算區間。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
+      <div class="fund-detail" id="histFundHorseDetail" hidden></div>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
-      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。歷史頁讀已存燭圖，打開頁面不重算。金額單位：萬。</p>
+      <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。綜合燭先把獨贏、位置、本場孖寶，以及有組合賠率時的連贏、位置Q 半份加總，再除以這些彩池的合計流入，不是把各彩池百分比平均。孖寶下不併入綜合。沒有組合賠率時，綜合只含獨贏、位置和本場孖寶，並說明缺少連贏、位置Q；這兩個彩池總額不計入分母。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。保留窗口內的賽日讀已存燭圖，打開頁面不重算。更早且已壓縮的賽日從壓縮快照重畫陰陽燭和節點。沒有壓縮快照時會寫明，不補造。金額單位：萬。</p>
       <div class="candle-tools" id="histCandlePools" aria-label="燭圖彩池"></div>
       <div class="rank-picks" id="histCandleHorses" aria-label="燭圖馬匹"></div>
       <p class="candle-banner" id="histCandleBanner" hidden></p>
@@ -1085,6 +1253,9 @@ PAGE_HTML = """<!DOCTYPE html>
       </div>
       <div class="meta" id="statsReturnsMeta"></div>
       <div id="statsReturnsBoard"><p class="empty">載入模擬投注回報…</p></div>
+      <h3>入圍率</h3>
+      <p class="hint" id="statsPlaceRateHint">獨贏看頭 2 名是否有馬勝出。位置看頭 2 名逐匹是否取得位置派彩。連贏和位置Q 看頭 3 名組合是否中獎。頭 5 名是否包住官方 3 甲，頭 6 名是否包住官方 4 甲。</p>
+      <div id="statsPlaceRateBoard"><p class="empty">載入入圍率…</p></div>
       <div id="statsReturnsUnsettled"></div>
     </section>
   </section>
@@ -1177,6 +1348,7 @@ const state = {
   histScene: null,
   histCurve: null,
   histCheckpoints: null,
+  histCheckpointEmpty: '',
   histCpLabel: null,
   histNodeReplayIndex: 0,
   histTimelineKey: null,
@@ -1185,12 +1357,17 @@ const state = {
   histFinishText: '',
   histCurveCount: null,
   histMoneyList: null,
+  histDays: [],
+  histRaceCard: null,
   histCandles: null,
-  histCandlePool: 'WIN',
+  histCandlePool: 'COMBINED',
   histCandleHorse: null,
   histCandlePick: null,
   histDaysLoaded: false,
   liveMoneyList: null,
+  fundSort: { live: { key: 'combined', dir: 'desc' }, hist: { key: 'combined', dir: 'desc' } },
+  fundReplayAt: null,
+  histFundReplayAt: null,
   histReturnsPool: 'WIN',
   histReturnsFrom: '',
   histReturnsTo: '',
@@ -1225,7 +1402,7 @@ const SECTION_PAGES = {
     primary: ['overview', 'money'],
     tabs: [
       { id: 'overview', title: '總覽' },
-      { id: 'money', title: '綜合資金列表' },
+      { id: 'money', title: '資金表（展示）' },
       { id: 'interval', title: '區間資金指數' },
       { id: 'rank', title: '累計名次指數' },
       { id: 'shorten', title: '落飛指數（參考）' },
@@ -1245,7 +1422,7 @@ const SECTION_PAGES = {
     primary: ['returns', 'money'],
     tabs: [
       { id: 'returns', title: '模擬投注回報' },
-      { id: 'money', title: '綜合資金列表' },
+      { id: 'money', title: '資金表（展示）' },
       { id: 'candles', title: '資金陰陽燭' },
       { id: 'rankcurve', title: '歷史區間排名曲線' },
       { id: 'rank', title: '歷史累計名次指數' },
@@ -1352,11 +1529,25 @@ function fmt(n) {
   if (n == null || Number.isNaN(n)) return '—';
   return Number(n).toLocaleString('en-HK', { maximumFractionDigits: 0 });
 }
+function isoDateValue(raw) {
+  const text = String(raw || '').trim();
+  const dashed = text.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+  if (dashed) return dashed[0];
+  const compact = text.match(/^(\\d{4})(\\d{2})(\\d{2})$/);
+  if (compact) return compact[1] + '-' + compact[2] + '-' + compact[3];
+  return '';
+}
+function setDateInput(inputId, raw) {
+  const input = $(inputId);
+  if (!input) return;
+  const iso = isoDateValue(raw);
+  if (iso) input.value = iso;
+}
 function paintIsoDate(inputId, labelId) {
   const input = $(inputId);
   const label = $(labelId);
   if (!label) return;
-  label.textContent = input && input.value ? input.value : '';
+  label.textContent = isoDateValue(input && input.value);
 }
 const DISCLAIMER_ZH = '金額由彩池和賠率估算，不是官方單馬投注額。';
 function fmtOdds(n) {
@@ -1436,6 +1627,10 @@ function renderSectionTabs(page) {
   }
   nav.innerHTML = html;
   nav.classList.toggle('more-open', !!state.sectionMoreOpen[page]);
+  const activeBtn = nav.querySelector ? nav.querySelector('button.active') : null;
+  if (activeBtn && activeBtn.scrollIntoView) {
+    activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }
 }
 
 function redrawSectionCharts(page, tab) {
@@ -1561,6 +1756,31 @@ function renderSceneNav(targetId, scenes, selected, onPick, statusRows) {
     syncSceneNavActive(targetId, picked);
     onPick(picked);
   };
+  const active = el.querySelector ? el.querySelector('button.active') : null;
+  if (active && active.scrollIntoView) active.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+function raceCardHtml(card) {
+  const item = card || {};
+  const bits = [];
+  if (item.race_day) bits.push('<span>賽日 <strong>' + item.race_day + '</strong></span>');
+  if (item.scene != null) bits.push('<span>場次 <strong>' + item.scene + '</strong></span>');
+  bits.push('<span>開跑 <strong>' + (item.post_time || '—') + '</strong></span>');
+  bits.push('<span>場地 <strong>' + (item.venue || '—') + '</strong></span>');
+  bits.push('<span>狀態 <strong>' + (item.status || '—') + '</strong></span>');
+  return bits.join('');
+}
+function paintLiveRaceCard() {
+  const box = $('liveRaceCard');
+  if (!box) return;
+  const row = sceneStatusRow(state.scene) || {};
+  const card = row.race_card || {};
+  box.innerHTML = raceCardHtml({
+    race_day: raceDayLabel(state.liveDateId || row.date_id),
+    scene: state.scene,
+    post_time: card.post_time,
+    venue: card.venue,
+    status: row.sealed ? '封盤' : lifeZh(row.lifecycle || state.lifecycle),
+  });
 }
 
 function syncOverrideControls() {
@@ -1755,6 +1975,11 @@ async function boot() {
   }
   if ($('liveOverview')) {
     $('liveOverview').addEventListener('click', (ev) => {
+      const copyBtn = ev.target.closest('button[data-copy-live-board]');
+      if (copyBtn) {
+        copyLivePicksApi(copyBtn);
+        return;
+      }
       const btn = ev.target.closest('button[data-open-tab]');
       if (!btn) return;
       setSectionTab('live', btn.getAttribute('data-open-tab'));
@@ -1795,6 +2020,7 @@ async function refreshSceneStatus() {
     rememberLiveDay(data);
     if (data.meeting_active != null) state.meetingActive = !!data.meeting_active;
     paintLiveTune();
+    paintLiveRaceCard();
   } catch (e) {
     state.scenesStatus = [];
   }
@@ -1808,6 +2034,7 @@ async function refreshSceneStatus() {
   renderSceneNav('sceneNav', scenes, state.scene, async (n) => {
     const token = beginSceneSwitch();
     state.scene = n;
+    state.fundReplayAt = null;
     state.lastJumpedFrom = null;
     await refreshSceneStatus();
     if (Number(state.scene) !== Number(n) || token !== state.sceneSwitchSeq) {
@@ -2300,9 +2527,21 @@ function histLoadCurrent(seq, dateId, scene) {
     && Number(state.histScene) === Number(scene);
 }
 function paintHistMeta() {
-  if (!$('histMeta')) return;
   const dateId = state.histDateId;
   const scene = state.histScene;
+  const day = (state.histDays || []).find((d) => Number(d.date_id) === Number(dateId)) || {};
+  const sceneRow = (day.scenes || []).find((s) => Number(s.scene_num) === Number(scene)) || {};
+  const card = sceneRow.race_card || state.histRaceCard || {};
+  if ($('histRaceCard')) {
+    $('histRaceCard').innerHTML = raceCardHtml({
+      race_day: raceDayLabel(dateId),
+      scene: scene,
+      post_time: card.post_time,
+      venue: card.venue,
+      status: card.status || (sceneRow.sealed ? '封盤' : '—'),
+    });
+  }
+  if (!$('histMeta')) return;
   let html = '<span>賽馬日 <strong>' + raceDayLabel(dateId) + '</strong></span>'
     + '<span>場次 <strong>' + scene + '</strong></span>';
   if (state.histFinishText) html += state.histFinishText;
@@ -2494,12 +2733,18 @@ function moneyCell(label, main, sub, cell, extra) {
     + '<span class="ml-main mono">' + main + '</span>'
     + '<span class="ml-sub mono">' + sub + moneyMark(mark) + '</span></td>';
 }
-function comboCell(label, cell) {
-  if (!cell) return moneyCell(label, '—', '', null);
-  const pts = cell.change == null ? 0 : Math.round(cell.change * 1000) / 10;
-  const change = cell.change == null ? '—' : (pts > 0 ? '+' : '') + (pts || 0).toFixed(1) + ' 點';
-  const flow = cell.inflow == null ? '' : ' · ' + moneyFlow(cell.inflow);
-  return moneyCell(label, pct(cell.share), change + flow, cell);
+function comboHalfInflow(cell) {
+  if (!cell || cell.inflow == null) return null;
+  return cell.inflow / 2;
+}
+function comboCell(label, cell, pool, threshold, largeThreshold) {
+  if (!cell || cell.share == null || !pool) return moneyCell(label, '—', '', null);
+  const inflow = comboHalfInflow(cell);
+  let mark = null;
+  if (inflow != null && threshold && inflow >= threshold) {
+    mark = largeThreshold && inflow > largeThreshold ? 'large' : 'burst';
+  }
+  return moneyCell(label, moneyWan(comboMoney(cell, pool)), inflow == null ? '—' : moneyFlow(inflow), { mark });
 }
 function comboMoney(cell, pool) {
   if (!cell || cell.share == null || !pool) return 0;
@@ -2565,26 +2810,108 @@ function paintPoolStrip(stripId, data) {
 function marketRankText(row) {
   return row && row.market_rank != null ? ('市場熱門名次 第 ' + row.market_rank) : '市場熱門名次 —';
 }
-function renderMoneyList(data, boardId, metaId) {
+function fundPoolText(label, value) {
+  const text = value == null || Number.isNaN(Number(value))
+    ? '—'
+    : Math.round(Number(value)).toLocaleString('en-HK');
+  return '<span>' + label + ' <b>' + text + '</b></span>';
+}
+function fundScoreCell(cell) {
+  if (!cell) return '<td class="score">—</td>';
+  const mark = cell.mark;
+  const cls = ['score'];
+  if (mark === 'large') cls.push('severe');
+  else if (mark === 'burst') cls.push('anom');
+  if (mark === 'burst' || mark === 'large') cls.push('burst');
+  const arrow = cell.rise ? '<span class="up">▲</span>' : '';
+  return '<td class="' + cls.join(' ') + '">' + (cell.score_text || '—') + arrow + '</td>';
+}
+function fundOddsCell(odds, flag, tag, kind) {
+  const cls = 'fund-odds ' + (flag ? ('odds ' + kind) : 'odds');
+  return '<td class="' + cls + '">' + fmtOdds(odds)
+    + (flag ? '<span class="tag">' + tag + '</span>' : '') + '</td>';
+}
+function fundSortState(hist) {
+  const key = hist ? 'hist' : 'live';
+  if (!state.fundSort) state.fundSort = {};
+  if (!state.fundSort[key]) state.fundSort[key] = { key: 'combined', dir: 'desc' };
+  return state.fundSort[key];
+}
+function fundSortValue(row, key) {
+  if (key === 'horse') return Number(row.horse);
+  if (key === 'name') return row.name || '';
+  if (key === 'odds_win') return row.odds_win;
+  if (key === 'odds_pla') return row.odds_pla;
+  const cell = row[key];
+  if (cell && typeof cell === 'object') return cell.score;
+  return cell;
+}
+function fundSortedRows(rows, sort) {
+  const key = (sort && sort.key) || 'combined';
+  const dir = (sort && sort.dir) === 'asc' ? 1 : -1;
+  return rows.slice().sort((a, b) => {
+    const av = fundSortValue(a, key);
+    const bv = fundSortValue(b, key);
+    const aEmpty = av == null || av === '';
+    const bEmpty = bv == null || bv === '';
+    if (aEmpty && bEmpty) return Number(a.horse) - Number(b.horse);
+    if (aEmpty) return 1;
+    if (bEmpty) return -1;
+    if (typeof av === 'string' || typeof bv === 'string') {
+      const cmp = String(av).localeCompare(String(bv), 'zh-Hant');
+      return cmp ? cmp * dir : Number(a.horse) - Number(b.horse);
+    }
+    if (av === bv) return Number(a.horse) - Number(b.horse);
+    return av > bv ? dir : -dir;
+  });
+}
+function fundSortHead(label, key, sort, extraClass) {
+  const active = sort.key === key;
+  const mark = active ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : '';
+  return '<th class="' + (extraClass || '') + '"><button type="button" class="fund-sort" data-fund-sort="'
+    + key + '">' + label + mark + '</button></th>';
+}
+function fundPickHtml(item, hasResults) {
+  const horse = item && item.horse != null ? String(item.horse) : '';
+  const place = hasResults && item ? item.finish_place : null;
+  let cls = 'fund-pick ringed';
+  let mark = '';
+  if (place === 1) { cls += ' p1'; mark = 'W'; }
+  else if (place === 2) { cls += ' p2'; mark = 'P'; }
+  else if (place === 3) { cls += ' p3'; mark = 'Q'; }
+  else if (place === 4) { cls += ' p4'; }
+  return '<span class="' + cls + '">' + (mark ? '<i class="mark">' + mark + '</i>' : '') + horse + '</span>';
+}
+function fundSummaryHtml(data) {
+  const summary = (data && data.index_summary) || {};
+  const hasResults = !!summary.has_results;
+  const picks = (rows) => (rows || []).map((item) => fundPickHtml(item, hasResults)).join('')
+    || '<span class="fund-pick">—</span>';
+  return '<div class="fund-summary">'
+    + '<div class="fund-summary-row"><b>' + (summary.consensus_zh || '綜合指數前 6') + '</b>'
+    + '<span class="fund-picks">' + picks(summary.consensus) + '</span></div>'
+    + '<div class="fund-summary-row"><b>' + (summary.shorten_zh || '落飛指數') + '</b>'
+    + '<span class="fund-picks">' + picks(summary.shorten) + '</span></div>'
+    + '</div>';
+}
+function renderFundBoard(data, boardId, metaId, detailId) {
   const box = $(boardId || 'moneyListBoard');
   const meta = $(metaId || 'moneyListMeta');
+  const detail = $(detailId || 'fundHorseDetail');
   if (!box) return;
+  if (detail) { detail.hidden = true; detail.innerHTML = ''; }
   const rows = (data && data.rows) || [];
   const win = data && data.window;
-  const dbl = (data && data.double) || {};
   const pools = (data && data.pools) || {};
   if (meta) {
     meta.textContent = [
-      '金額單位：萬',
-      data && data.sealed ? '已封盤' : '',
-      win ? '區間 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2) : '',
-      data && data.threshold ? '突發門檻 ' + moneyWan(data.threshold) + ' · 大額超過 ' + moneyWan(data.large_threshold) : '',
+      data && data.score_rule_zh ? data.score_rule_zh : '1萬＝0.1分',
+      data && data.sealed ? '已封盤' : '臨場',
+      data && data.as_of ? '快照 ' + shortTime(data.as_of) : '',
+      data && data.replay ? '回放該分鐘累計' : '',
+      data && data.threshold ? '突發門檻沿用現行絕對金額' : '',
       win && !data.threshold ? '間隔過長，不標突發' : '',
-      rows.length && !data.has_combos ? '連贏、位置Q 尚無真實組合賠率，只顯示彩池總額，不補造每匹馬份額' : '',
-      pools.QIN != null ? '連贏總額 ' + moneyWan(pools.QIN) : '',
-      pools.QPL != null ? '位置Q總額 ' + moneyWan(pools.QPL) : '',
-      dbl.up_pool != null ? '孖寶 ' + moneyWan(dbl.up_pool) : '',
-      dbl.down_pool != null ? '上關孖寶 ' + moneyWan(dbl.down_pool) : '',
+      rows.length && !data.has_combos ? '連贏、位置Q 尚無組合賠率，不顯示每匹馬拆分' : '',
     ].filter(Boolean).join(' · ');
   }
   if (!rows.length) {
@@ -2592,40 +2919,166 @@ function renderMoneyList(data, boardId, metaId) {
     return;
   }
   const combos = !!data.has_combos;
-  const showUp = !!dbl.has_up;
-  const showDown = !!dbl.has_down;
-  let html = renderPoolChart(rows, pools);
-  html += '<table class="money-list"><thead><tr><th>馬</th><th>市場熱門名次</th><th>獨贏</th><th>位置</th>'
-    + (showUp ? '<th>孖寶上</th>' : '')
-    + (showDown ? '<th>孖寶下</th>' : '')
-    + '<th>合計</th>'
-    + (combos ? '<th>連贏%</th><th>位置Q%</th>' : '') + '</tr></thead><tbody>';
-  rows.forEach((row) => {
-    html += '<tr data-horse="' + row.horse + '"><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
-      + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
-      + '<td class="ml-cell" data-label="市場熱門名次"><span class="ml-main mono">'
-      + (row.market_rank == null ? '—' : row.market_rank) + '</span></td>'
-      + moneyCell('獨贏', moneyWan(row.win.money), moneyFlow(row.win.inflow) + ' · ' + marketRankText(row), row.win)
-      + moneyCell('位置', moneyWan(row.pla.money), moneyFlow(row.pla.inflow) + ' · ' + marketRankText(row), row.pla)
-      + (showUp ? moneyCell('孖寶上', moneyWan(row.dbl_up && row.dbl_up.money), moneyFlow(row.dbl_up && row.dbl_up.inflow) + ' · ' + marketRankText(row), row.dbl_up) : '')
-      + (showDown ? moneyCell('孖寶下', moneyWan(row.dbl_down && row.dbl_down.money), moneyFlow(row.dbl_down && row.dbl_down.inflow) + ' · ' + marketRankText(row), row.dbl_down) : '')
-      + moneyCell('合計', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
-      + (combos ? comboCell('連贏', row.qin) + comboCell('位置Q', row.qpl) : '')
-      + '</tr>';
+  const minutes = (data && data.minutes) || [];
+  const hist = boardId === 'histMoneyListBoard';
+  const sort = fundSortState(hist);
+  const sorted = fundSortedRows(rows, sort);
+  let html = '';
+  if (data && minutes.length && (data.sealed || data.replay)) {
+    let idx = minutes.length - 1;
+    const at = data.replay_at || data.as_of;
+    const found = minutes.findIndex((item) => item.fetched_at === at);
+    if (found >= 0) idx = found;
+    html += '<div class="fund-replay">回放 1 分鐘快照 '
+      + '<input type="range" min="0" max="' + (minutes.length - 1) + '" value="' + idx
+      + '" data-fund-replay="' + (hist ? 'hist' : 'live') + '">'
+      + '<strong>' + (minutes[idx].label || '') + '</strong>'
+      + '<span>只顯示該分鐘已累計的投注額和分數，不重算區間</span></div>';
+  } else if (data && !data.sealed) {
+    html += '<div class="fund-replay">臨場即時更新</div>';
+  }
+  html += '<div class="fund-pools">'
+    + fundPoolText('獨贏', pools.WIN)
+    + fundPoolText('位置', pools.PLA)
+    + fundPoolText('連贏', pools.QIN)
+    + fundPoolText('位置Q', pools.QPL)
+    + '<span>分數：1萬＝0.1分</span>'
+    + '<span>熱錢＝已有分類估算投注額加總，孖寶先不加</span></div>';
+  html += fundSummaryHtml(data);
+  html += '<div class="fund-wrap"><table class="funds"><thead><tr>'
+    + fundSortHead('馬號', 'horse', sort, 'fund-horse')
+    + fundSortHead('馬名', 'name', sort, 'horse-name')
+    + fundSortHead('獨贏賠率', 'odds_win', sort, 'fund-odds')
+    + fundSortHead('位置賠率', 'odds_pla', sort, 'fund-odds')
+    + fundSortHead('熱錢', 'combined', sort)
+    + fundSortHead('獨贏分數', 'win', sort)
+    + fundSortHead('位置分數', 'pla', sort);
+  if (combos) {
+    html += fundSortHead('連贏分數', 'qin', sort) + fundSortHead('位置Q分數', 'qpl', sort);
+  }
+  html += '<th class="fund-dbl">孖寶上</th><th class="fund-dbl">孖寶下</th>';
+  html += '</tr></thead><tbody>';
+  sorted.forEach((row) => {
+    const burst = Number(row.burst_count || 0);
+    html += '<tr data-horse="' + row.horse + '"><td class="fund-horse">'
+      + '<button type="button" class="horse-link" data-fund-horse="' + row.horse + '">' + row.horse + '</button>'
+      + (burst > 0 ? '<span class="fund-burst" title="合計突發次數">突 ' + burst + '</span>' : '')
+      + '</td>'
+      + '<td class="horse-name">' + (row.name || '') + '</td>'
+      + fundOddsCell(row.odds_win, row.fly, '落', 'fly')
+      + fundOddsCell(row.odds_pla, row.chase, '追', 'chase')
+      + fundScoreCell(row.combined)
+      + fundScoreCell(row.win)
+      + fundScoreCell(row.pla);
+    if (combos) html += fundScoreCell(row.qin) + fundScoreCell(row.qpl);
+    html += '<td class="fund-dbl"></td><td class="fund-dbl"></td>';
+    html += '</tr>';
   });
-  box.innerHTML = html + '</tbody></table>';
+  html += '</tbody></table></div>';
+  html += '<div class="fund-legend">'
+    + '<span><i class="fund-swatch green"></i>綠色：異常</span>'
+    + '<span><i class="fund-swatch brown"></i>棕色：非常異常</span>'
+    + '<span>▲ 向上箭頭：累計分數上升</span>'
+    + '<span>橙色獨贏賠率：落飛</span>'
+    + '<span>藍色位置賠率：位置追趕</span>'
+    + '<span>深紅粗體數字：突發</span>'
+    + '<span>馬號旁「突 N」：合計突發次數</span>'
+    + '<span>孖寶上、孖寶下：未有每個節點組合賠率，不顯示、不估算</span></div>';
+  box.innerHTML = html;
+  box.querySelectorAll('[data-fund-horse]').forEach((btn) => {
+    btn.onclick = () => openFundHorse(btn.getAttribute('data-fund-horse'), data, detailId);
+  });
+  box.querySelectorAll('[data-fund-sort]').forEach((btn) => {
+    btn.onclick = () => {
+      const key = btn.getAttribute('data-fund-sort');
+      if (sort.key === key) sort.dir = sort.dir === 'desc' ? 'asc' : 'desc';
+      else {
+        sort.key = key;
+        sort.dir = (key === 'horse' || key === 'name') ? 'asc' : 'desc';
+      }
+      renderFundBoard(data, boardId, metaId, detailId);
+    };
+  });
+  const slider = box.querySelector('[data-fund-replay]');
+  if (slider) {
+    slider.oninput = () => {
+      const item = minutes[Number(slider.value)];
+      if (!item) return;
+      if (hist) {
+        state.histFundReplayAt = item.fetched_at;
+        loadHistMoneyList(null, state.histDateId, state.histScene);
+      } else {
+        state.fundReplayAt = item.fetched_at;
+        loadMoneyList(state.loadSeq, state.scene);
+      }
+    };
+  }
+}
+function fundDetailScore(cell) {
+  if (!cell) return '—';
+  return (cell.score_text || '—') + ' / ' + moneyWan(cell.money);
+}
+async function openFundHorse(horse, board, detailId) {
+  const box = $(detailId || 'fundHorseDetail');
+  if (!box || !horse) return;
+  const scene = board && board.scene_num != null ? board.scene_num : state.scene;
+  const dateId = board && board.date_id != null ? board.date_id : null;
+  box.hidden = false;
+  box.innerHTML = '<p class="empty">載入馬匹詳細…</p>';
+  try {
+    let url = '/api/fund-horse?scene=' + encodeURIComponent(scene)
+      + '&horse=' + encodeURIComponent(horse);
+    if (dateId != null) url += '&date_id=' + encodeURIComponent(dateId);
+    if (board && board.replay && board.replay_at) url += '&at=' + encodeURIComponent(board.replay_at);
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    const rows = data.intervals || [];
+    if (!rows.length) {
+      box.innerHTML = '<p class="empty">' + (data.empty_reason || '尚無區間') + '</p>';
+      return;
+    }
+    const combos = !!data.has_combos;
+    let html = '<h3>馬 ' + horse + (data.name ? ' ' + data.name : '') + ' 分類分數和賠率</h3>';
+    html += '<p class="hint">'
+      + '檔位 ' + (data.draw || '') + ' · 騎師 ' + (data.jockey || '') + ' · 練馬師 ' + (data.trainer || '')
+      + '。分數／原始估算金額（萬）。原始金額只放在此詳細介面。</p>';
+    html += '<div class="fund-wrap"><table><thead><tr><th>時間</th><th>獨贏賠率</th><th>位置賠率</th>'
+      + '<th>熱錢</th><th>獨贏</th><th>位置</th>';
+    if (combos) html += '<th>連贏</th><th>位置Q</th>';
+    html += '</tr></thead><tbody>';
+    rows.forEach((row) => {
+      html += '<tr><td>' + shortTime(row.fetched_at) + '</td><td>' + fmtOdds(row.odds_win)
+        + '</td><td>' + fmtOdds(row.odds_pla) + '</td><td>' + fundDetailScore(row.combined)
+        + '</td><td>' + fundDetailScore(row.win) + '</td><td>' + fundDetailScore(row.pla) + '</td>';
+      if (combos) html += '<td>' + fundDetailScore(row.qin) + '</td><td>' + fundDetailScore(row.qpl) + '</td>';
+      html += '</tr>';
+    });
+    box.innerHTML = html + '</tbody></table></div>';
+  } catch (e) {
+    box.innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+  }
 }
 async function loadMoneyList(seq, scene) {
   seq = seq == null ? state.loadSeq : seq;
   scene = scene == null ? state.scene : scene;
   try {
-    const res = await fetch('/api/money-list?scene=' + encodeURIComponent(scene));
-    const data = await res.json();
+    let boardUrl = '/api/fund-board?scene=' + encodeURIComponent(scene);
+    if (state.fundReplayAt) boardUrl += '&at=' + encodeURIComponent(state.fundReplayAt);
+    const [moneyRes, boardRes] = await Promise.all([
+      fetch('/api/money-list?scene=' + encodeURIComponent(scene)),
+      fetch(boardUrl),
+    ]);
+    const money = await moneyRes.json();
+    const data = await boardRes.json();
     if (!liveLoadCurrent(seq, scene)) return;
-    if (!res.ok) throw new Error(data.error || res.statusText);
-    state.liveMoneyList = data;
-    renderMoneyList(data, 'moneyListBoard', 'moneyListMeta');
-    paintPoolStrip('livePoolStrip', data);
+    if (!moneyRes.ok) throw new Error(money.error || moneyRes.statusText);
+    if (!boardRes.ok) throw new Error(data.error || boardRes.statusText);
+    state.liveMoneyList = money;
+    state.liveFundBoard = data;
+    if (!data.sealed && !data.replay) state.fundReplayAt = null;
+    renderFundBoard(data, 'moneyListBoard', 'moneyListMeta', 'fundHorseDetail');
+    paintPoolStrip('livePoolStrip', money);
     renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
@@ -2635,14 +3088,20 @@ async function loadMoneyList(seq, scene) {
 }
 async function loadHistMoneyList(seq, dateId, scene) {
   try {
-    const res = await fetch('/api/money-list?scene=' + encodeURIComponent(scene)
-      + '&date_id=' + encodeURIComponent(dateId));
-    const data = await res.json();
+    let q = '?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId);
+    if (state.histFundReplayAt) q += '&at=' + encodeURIComponent(state.histFundReplayAt);
+    const [moneyRes, boardRes] = await Promise.all([
+      fetch('/api/money-list?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId)),
+      fetch('/api/fund-board' + q),
+    ]);
+    const money = await moneyRes.json();
+    const data = await boardRes.json();
     if (!histLoadCurrent(seq, dateId, scene)) return;
-    if (!res.ok) throw new Error(data.error || res.statusText);
-    state.histMoneyList = data;
-    renderMoneyList(data, 'histMoneyListBoard', 'histMoneyListMeta');
-    paintPoolStrip('histPoolStrip', data);
+    if (!moneyRes.ok) throw new Error(money.error || moneyRes.statusText);
+    if (!boardRes.ok) throw new Error(data.error || boardRes.statusText);
+    state.histMoneyList = money;
+    renderFundBoard(data, 'histMoneyListBoard', 'histMoneyListMeta', 'histFundHorseDetail');
+    paintPoolStrip('histPoolStrip', money);
   } catch (e) {
     if (!histLoadCurrent(seq, dateId, scene)) return;
     if ($('histMoneyListBoard')) $('histMoneyListBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
@@ -2659,10 +3118,10 @@ function renderHistCandleControls(data) {
   const horseBox = $('histCandleHorses');
   if (!poolBox || !horseBox) return;
   const pools = [
-    ['WIN', '獨贏'], ['PLA', '位置'], ['DBL_UP', '孖寶上'], ['DBL_DOWN', '孖寶下'],
+    ['COMBINED', '綜合'], ['WIN', '獨贏'], ['PLA', '位置'], ['DBL_UP', '孖寶上'], ['DBL_DOWN', '孖寶下'],
     ['QIN', '連贏'], ['QPL', '位置Q'],
   ];
-  if (!state.histCandlePool) state.histCandlePool = 'WIN';
+  if (!state.histCandlePool) state.histCandlePool = 'COMBINED';
   poolBox.innerHTML = pools.map(([id, label]) => {
     const spec = candlePoolSpec(data, id);
     const disabled = data && data.ready && spec && spec.per_horse === false
@@ -2676,6 +3135,7 @@ function renderHistCandleControls(data) {
     if (!btn || btn.disabled) return;
     state.histCandlePool = btn.getAttribute('data-pool');
     state.histCandlePick = null;
+    if ($('histCandleReadout')) $('histCandleReadout').textContent = '';
     renderHistCandleControls(state.histCandles);
     drawHistCandles();
   };
@@ -2697,6 +3157,7 @@ function renderHistCandleControls(data) {
     if (!btn) return;
     state.histCandleHorse = btn.getAttribute('data-horse');
     state.histCandlePick = null;
+    if ($('histCandleReadout')) $('histCandleReadout').textContent = '';
     renderHistCandleControls(state.histCandles);
     drawHistCandles();
   };
@@ -2760,12 +3221,15 @@ function drawHistCandles() {
     if (meta) meta.textContent = (data && data.message_zh) || '';
     return;
   }
+  const spec = candlePoolSpec(data, state.histCandlePool || 'COMBINED');
   if (banner) {
-    const note = data.density_note_zh || '';
+    const notes = [];
+    if (data.density_note_zh) notes.push(data.density_note_zh);
+    if (spec && spec.missing_zh) notes.push(spec.missing_zh);
+    const note = notes.join(' ');
     banner.hidden = !note;
     banner.textContent = note;
   }
-  const spec = candlePoolSpec(data, state.histCandlePool || 'WIN');
   if (!spec) {
     if (meta) meta.textContent = '此彩池尚無燭圖';
     return;
@@ -3979,6 +4443,31 @@ function returnsTableHtml(data) {
   return html + '</tbody></table>';
 }
 
+function placeRateTableHtml(data) {
+  const pack = data.place_rates || {};
+  const metrics = pack.metrics || [];
+  const rows = pack.rows || [];
+  if (!metrics.length || !rows.length) return '';
+  const cell = (metric) => {
+    if (!metric || !metric.hit_sample) return '—';
+    return fmtRate(metric.hit_rate) + ' · ' + metric.hit_count + '/' + metric.hit_sample;
+  };
+  const line = (row, base) => {
+    let html = '<tr' + (base ? ' class="returns-baseline"' : '') + '><td>'
+      + (row.board_zh || row.board) + '</td>';
+    metrics.forEach((metric) => {
+      html += '<td class="mono">' + cell((row.metrics || {})[metric.id]) + '</td>';
+    });
+    return html + '</tr>';
+  };
+  let html = '<table><thead><tr><th>榜</th>';
+  metrics.forEach((metric) => { html += '<th>' + (metric.label_zh || metric.id) + '</th>'; });
+  html += '</tr></thead><tbody>';
+  rows.forEach((row) => { html += line(row, false); });
+  if (pack.baseline) html += line(pack.baseline, true);
+  return html + '</tbody></table>';
+}
+
 function incompleteHtml(data) {
   const rows = data.incomplete || [];
   if (!rows.length) return '';
@@ -4011,7 +4500,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
   if (!board || !board.frames || !board.frames.length) {
     tabs.innerHTML = '';
     meta.textContent = '';
-    box.innerHTML = '<p class="empty">需要 ≥2 幀快照才可建立檢查點</p>';
+    box.innerHTML = '<p class="empty">' + (state.histCheckpointEmpty || '需要 ≥2 幀快照才可建立檢查點') + '</p>';
     return;
   }
   tabs.innerHTML = board.frames.map((f) => {
@@ -4399,6 +4888,8 @@ function renderLiveOverview() {
       });
       html += '</div>';
     }
+    html += '<button type="button" class="live-overview-copy" data-copy-live-board="'
+      + board.id + '" data-label="複製" title="複製此策略的 API 地址">複製</button>';
     html += '</div>';
     rememberOverviewRanks(board.id, board.rows);
   });
@@ -4418,6 +4909,7 @@ function render(data) {
   state.allowLive = data.allow_live_refresh !== false && state.meetingActive;
   if (data.poller_running != null) state.pollerRunning = !!data.poller_running;
   paintLiveTune();
+  paintLiveRaceCard();
 
   if (state.meetingActive === false) {
     showBanner(data.message || '休市／非賽馬日 — 自動刷新已暫停。可到「歷史」查看過去賽馬日。', 'offday');
@@ -4525,14 +5017,14 @@ function renderHypotheticalReturns(data) {
   const fromEl = $('histReturnsFrom');
   const toEl = $('histReturnsTo');
   const available = data.available_dates || [];
-  if (fromEl && !fromEl.value && available.length) fromEl.value = available[0];
-  if (toEl && !toEl.value && available.length) toEl.value = available[available.length - 1];
-  if (fromEl) state.histReturnsFrom = fromEl.value || '';
-  if (toEl) state.histReturnsTo = toEl.value || '';
+  if (fromEl && !isoDateValue(fromEl.value) && available.length) setDateInput('histReturnsFrom', available[0]);
+  if (toEl && !isoDateValue(toEl.value) && available.length) setDateInput('histReturnsTo', available[available.length - 1]);
+  if (fromEl) state.histReturnsFrom = isoDateValue(fromEl.value);
+  if (toEl) state.histReturnsTo = isoDateValue(toEl.value);
   paintIsoDate('histReturnsFrom', 'histReturnsFromIso');
   paintIsoDate('histReturnsTo', 'histReturnsToIso');
-  const period = (data.date_from || state.histReturnsFrom || '—')
-    + ' 至 ' + (data.date_to || state.histReturnsTo || '—');
+  const period = (isoDateValue(data.date_from) || state.histReturnsFrom || '—')
+    + ' 至 ' + (isoDateValue(data.date_to) || state.histReturnsTo || '—');
   const bits = [
     '<span>期間 <strong>' + period + '</strong></span>',
     '<span>彩池 <strong>' + (data.pool_zh || data.pool || '—') + '</strong></span>',
@@ -4572,8 +5064,8 @@ async function loadHypotheticalReturns() {
   const fromEl = $('histReturnsFrom');
   const toEl = $('histReturnsTo');
   if (poolEl) state.histReturnsPool = poolEl.value || 'WIN';
-  if (fromEl) state.histReturnsFrom = fromEl.value || '';
-  if (toEl) state.histReturnsTo = toEl.value || '';
+  if (fromEl) state.histReturnsFrom = isoDateValue(fromEl.value);
+  if (toEl) state.histReturnsTo = isoDateValue(toEl.value);
   const seq = ++state.histReturnsSeq;
   const cpEl = $('histReturnsCheckpoint');
   if (cpEl) state.histReturnsCheckpoint = cpEl.value || '';
@@ -4607,12 +5099,17 @@ async function loadHistory() {
   if (!state.histDaysLoaded) $('histHint').textContent = '載入保留賽馬日…';
   try {
     const data = await (await fetch('/api/history')).json();
-    const days = data.days || [];
+    const workingDays = data.days || [];
+    const archivedDays = data.archived_days || [];
+    const days = workingDays.concat(archivedDays);
+    state.histDays = days;
     rememberRaceDays(days);
     state.histDaysLoaded = true;
     $('histHint').textContent = '保留約 ' + (data.keep_race_days || 15)
       + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length
-      + ' 日 · 更早的賽日可在模擬投注回報查看';
+      + ' 日'
+      + (archivedDays.length ? ' · 已壓縮 ' + archivedDays.length + ' 日可看陰陽燭和節點' : '')
+      + ' · 更早的模擬投注可在模擬投注回報查看';
     if (!days.length) {
       $('dayNav').innerHTML = '';
       $('histSceneNav').innerHTML = '';
@@ -4622,13 +5119,15 @@ async function loadHistory() {
       await loadHypotheticalReturns();
       return;
     }
-    if (state.histDateId == null || !(data.date_ids || []).includes(state.histDateId)) {
+    const selectableIds = days.map((d) => d.date_id);
+    if (state.histDateId == null || !selectableIds.includes(state.histDateId)) {
       state.histDateId = days[0].date_id;
     }
     $('dayNav').innerHTML = days.map((d) => {
       const active = d.date_id === state.histDateId ? ' active' : '';
       return '<button type="button" class="' + active.trim() + '" data-day="'
-        + d.date_id + '">日 ' + raceDayLabel(d.date_id) + ' · ' + d.scene_count + ' 場</button>';
+        + d.date_id + '">日 ' + raceDayLabel(d.date_id) + ' · ' + d.scene_count + ' 場'
+        + (d.archived ? ' · 已壓縮' : '') + '</button>';
     }).join('');
     revealActiveDay($('dayNav'));
     $('dayNav').onclick = (ev) => {
@@ -4646,7 +5145,7 @@ async function loadHistory() {
     const sceneNums = (day.scenes || []).map((s) => s.scene_num);
     if (!sceneNums.length) {
       $('histSceneNav').innerHTML = '';
-      $('histMeta').textContent = '此日無場次資料';
+      $('histMeta').textContent = day.archive_error || '此日無場次資料';
       return;
     }
     if (state.histScene == null || !sceneNums.includes(state.histScene)) {
@@ -4654,6 +5153,7 @@ async function loadHistory() {
     }
     renderSceneNav('histSceneNav', sceneNums, state.histScene, (n) => {
       state.histScene = n;
+      state.histFundReplayAt = null;
       state.histRankCurveHorses = null;
       state.histTimelineKey = null;
       state.histSceneSeq += 1;
@@ -4712,6 +5212,7 @@ async function loadHistScene() {
     const data = await res.json();
     if (!histLoadCurrent(seq, dateId, scene)) return;
     state.histCheckpoints = data.board || null;
+    state.histCheckpointEmpty = data.message_zh || data.message || '';
     if (state.histCheckpoints && state.histCheckpoints.frames && state.histCheckpoints.frames.length) {
       const labels = state.histCheckpoints.frames.map((f) => f.label);
       if (!state.histCpLabel || !labels.includes(state.histCpLabel)) {
@@ -4921,6 +5422,12 @@ function statsPicksApiUrl(board) {
     + '&scene=' + encodeURIComponent(scene);
 }
 
+function livePicksApiUrl(board) {
+  const scene = state.scene == null ? 1 : state.scene;
+  return location.origin + '/api/v1/live-picks?board=' + encodeURIComponent(board)
+    + '&scene=' + encodeURIComponent(scene);
+}
+
 function copyTextFallback(text) {
   const area = document.createElement('textarea');
   area.value = text;
@@ -4935,10 +5442,19 @@ function copyTextFallback(text) {
   return ok;
 }
 
+async function copyLivePicksApi(btn) {
+  const board = btn.getAttribute('data-copy-live-board');
+  if (!board) return;
+  await copyPicksApiUrl(btn, livePicksApiUrl(board));
+}
+
 async function copyStatsPicksApi(btn) {
   const board = btn.getAttribute('data-copy-board');
   if (!board) return;
-  const url = statsPicksApiUrl(board);
+  await copyPicksApiUrl(btn, statsPicksApiUrl(board));
+}
+
+async function copyPicksApiUrl(btn, url) {
   let ok = false;
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -5073,14 +5589,19 @@ function renderStatsReturns(data) {
   const board = $('statsReturnsBoard');
   const meta = $('statsReturnsMeta');
   const unsettledBox = $('statsReturnsUnsettled');
+  const placeBoard = $('statsPlaceRateBoard');
   if (!board) return;
   if (!data) {
     board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
+    if (placeBoard) placeBoard.innerHTML = '<p class="empty">尚無入圍率</p>';
     if (meta) meta.innerHTML = '';
     if (unsettledBox) unsettledBox.innerHTML = '';
     return;
   }
   if (data.hint_zh && $('statsReturnsHint')) $('statsReturnsHint').textContent = data.hint_zh;
+  if (data.place_rates && data.place_rates.hint_zh && $('statsPlaceRateHint')) {
+    $('statsPlaceRateHint').textContent = data.place_rates.hint_zh;
+  }
   rememberReturnsDates(data);
   if (meta) {
     meta.innerHTML = '<span>檢查點 <strong>' + (data.checkpoint_zh || '封盤（最後一幀）') + '</strong></span>'
@@ -5094,6 +5615,12 @@ function renderStatsReturns(data) {
     board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
   } else {
     board.innerHTML = '<div class="returns-scroll">' + returnsTableHtml(data) + '</div>';
+  }
+  if (placeBoard) {
+    const placeHtml = placeRateTableHtml(data);
+    placeBoard.innerHTML = placeHtml
+      ? '<div class="returns-scroll">' + placeHtml + '</div>'
+      : '<p class="empty">尚無入圍率</p>';
   }
   const unsettled = data.unsettled || [];
   if (!unsettledBox) return;
@@ -5134,6 +5661,9 @@ async function loadStatsReturns() {
   if ($('statsReturnsBoard')) {
     $('statsReturnsBoard').innerHTML = '<p class="empty">載入模擬投注回報…</p>';
   }
+  if ($('statsPlaceRateBoard')) {
+    $('statsPlaceRateBoard').innerHTML = '<p class="empty">載入入圍率…</p>';
+  }
   try {
     const res = await fetch(url);
     const data = await res.json();
@@ -5145,6 +5675,10 @@ async function loadStatsReturns() {
     if (!statsReturnsSelectionMatches(dateId, pool, checkpoint, seq)) return;
     if ($('statsReturnsBoard')) {
       $('statsReturnsBoard').innerHTML = '<p class="empty">模擬投注回報載入失敗：'
+        + (e.message || e) + '</p>';
+    }
+    if ($('statsPlaceRateBoard')) {
+      $('statsPlaceRateBoard').innerHTML = '<p class="empty">入圍率載入失敗：'
         + (e.message || e) + '</p>';
     }
   }
@@ -5401,6 +5935,145 @@ def picks_payload(
     }
 
 
+LIVE_PICK_BOARD_IDS = (
+    "consensus",
+    "interval",
+    "rank",
+    "shorten",
+    "gap",
+    "cum",
+    "burst",
+    "anomaly",
+)
+
+
+def _live_pick_horse_key(horse: Any) -> tuple[int, Any]:
+    text = str(horse)
+    if text.isdigit():
+        return (0, int(text))
+    return (1, text)
+
+
+def live_overview_pick_horses(
+    rows: list[Any] | None,
+    *,
+    positive_only: bool = False,
+    score_key: str = "score",
+    limit: int = 6,
+) -> list[int | str]:
+    """Horses shown on one live overview row, left to right."""
+    ranked: list[tuple[int, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict) or row.get("horse") is None:
+            continue
+        try:
+            rank_n = int(row.get("rank"))
+        except (TypeError, ValueError):
+            continue
+        if rank_n < 1 or rank_n > limit:
+            continue
+        if positive_only:
+            try:
+                score = float(row.get(score_key))
+            except (TypeError, ValueError):
+                score = 0.0
+            if score <= 0:
+                continue
+        ranked.append((rank_n, row.get("horse")))
+    ranked.sort(key=lambda item: (item[0], _live_pick_horse_key(item[1])))
+    horses: list[int | str] = []
+    for _, horse in ranked[:limit]:
+        text = str(horse)
+        horses.append(int(text) if text.isdigit() else horse)
+    return horses
+
+
+def _anomaly_overview_rows(live_board: list[Any] | None) -> list[dict[str, Any]]:
+    """Match the live overview: rank follows the live-board order, starting at 1."""
+    rows: list[dict[str, Any]] = []
+    for index, row in enumerate(live_board or [], start=1):
+        if not isinstance(row, dict):
+            continue
+        item = dict(row)
+        item["rank"] = index
+        rows.append(item)
+    return rows
+
+
+def live_picks_payload(
+    app: "AppState",
+    *,
+    scene: int,
+    board: str,
+) -> dict[str, Any]:
+    """Horses currently shown on one live overview row."""
+    if board not in LIVE_PICK_BOARD_IDS:
+        raise ValueError("unknown board")
+    resolved = request_date_id(app, None)
+    interval = _leaderboard_for(app, scene=scene, window=0.0)
+    horses: list[int | str]
+    if board == "consensus":
+        payload = consensus_payload(app, scene=scene, date_id=resolved)
+        horses = live_overview_pick_horses(payload.get("horses") or [])
+    elif board == "interval":
+        horses = live_overview_pick_horses(interval.get("leaderboard") or [])
+    elif board == "rank":
+        payload = rank_points_payload(app.store, scene=scene, date_id=resolved)
+        horses = live_overview_pick_horses(payload.get("leaderboard") or [])
+    elif board in {"shorten", "gap"}:
+        payload = index_boards_payload(app.store, scene=scene, date_id=resolved)
+        key = "shorten" if board == "shorten" else "gap_widen"
+        horses = live_overview_pick_horses(
+            ((payload.get(key) or {}).get("leaderboard") or []),
+            positive_only=True,
+        )
+    elif board == "cum":
+        checkpoint = app.checkpoint_payload(scene)
+        board_data = checkpoint.get("board") or {}
+        frames = board_data.get("frames") or []
+        chosen = None
+        if board_data.get("sealed"):
+            chosen = next((frame for frame in frames if frame.get("label") == "SEALED"), None)
+        latest = board_data.get("latest_label")
+        if chosen is None and latest:
+            chosen = next((frame for frame in frames if frame.get("label") == latest), None)
+        if chosen is None and frames:
+            chosen = frames[-1]
+        horses = live_overview_pick_horses((chosen or {}).get("cumulative_leaderboard") or [])
+    elif board == "burst":
+        payload = anomalies_payload(app.store, scene=scene, date_id=resolved)
+        rows = [
+            row
+            for row in (payload.get("count_board") or [])
+            if isinstance(row, dict) and float(row.get("event_count") or 0) > 0
+        ]
+        horses = live_overview_pick_horses(rows)
+    else:
+        payload = anomalies_payload(app.store, scene=scene, date_id=resolved)
+        horses = live_overview_pick_horses(
+            _anomaly_overview_rows(payload.get("live_board") or [])
+        )
+    date_id = interval.get("date_id")
+    if date_id is None:
+        snaps = app.store.load_scene(scene, date_id=resolved)
+        if snaps and snaps[-1].date_id is not None:
+            date_id = snaps[-1].date_id
+        else:
+            date_id = resolved
+    sealed = interval.get("race_state") in {"sealed", "finished"} or interval.get("lifecycle") in {
+        "SEALED",
+        "CLOSED",
+    }
+    return {
+        "api_version": API_VERSION,
+        "board": board,
+        "scene": scene,
+        "date_id": date_id,
+        "sealed": bool(sealed),
+        "horses": horses,
+    }
+
+
 def leaderboard_payload(
     store: JsonlSnapshotStore,
     *,
@@ -5554,6 +6227,64 @@ def money_list_payload(
     return payload
 
 
+def _scene_snaps(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+) -> tuple[list, int | None]:
+    snaps = store.load_scene(scene, date_id=date_id)
+    if date_id is None and snaps and snaps[-1].date_id is not None:
+        date_id = snaps[-1].date_id
+        snaps = [s for s in snaps if s.date_id == date_id]
+    return snaps, date_id
+
+
+def fund_board_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+    at: str | None = None,
+) -> dict[str, Any]:
+    """Display-only funds table. Does not write files or change official scores."""
+    snaps, date_id = _scene_snaps(store, scene=scene, date_id=date_id)
+    payload = build_fund_board(snaps, at=at)
+    payload["scene_num"] = scene
+    payload["date_id"] = date_id
+    if at:
+        payload["minutes"] = minute_snapshots(snaps)
+    from .horse_cards import attach_horse_cards
+
+    payload = attach_horse_cards(payload, store_path=store.path, scene=scene, date_id=date_id)
+    return attach_fund_display(
+        payload,
+        snaps,
+        store_path=str(store.path),
+        scene=scene,
+        date_id=date_id,
+        at=at,
+    )
+
+
+def fund_horse_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    horse: str,
+    date_id: int | None = None,
+    at: str | None = None,
+) -> dict[str, Any]:
+    """One horse's interval category scores and odds. Read only."""
+    snaps, date_id = _scene_snaps(store, scene=scene, date_id=date_id)
+    payload = build_fund_horse(snaps, horse, at=at)
+    payload["scene_num"] = scene
+    payload["date_id"] = date_id
+    from .horse_cards import attach_horse_cards
+
+    return attach_horse_cards(payload, store_path=store.path, scene=scene, date_id=date_id)
+
+
 def rank_points_payload(
     store: JsonlSnapshotStore,
     *,
@@ -5677,6 +6408,50 @@ def anomalies_payload(
     return payload
 
 
+def _venue_from_title(title: str | None) -> str | None:
+    text = str(title or "")
+    venue = None
+    for name in ("沙田", "跑馬地"):
+        if name in text:
+            venue = name
+            break
+    surface = "草地" if "草地" in text else ("全天候" if "全天候" in text else None)
+    if venue and surface:
+        return venue + " " + surface
+    return venue or surface
+
+
+def race_card_fields(
+    store_path: str,
+    *,
+    date_id: int | None,
+    scene: int,
+    snaps: list | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    """Post time and venue from stored helper title or snapshot post time."""
+    title = None
+    if date_id is not None:
+        meeting = ResultStore(default_form_dir(store_path)).load(int(date_id)) or {}
+        race = (meeting.get("races") or {}).get(str(int(scene))) or {}
+        title = race.get("title")
+    post = None
+    parsed = parse_helper_title(title) if title else None
+    if parsed is not None:
+        post = parsed.strftime("%H:%M")
+    elif snaps:
+        raw = (snaps[-1].raw_meta or {}).get("post_time")
+        if raw:
+            text = str(raw)
+            post = text[11:16] if len(text) >= 16 and text[10] == "T" else text
+    return {
+        "title": title,
+        "post_time": post,
+        "venue": _venue_from_title(title),
+        "status": status,
+    }
+
+
 def scenes_status_payload(state: "AppState") -> dict[str, Any]:
     """Per-scene lifecycle for scene-nav + auto-jump after seal."""
     date_id = live_meeting_date_id(state)
@@ -5728,6 +6503,13 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
                 "scene_status": snaps[-1].scene_status,
                 "date_id": date_id if date_id is not None else snaps[-1].date_id,
                 "minutes_to_post": state.poller.minutes_to_post(n),
+                "race_card": race_card_fields(
+                    str(state.store.path),
+                    date_id=date_id if date_id is not None else snaps[-1].date_id,
+                    scene=n,
+                    snaps=snaps,
+                    status="封盤" if sealed else None,
+                ),
             }
         )
 
@@ -6201,6 +6983,30 @@ class AppState:
         )
         for day in payload["days"]:
             day["race_date"] = self.race_date_for(day["date_id"])
+            for scene in day.get("scenes") or []:
+                snaps = self.store.load_scene(int(scene["scene_num"]), date_id=int(day["date_id"]))
+                scene["race_card"] = race_card_fields(
+                    str(self.store.path),
+                    date_id=int(day["date_id"]),
+                    scene=int(scene["scene_num"]),
+                    snaps=snaps,
+                    status="封盤" if scene.get("sealed") else None,
+                )
+        working_ids = {int(x) for x in payload.get("date_ids") or []}
+        checkpoint_keys = {
+            (int(did), int(scene))
+            for did, scene in self.checkpoints.list_scenes()
+            if did is not None
+        }
+        archived = archived_history_days(
+            self.store,
+            exclude_date_ids=working_ids,
+            checkpoint_index=checkpoint_keys,
+        )
+        for day in archived:
+            day["race_date"] = self.race_date_for(day["date_id"])
+        payload["archived_days"] = archived
+        payload["archived_date_ids"] = [day["date_id"] for day in archived]
         return payload
 
     def ops_payload(self, *, date_id: int | None = None) -> dict[str, Any]:
@@ -6292,6 +7098,8 @@ class AppState:
         self, scene: int, *, date_id: int | None = None
     ) -> dict[str, Any]:
         date_id = request_date_id(self, date_id)
+        if date_id is not None and not self.store.has_date(int(date_id)):
+            return self._archived_checkpoint_payload(scene, int(date_id))
         if date_id is not None and self.store.scene_is_sealed(scene, date_id):
             board = self.checkpoints.load(scene, date_id=date_id)
             if board is None or not board.sealed:
@@ -6325,6 +7133,39 @@ class AppState:
             "scene_num": scene,
             "date_id": board.date_id if date_id is None else date_id,
             "board": board.to_dict(),
+        }
+
+    def _archived_checkpoint_payload(self, scene: int, date_id: int) -> dict[str, Any]:
+        """History nodes for a day whose working snapshots were compressed."""
+        stored = self.checkpoints.load(scene, date_id=date_id)
+        snaps, source, error = history_scene_snapshots(self.store, scene, date_id)
+        if source == "archive" and len(snaps) >= 2:
+            board = self.checkpoints.upsert_from_snapshots(
+                snaps,
+                late_window_sec=self.late_window_sec,
+                top_n=0,
+                min_abs_delta_i=0.0,
+            )
+            if board is not None:
+                return {
+                    "scene_num": scene,
+                    "date_id": date_id,
+                    "board": board.to_dict(),
+                    "source": "archive",
+                }
+        if stored is not None and stored.frames:
+            return {
+                "scene_num": scene,
+                "date_id": date_id,
+                "board": stored.to_dict(),
+            }
+        message = error or "這個賽日沒有已壓縮快照，不能顯示這項資料。"
+        return {
+            "scene_num": scene,
+            "date_id": date_id,
+            "board": None,
+            "message": message,
+            "message_zh": message,
         }
 
     def replay_payload(
@@ -6623,6 +7464,18 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         return
                     self._json(200, picks_payload(state, scene=scene, board=board))
                     return
+                if path == "/api/v1/live-picks":
+                    board = (qs.get("board") or [""])[0]
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        return
+                    if board not in LIVE_PICK_BOARD_IDS:
+                        self._json(400, {"error": "invalid board", "api_version": API_VERSION})
+                        return
+                    self._json(200, live_picks_payload(state, scene=scene, board=board))
+                    return
                 if path == "/api/v1/replay":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -6718,6 +7571,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         state.candles,
                         scene=scene,
                         date_id=request_date_id(state, date_id),
+                        store=state.store,
                     ),
                 )
                 return
@@ -6792,6 +7646,41 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         scene_count=poller_count,
                         known_scenes=state.scenes,
                     ),
+                ))
+                return
+            if path == "/api/fund-board":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                at = (qs.get("at") or [None])[0]
+                self._json(200, fund_board_payload(
+                    state.store,
+                    scene=scene,
+                    date_id=request_date_id(state, date_id),
+                    at=str(at) if at else None,
+                ))
+                return
+            if path == "/api/fund-horse":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    horse = str((qs.get("horse") or [""])[0]).strip()
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                if not horse:
+                    self._json(400, {"error": "missing horse"})
+                    return
+                at = (qs.get("at") or [None])[0]
+                self._json(200, fund_horse_payload(
+                    state.store,
+                    scene=scene,
+                    horse=horse,
+                    date_id=request_date_id(state, date_id),
+                    at=str(at) if at else None,
                 ))
                 return
             if path == "/api/rank-points":

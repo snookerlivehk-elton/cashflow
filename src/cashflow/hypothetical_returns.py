@@ -42,7 +42,9 @@ from .hit_rate import (
     BASELINE_ZH,
     HIT_METRICS,
     INCOMPLETE_ZH,
+    PLACE_RATE_METRICS,
     add_hits,
+    add_place_rate,
     empty_hits,
     finalize_hits,
     incomplete_odds,
@@ -175,10 +177,19 @@ HINT_ZH = (
 )
 
 HIT_HINT_ZH = (
-    "命中率：獨贏看頭 2 名是否有馬勝出；位置看頭 3 名逐匹入位；連贏和位置Q 看頭 3 名組合是否中獎。"
+    "命中率：獨贏看頭 2 名是否有馬勝出；位置看頭 2 名逐匹入位；連贏和位置Q 看頭 3 名組合是否中獎。"
     "各指數名次按分數排列。市場熱門對照按當時獨贏賠率由熱到冷排列，同場對照是它在同一批場次的結果。"
     "含退出馬的注碼退回，不計入命中率。"
     "封盤獨贏賠率與官方最終賠率不符的場次標為資料不完整。"
+)
+
+PLACE_RATE_HINT_ZH = (
+    "入圍率沿用已存排名和已存賽果，不改模擬投注落注。"
+    "獨贏：頭 2 名是否有馬勝出。"
+    "位置：頭 2 名逐匹是否取得位置派彩，命中匹數除以檢查匹數。"
+    "連贏和位置Q：頭 3 名組合是否中獎。"
+    "頭 5 包 3 甲、頭 6 包 4 甲：推介名次是否包住官方名次的全部 3 甲或 4 甲。"
+    "市場熱門對照按當時獨贏賠率由熱到冷排列。"
 )
 
 
@@ -1049,6 +1060,8 @@ def parse_race_date(raw: Any) -> date | None:
     if not text:
         return None
     try:
+        if len(text) == 8 and text.isdigit():
+            return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
         return date.fromisoformat(text[:10])
     except ValueError:
         return None
@@ -1384,6 +1397,11 @@ class _HitTally:
         self.exclude = exclude_incomplete
         self.hits = {board["id"]: empty_hits() for board in self.defs}
         self.base_hits = empty_hits()
+        self.place_hits = {
+            board["id"]: {metric["id"]: empty_hits() for metric in PLACE_RATE_METRICS}
+            for board in self.defs
+        }
+        self.place_base = {metric["id"]: empty_hits() for metric in PLACE_RATE_METRICS}
         self.base = empty_bucket()
         self.incomplete: list[dict[str, Any]] = []
 
@@ -1412,9 +1430,14 @@ class _HitTally:
             )
             if settled is not None:
                 add_settle(self.base, settled)
+            for metric in PLACE_RATE_METRICS:
+                add_place_rate(self.place_base[metric["id"]], baseline, baseline, metric, race)
         for board in self.defs:
             row = (record.get("boards") or {}).get(board["id"]) or {}
-            add_hits(self.hits[board["id"]], list(row.get("ranked") or []), baseline, self.pool, race)
+            ranked = list(row.get("ranked") or [])
+            add_hits(self.hits[board["id"]], ranked, baseline, self.pool, race)
+            for metric in PLACE_RATE_METRICS:
+                add_place_rate(self.place_hits[board["id"]][metric["id"]], ranked, baseline, metric, race)
         return True
 
     def finish(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1437,12 +1460,37 @@ class _HitTally:
             "n_bets": base["n_bets"],
             **finalize_hits(self.base_hits),
         }
+        place_rows = []
+        for board in self.defs:
+            place_rows.append(
+                {
+                    "board": board["id"],
+                    "board_zh": board["label_zh"],
+                    "metrics": {
+                        metric["id"]: finalize_hits(self.place_hits[board["id"]][metric["id"]])
+                        for metric in PLACE_RATE_METRICS
+                    },
+                }
+            )
         return {
             "baseline": baseline,
             "hit_metric": dict(HIT_METRICS[self.pool]),
             "incomplete": self.incomplete,
             "n_incomplete": len(self.incomplete),
             "exclude_incomplete": self.exclude,
+            "place_rates": {
+                "metrics": [dict(metric) for metric in PLACE_RATE_METRICS],
+                "rows": place_rows,
+                "baseline": {
+                    "board": BASELINE_ID,
+                    "board_zh": BASELINE_ZH,
+                    "metrics": {
+                        metric["id"]: finalize_hits(self.place_base[metric["id"]])
+                        for metric in PLACE_RATE_METRICS
+                    },
+                },
+                "hint_zh": PLACE_RATE_HINT_ZH,
+            },
         }
 
 

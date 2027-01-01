@@ -20,7 +20,7 @@ from .hypothetical_returns import (
 )
 from .scoring_version import SCORING_VERSION
 
-METRICS = (("WIN", "獨贏頭2"), ("PLACE", "頭3逐匹入位"))
+METRICS = (("WIN", "獨贏頭2"), ("PLACE", "頭2逐匹入位"))
 
 
 def _read(path: Path) -> dict[str, Any] | None:
@@ -188,7 +188,7 @@ def format_evaluation(report: Mapping[str, Any]) -> str:
     lines = [f"評估樣本：{len(report['days'])} 個賽日、{report['races']} 場，計分版本 {report['scoring_version']}。"]
     if report["skipped"]:
         lines.append("略過：" + "、".join(f"{s['date_id']} 第 {s['scene_num']} 場（{s['reason_zh']}）" for s in report["skipped"]))
-    lines += ["", "| 類型 | 指數 | 樣本 | 獨贏頭2 | 較對照 | 頭3逐匹入位 | 較對照 | 與對照頭3重疊 | 四池回報 |",
+    lines += ["", "| 類型 | 指數 | 樣本 | 獨贏頭2 | 較對照 | 頭2逐匹入位 | 較對照 | 與對照頭3重疊 | 四池回報 |",
               "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for b in report["boards"]:
         w, p = b["WIN"], b["PLACE"]
@@ -197,8 +197,8 @@ def format_evaluation(report: Mapping[str, Any]) -> str:
             f"| {_pct(p['hit_rate'])} | {_diff(p['vs_baseline'])} | {_pct(b['market_overlap'])} | {_pct(b['return_rate'])} |"
         )
     for title, keys, field, name in (
-        ("各檢查點頭3逐匹入位", report["labels"], "by_checkpoint", label_zh),
-        ("各賽日頭3逐匹入位", [str(d["date_id"]) for d in report["days"]], "by_day", str),
+        ("各檢查點頭2逐匹入位", report["labels"], "by_checkpoint", label_zh),
+        ("各賽日頭2逐匹入位", [str(d["date_id"]) for d in report["days"]], "by_day", str),
     ):
         lines += ["", f"{title}：", "", "| 指數 | " + " | ".join(name(k) for k in keys) + " |",
                   "| --- |" + " ---: |" * len(keys)]

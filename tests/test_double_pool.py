@@ -129,12 +129,13 @@ def test_display_stays_out_of_official_scoring():
     assert SCORING_VERSION == 4
     assert "dbl" not in WEIGHTS and "DBL" not in WEIGHTS
     assert "孖寶上（估算）" not in PAGE_HTML
-    assert "<th>孖寶上</th>" in PAGE_HTML
+    assert "fund-dbl\">孖寶上" in PAGE_HTML
+    assert "未有每個節點組合賠率，不顯示、不估算" in PAGE_HTML
+    assert "孖寶先不加" in PAGE_HTML
     assert "金額單位：萬" in PAGE_HTML
     assert "pool-chart-bars" in PAGE_HTML
     assert "每匹馬一條彩池分布" in PAGE_HTML
-    assert "正式資金指數的獨贏側已含孖寶" in PAGE_HTML
-    assert "孖寶上、孖寶下分開展示" in PAGE_HTML
+    assert "正式綜合指數" in PAGE_HTML
     assert "孖T" not in PAGE_HTML
     assert "pool.DT" not in PAGE_HTML
     assert "這些估算不進入任何正式指數" not in HINT_ZH

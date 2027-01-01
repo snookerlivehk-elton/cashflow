@@ -155,6 +155,10 @@ def test_http_endpoints(tmp_path):
         assert "data-copy-board" in html
         assert "/api/v1/picks?board=" in html
         assert "statsPicksApiUrl" in html
+        assert "live-overview-copy" in html
+        assert "data-copy-live-board" in html
+        assert "/api/v1/live-picks?board=" in html
+        assert "livePicksApiUrl" in html
         assert "scene-live-glow" in html
         assert 'id="scene"' not in html  # no scene dropdown
         # Live is display-only; window/refresh/reload live under 運維 overrides
@@ -219,6 +223,10 @@ def test_http_endpoints(tmp_path):
         assert "/api/index-boards" in html
         assert "模擬投注回報" in html
         assert "假設投注" not in html
+        assert 'id="statsPlaceRateBoard"' in html
+        assert "function placeRateTableHtml(" in html
+        assert "頭 2 名逐匹是否取得位置派彩" in html
+        assert "頭 3 名逐匹入位" not in html
         assert "歷史累計名次指數" in html
         live_html_chk = html[html.find('id="view-live"') : html.find('id="view-history"')]
         hist_html_chk = html[html.find('id="view-history"') : html.find('id="view-ops"')]
@@ -228,6 +236,11 @@ def test_http_endpoints(tmp_path):
         assert "returns-scroll" in html
         assert "histReturnsFrom" in html
         assert "histReturnsTo" in html
+        assert 'type="date" id="histReturnsFrom"' in html
+        assert 'type="date" id="histReturnsTo"' in html
+        assert 'id="histReturnsFrom" inputmode="numeric"' not in html
+        assert 'id="histReturnsTo" inputmode="numeric"' not in html
+        assert "function isoDateValue(" in html
         assert "累計回報率" in html
         assert "histReturnsSeq" in html
         assert "seq !== state.histReturnsSeq" in html
@@ -434,7 +447,34 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' }" in PAGE_HTML
     assert "defaultTab: 'overview'" in PAGE_HTML
     assert "{ id: 'overview', title: '總覽' }" in PAGE_HTML
-    assert "{ id: 'money', title: '綜合資金列表' }" in PAGE_HTML
+    assert "{ id: 'money', title: '資金表（展示）' }" in PAGE_HTML
+    assert "/api/fund-board" in PAGE_HTML
+    assert "1萬＝0.1分" in PAGE_HTML
+    assert "fundSortHead('馬名', 'name', sort, 'horse-name')" in PAGE_HTML
+    assert "table.funds .horse-name { width: 12.5rem; min-width: 12.5rem;" in PAGE_HTML
+    assert "<th>檔位</th>" not in PAGE_HTML
+    assert "fundSortHead('熱錢', 'combined', sort)" in PAGE_HTML
+    assert "<th>熱錢</th><th>獨贏</th><th>位置</th>" in PAGE_HTML
+    assert "綜合分數" not in PAGE_HTML
+    assert "<th>綜合</th>" not in PAGE_HTML
+    assert "熱錢＝已有分類估算投注額加總" in PAGE_HTML
+    assert "綜合＝" not in PAGE_HTML
+    assert "fund-summary-row" in PAGE_HTML
+    assert "綜合指數前 6" in PAGE_HTML
+    assert "落飛指數" in PAGE_HTML
+    assert "width: 2.55rem; height: 2.55rem" in PAGE_HTML
+    assert "min-height: 3.35rem" in PAGE_HTML
+    assert "fundSortHead('馬名', 'name', sort, 'horse-name')" in PAGE_HTML
+    assert "熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算" in PAGE_HTML
+    assert "綜合指數" in PAGE_HTML
+    assert "展示，非正式綜合指數" not in PAGE_HTML
+    assert "fund-banner" not in PAGE_HTML
+    assert "孖寶上" in PAGE_HTML and "孖寶下" in PAGE_HTML
+    assert "合計突發次數" in PAGE_HTML
+    assert "綜合指數前 6" in PAGE_HTML
+    assert "落飛指數" in PAGE_HTML
+    assert "key: 'combined', dir: 'desc'" in PAGE_HTML
+    assert "data-fund-sort" in PAGE_HTML
     assert 'id="liveOverviewPanel" data-section-tab="overview"' in PAGE_HTML
     assert 'id="moneyListPanel" data-section-tab="money" hidden' in PAGE_HTML
     assert "function renderLiveOverview(" in PAGE_HTML
@@ -460,15 +500,26 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert 'id="intervalTopPanel" data-section-tab="interval" hidden' in PAGE_HTML
     assert ">更多<" in PAGE_HTML
     assert "data-more-item" in PAGE_HTML
+    assert "#liveSectionTabs, #histSectionTabs" in PAGE_HTML
+    assert "border-radius: 999px; background: #243140" in PAGE_HTML
+    assert "#liveSectionTabs button[data-more-item=\"1\"]" in PAGE_HTML
     assert "單馬彩池曲線" not in PAGE_HTML
     assert "horsePoolCurve" not in PAGE_HTML
     live_html = PAGE_HTML[PAGE_HTML.find('id="view-live"') : PAGE_HTML.find('id="view-history"')]
+    assert "flex-wrap: nowrap" in PAGE_HTML
+    assert 'id="liveRaceCard"' in live_html
+    assert 'id="livePoolFold"' in live_html
+    assert live_html.find('id="livePoolFold"') < live_html.find('id="livePoolStrip"')
+    assert "<details class=\"header-pool\" id=\"livePoolFold\">" in live_html
+    assert "open" not in live_html[live_html.find('id="livePoolFold"') - 40 : live_html.find('id="livePoolFold"') + 20]
     assert live_html.find('id="sceneNav"') < live_html.find('id="liveSectionTabs"')
     assert live_html.find('id="liveSectionTabs"') < live_html.find('id="liveOverviewPanel"')
     assert live_html.find('id="liveOverviewPanel"') < live_html.find('id="moneyListPanel"')
     overview_html = live_html[live_html.find('id="liveOverviewPanel"') : live_html.find('id="moneyListPanel"')]
     assert "<table" not in overview_html
     hist_html = PAGE_HTML[PAGE_HTML.find('id="view-history"') : PAGE_HTML.find('id="view-stats"')]
+    assert 'id="histRaceCard"' in hist_html
+    assert 'id="histPoolFold"' in hist_html
     assert hist_html.find('id="histHint"') < hist_html.find('id="histSectionTabs"')
     assert "封盤（最後一幀）" in hist_html
     assert "封盤（前1分鐘）" in hist_html
@@ -496,8 +547,8 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "查看最近已存賽日" in PAGE_HTML
     assert 'id="histMoneyListPanel"' in PAGE_HTML
     assert "金額由彩池和賠率估算，不是官方單馬投注額。" in PAGE_HTML
-    assert "連贏和位置Q 沒有真實組合賠率時只顯示彩池總額" in PAGE_HTML
-    assert "不補造每匹馬份額" in PAGE_HTML
+    assert "連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分" in PAGE_HTML
+    assert "不顯示每匹馬拆分" in PAGE_HTML
     hist_load = PAGE_HTML[
         PAGE_HTML.find("async function loadHistScene()") : PAGE_HTML.find("async function loadOps()")
     ]

@@ -1,7 +1,7 @@
 """Combined per-horse money list for the live page.
 
 Each row shows estimated WIN and PLACE money and, when combination odds are
-stored, the horse's 連贏 and 位置Q share. Inflow is measured over the latest
+stored, the horse's 連贏 and 位置Q half-share money. Inflow is measured over the latest
 burst time bucket and marked with the existing burst threshold. Reference
 only: no index reads this list.
 """
@@ -26,7 +26,7 @@ HINT_ZH = (
     "合計流入是全彩池流入，有組合賠率時包含連贏和位置Q。流入按最新一個突發時間格計算。"
     "流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。"
     "連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。"
-    "有組合賠率時，連贏和位置Q 占比是含該馬的組合占比合計，全場合計 200%；下方是占比變化和估算流入。"
+    "有組合賠率時，連贏和位置Q 顯示半份估算金額，全場合計等於該彩池總額；下方是半份估算流入。"
     "孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示，兩邊不要加總。"
     "正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次，避免把熱門馬的自然流入當成獨立訊號。"
 )
