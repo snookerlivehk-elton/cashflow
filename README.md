@@ -63,6 +63,8 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | `GET /api/results?scene=&date_id=` | Stored official finishing order for history boards (read only) |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q half-share money (reference only; freezes at 封盤) |
+| `GET /api/fund-board?scene=&date_id=&at=` | Display-only funds table: one horse per row, category scores at 1萬＝0.1分. Includes stored horse name, draw, jockey and trainer when present. Combined score sums available category estimated amounts, then converts at 1萬＝0.1分. 孖寶 is not added yet. `at` reads that minute's stored snapshot cumulative amounts. Does not change official indices |
+| `GET /api/fund-horse?scene=&horse=&date_id=&at=` | One horse's category scores, raw amounts, odds, name, draw, jockey and trainer. `at` lists minute snapshots. Read only |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
 | `GET /api/index-boards?scene=&date_id=` | 落飛 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
@@ -338,6 +340,7 @@ src/cashflow/
   rank_points.py       # time-bucket rank points (reference board)
   index_boards.py      # baseline 落飛指數 / 位置追趕指數 (reference boards)
   combo_inflow.py      # per-horse 連贏/位置Q money for scoring
+  fund_board.py        # display-only funds table scores
   leaderboard.py       # money-inflow ranking + text/JSON
   api.py               # /api/v1 envelope + API-key auth helpers
   web.py               # single-page UI + $PORT server + /api/v1
