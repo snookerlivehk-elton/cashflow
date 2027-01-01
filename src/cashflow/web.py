@@ -893,7 +893,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="liveAnomalyPanel" data-section-tab="anomaly" hidden>
       <h2>即時流入異常（參考）</h2>
-      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。顯示時間、獨贏側、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏側＋位置。這一段不再達標就會下榜。</p>
+      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。按該格合計金額由大至小排列，金額相同時再按馬號。顯示時間、獨贏側、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏側＋位置。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="consensusPanel" data-section-tab="consensus" hidden>
