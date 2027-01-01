@@ -455,21 +455,22 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-pools b { font-weight: 700; }
   .fund-wrap { overflow-x: auto; background: #fff; border-radius: 4px; }
   table.funds {
-    width: max-content; max-width: 100%; min-width: 0; border-collapse: collapse; table-layout: fixed;
+    width: max-content; max-width: none; min-width: 0; border-collapse: collapse; table-layout: fixed;
     color: #1b2430; font-size: 0.86rem; background: #fff;
   }
   table.funds th, table.funds td {
-    border: 1px solid #c5ced8; text-align: center; padding: 0.28rem 0.12rem;
-    width: 3.15rem; height: 2.35rem; box-sizing: border-box;
+    border: 1px solid #c5ced8; text-align: center; padding: 0.28rem 0.08rem;
+    width: 2.55rem; height: 2.35rem; box-sizing: border-box;
   }
   table.funds thead th {
     background: #1a3d7c; color: #fff; font-weight: 700; font-size: 0.72rem; line-height: 1.2;
     white-space: normal;
   }
-  table.funds .fund-horse { width: 4.3rem; }
-  table.funds .horse-name { width: 7.4rem; max-width: 9rem; }
-  table.funds .fund-odds { width: 4.7rem; }
-  table.funds .fund-dbl { width: 3.3rem; color: var(--muted); }
+  table.funds .fund-horse { width: 4.15rem; }
+  table.funds .horse-name { width: 12.5rem; min-width: 12.5rem; max-width: none; }
+  table.funds .fund-odds { width: 3.7rem; }
+  table.funds .score { width: 2.55rem; }
+  table.funds .fund-dbl { width: 2.7rem; color: var(--muted); }
   table.funds .fund-sort {
     background: none; border: 0; color: inherit; font: inherit; font-weight: 700;
     cursor: pointer; padding: 0; width: 100%;

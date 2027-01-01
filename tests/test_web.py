@@ -445,6 +445,7 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "/api/fund-board" in PAGE_HTML
     assert "1萬＝0.1分" in PAGE_HTML
     assert "fundSortHead('馬名', 'name', sort, 'horse-name')" in PAGE_HTML
+    assert "table.funds .horse-name { width: 12.5rem; min-width: 12.5rem;" in PAGE_HTML
     assert "<th>檔位</th>" not in PAGE_HTML
     assert "fundSortHead('熱錢', 'combined', sort)" in PAGE_HTML
     assert "<th>熱錢</th><th>獨贏</th><th>位置</th>" in PAGE_HTML
