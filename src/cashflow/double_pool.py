@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .attribution import implied_investments
+from .attribution import implied_investments, interval_holding_deltas
 from .models import OddsSnapshot
 from .seal import sealed_view
 
@@ -82,20 +82,19 @@ def _leg_cell(
     }
 
 
-def _inflow(
+def _leg_inflows(
     before_win: dict[str, float] | None,
     before_pool: float | None,
     after_win: dict[str, float],
     after_pool: float | None,
-    horse: str,
-) -> float | None:
+) -> dict[str, float] | None:
     if before_win is None or before_pool is None or after_pool is None:
         return None
-    before = split_by_win(before_win, before_pool).get(horse)
-    after = split_by_win(after_win, after_pool).get(horse)
-    if before is None or after is None:
+    before = split_by_win(before_win, before_pool)
+    after = split_by_win(after_win, after_pool)
+    if not before or not after:
         return None
-    return after - before
+    return interval_holding_deltas(before, after, after_pool - before_pool)
 
 
 def empty_double(*, last_race: bool = False, first_race: bool = False) -> dict[str, Any]:
@@ -163,14 +162,21 @@ def attach_double_display(
         prev_before = snapshot_at_or_before(prev_view, before.fetched_at)
     up_before_pool = None if last_race or before is None else pool_dbl(before)
     down_before_pool = pool_dbl(prev_before)
+    up_flows = (
+        _leg_inflows(before.win, up_before_pool, current.win, up_pool)
+        if before is not None
+        else None
+    )
+    down_flows = (
+        _leg_inflows(before.win, down_before_pool, current.win, down_pool)
+        if before is not None
+        else None
+    )
 
     for row in payload.get("rows") or []:
         horse = str(row.get("horse"))
-        up_inflow = None
-        down_inflow = None
-        if before is not None:
-            up_inflow = _inflow(before.win, up_before_pool, current.win, up_pool, horse)
-            down_inflow = _inflow(before.win, down_before_pool, current.win, down_pool, horse)
+        up_inflow = None if up_flows is None else up_flows.get(horse)
+        down_inflow = None if down_flows is None else down_flows.get(horse)
         row["dbl_up"] = _leg_cell(up_money.get(horse), up_inflow)
         row["dbl_down"] = _leg_cell(down_money.get(horse), down_inflow)
     return payload

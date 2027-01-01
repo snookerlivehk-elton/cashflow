@@ -8,6 +8,60 @@ from .seal import attribution_lifecycle
 
 DEFAULT_ODDS_LAG_MIN_DELTA_P = 50_000.0
 DEFAULT_MIN_ABS_DELTA_I = 1.0
+_DELTA_EPS = 1e-9
+
+
+def allocate_interval_from_floor(
+    raw_deltas: dict[str, float],
+    pool_delta: float,
+) -> dict[str, float]:
+    """Turn negative interval deltas into a non-negative split of the pool change.
+
+    ``raw_deltas`` are holding differences, not current holdings. Current
+    holdings stay non-negative; only the interval difference can be negative.
+
+    When every horse is already non-negative, the raw deltas are kept.
+    When any horse is negative and the pool did not shrink, the most negative
+    horse becomes the baseline 0. Each other horse is weighted by how far its
+    raw delta sits above that baseline, and those weights split ``pool_delta``.
+    Amounts are not lifted and then clawed back.
+
+    A shrinking pool cannot be written as non-negative horse amounts that still
+    sum to the pool change, so those frames keep the raw deltas.
+    """
+    if not raw_deltas:
+        return {}
+    if all(value >= -_DELTA_EPS for value in raw_deltas.values()):
+        return dict(raw_deltas)
+    if pool_delta < -_DELTA_EPS:
+        return dict(raw_deltas)
+
+    floor = min(raw_deltas.values())
+    weights = {horse: max(0.0, value - floor) for horse, value in raw_deltas.items()}
+    weight_sum = sum(weights.values())
+    if weight_sum <= _DELTA_EPS or abs(pool_delta) <= _DELTA_EPS:
+        return {horse: 0.0 for horse in raw_deltas}
+    return {
+        horse: pool_delta * (weight / weight_sum) for horse, weight in weights.items()
+    }
+
+
+def interval_holding_deltas(
+    before: dict[str, float],
+    after: dict[str, float],
+    pool_delta: float,
+) -> dict[str, float]:
+    """Holding difference between two frames, then the same floor allocation.
+
+    Holdings themselves are inputs only. The returned amounts are interval
+    deltas. Missing horses count as zero on that frame.
+    """
+    horses = set(before) | set(after)
+    raw = {
+        horse: float(after.get(horse, 0.0)) - float(before.get(horse, 0.0))
+        for horse in horses
+    }
+    return allocate_interval_from_floor(raw, pool_delta)
 
 
 def implied_shares(odds: dict[str, float]) -> dict[str, float]:
@@ -99,10 +153,12 @@ def attribute_pool_delta(
 
     inv1 = implied_investments({h: odds_t1[h] for h in common}, p1)
     inv2 = implied_investments({h: odds_t2[h] for h in common}, p2)
+    raw = {h: inv2[h] - inv1[h] for h in common}
+    allocated = allocate_interval_from_floor(raw, delta_p)
 
     horses: list[HorseDelta] = []
     for h in common:
-        d_i = inv2[h] - inv1[h]
+        d_i = allocated[h]
         share = (d_i / delta_p) if abs(delta_p) >= 1e-9 else None
         horses.append(
             HorseDelta(

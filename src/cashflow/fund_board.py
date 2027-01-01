@@ -23,7 +23,12 @@ from .anomalies import (
     nominal_gap_sec,
     scaled_threshold,
 )
-from .attribution import attribute_pla_delta, attribute_win_delta, implied_investments
+from .attribution import (
+    attribute_pla_delta,
+    attribute_win_delta,
+    implied_investments,
+    interval_holding_deltas,
+)
 from .checkpoints import build_checkpoint_board
 from .consensus import METHOD_LABELS, consensus_from_boards
 from .curves import DEFAULT_LATE_WINDOW_SEC
@@ -138,12 +143,13 @@ def _inflows(before: OddsSnapshot, after: OddsSnapshot) -> dict[str, dict[str, f
     qpl: dict[str, float] = {}
     if before.combo is not None and after.combo is not None:
         for key, pool in (("qin", "QIN"), ("qpl", "QPL")):
-            prev = (before.combo.money.get(pool) or {})
-            now = (after.combo.money.get(pool) or {})
-            horses = set(prev) | set(now)
+            prev = before.combo.money.get(pool) or {}
+            now = after.combo.money.get(pool) or {}
+            pool_delta = float(after.combo.pools.get(pool, 0.0)) - float(
+                before.combo.pools.get(pool, 0.0)
+            )
             dest = qin if key == "qin" else qpl
-            for horse in horses:
-                dest[str(horse)] = float(now.get(horse, 0.0)) - float(prev.get(horse, 0.0))
+            dest.update(interval_holding_deltas(prev, now, pool_delta))
     return {"win": win, "pla": pla, "qin": qin, "qpl": qpl}
 
 
