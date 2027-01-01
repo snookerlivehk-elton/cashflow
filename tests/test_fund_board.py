@@ -20,6 +20,7 @@ from cashflow.scoring_version import SCORING_VERSION
 from cashflow.store import JsonlSnapshotStore
 from cashflow.form_store import save_helper_form
 from cashflow.horse_cards import parse_rank_runners, save_rank_runners, default_runner_dir
+from cashflow.result_store import ResultStore, default_results_dir
 from cashflow.web import fund_board_payload, fund_horse_payload
 
 
@@ -51,6 +52,8 @@ def test_board_one_row_per_horse_without_combo_split():
     assert row["combined"]["score"] == money_to_score(row["combined"]["money"])
     assert row["combined"]["score_text"] == format_fund_score(row["combined"]["score"])
     assert "dbl" not in row
+    assert row["dbl_up"] is None and row["dbl_down"] is None
+    assert row["combined"]["money"] == row["win"]["money"] + row["pla"]["money"]
     assert "孖寶先不加" in (out.get("combined_rule_zh") or "")
     assert "熱錢" in (out.get("combined_rule_zh") or "")
     assert "綜合分數" not in (out.get("combined_rule_zh") or "")
@@ -191,3 +194,37 @@ def test_replay_minute_matches_live_cumulative_snapshot():
     assert detail["intervals"]
     assert detail["intervals"][-1]["fetched_at"] == replay["as_of"]
     assert detail["intervals"][-1]["win"]["money"] == live_rows["1"]["win"]["money"]
+
+
+def test_fund_board_payload_adds_display_fields_without_changing_scores(tmp_path):
+    snaps = seal_tail(_series())
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    store.extend(snaps)
+    before = build_fund_board(snaps)
+    ResultStore(default_results_dir(store.path)).save(571, {
+        "races": {"5": {"runners": [
+            {"horse": "1", "place_zh": "2"},
+            {"horse": "2", "place_zh": "1"},
+            {"horse": "3", "place_zh": "4"},
+        ]}}
+    })
+    out = fund_board_payload(store, scene=5, date_id=571)
+    assert out["index_summary"]["consensus_zh"] == "綜合指數前 6"
+    assert out["index_summary"]["shorten_zh"] == "落飛指數"
+    assert out["index_summary"]["has_results"] is True
+    assert "熱錢不加孖寶" in (out.get("dbl_rule_zh") or "")
+    before_rows = {row["horse"]: row for row in before["rows"]}
+    for row in out["rows"]:
+        assert row["dbl_up"] is None and row["dbl_down"] is None
+        assert isinstance(row["burst_count"], int)
+        assert row["combined"]["score"] == before_rows[row["horse"]]["combined"]["score"]
+        assert row["combined"]["money"] == (
+            row["win"]["money"] + row["pla"]["money"]
+            + ((row["qin"] or {}).get("money") or 0)
+            + ((row["qpl"] or {}).get("money") or 0)
+        )
+    places = {item["horse"]: item["finish_place"] for item in out["index_summary"]["consensus"]}
+    assert places.get("2") == 1
+    bare = fund_board_payload(store, scene=5, date_id=571)
+    # Results stay attached; scores stay the classified holdings.
+    assert bare["rows"][0]["combined"]["score"] == out["rows"][0]["combined"]["score"]

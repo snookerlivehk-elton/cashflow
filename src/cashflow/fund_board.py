@@ -5,7 +5,8 @@ Scores are estimated category holdings converted at 1萬 = 0.1分
 scoring_version are not used as inputs for ranking and are not changed.
 
 連贏 and 位置Q appear per horse only when that frame has stored combination
-odds. Missing combo odds leave those cells empty. 孖寶 is omitted.
+odds. Missing combo odds leave those cells empty. 孖寶上 and 孖寶下 stay empty
+until each node has combination odds. 熱錢 does not add 孖寶.
 """
 
 from __future__ import annotations
@@ -18,21 +19,28 @@ from .anomalies import (
     LATE_BUCKET_THRESHOLDS,
     MAX_SHORT_INTERVAL_SEC,
     bucket_interval,
+    build_anomaly_boards,
     nominal_gap_sec,
     scaled_threshold,
 )
 from .attribution import attribute_pla_delta, attribute_win_delta, implied_investments
+from .checkpoints import build_checkpoint_board
+from .consensus import consensus_from_boards
+from .curves import DEFAULT_LATE_WINDOW_SEC
 from .index_boards import (
     baseline_snapshot,
+    build_index_boards,
     gap_widen_scores,
     odds_above_one,
     shorten_ratios,
     shorten_scores,
 )
-from .leaderboard import DISCLAIMER, race_state_for
+from .leaderboard import DISCLAIMER, build_live_leaderboard, race_state_for
 from .models import OddsSnapshot, parse_fetched_at
 from .money_list import inflow_mark
+from .rank_points import build_interval_rank_points
 from .ranking import horse_sort_key
+from .result_store import ResultStore, default_results_dir
 from .sampling import BASELINE_PENDING_ZH, LATE_BUCKET_SEC, sample_grid
 from .seal import effective_lifecycle, sealed_view
 
@@ -48,7 +56,10 @@ HINT_ZH = (
     "連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分，這兩類也不加入熱錢。"
     "落飛標在獨贏賠率，位置追趕標在位置賠率。"
     "分類流入達到現行突發門檻標突發；展示上同時以綠色標異常，超過門檻 4 倍以棕色標非常異常。"
-    "分數較上一分鐘或上一區間上升畫向上箭頭。孖寶欄先不做。"
+    "分數較上一分鐘或上一區間上升畫向上箭頭。"
+    "孖寶上、孖寶下欄先留空，未有每個節點組合賠率前不顯示、不估算。"
+    "馬號旁的突是合計突發次數，0 次不顯示，不塗進分類分數格。"
+    "表上方列出綜合指數前 6 和落飛指數，不計入分類分數。"
     "回放以 1 分鐘快照顯示該刻已累計的投注額和分數，不重算區間。"
     "此表不進入正式綜合指數，也不改突發正式計分。"
 )
@@ -401,6 +412,9 @@ def build_fund_board(
             "qin": cells["qin"],
             "qpl": cells["qpl"],
             "combined": combined,
+            "dbl_up": None,
+            "dbl_down": None,
+            "burst_count": 0,
         })
     rows.sort(key=lambda row: horse_sort_key(row["horse"]))
 
@@ -527,3 +541,113 @@ def build_fund_horse(
             out["empty_reason"] = "沒有這匹馬"
             out["intervals"] = []
     return out
+
+
+def finish_place(place_zh: Any) -> int | None:
+    """Official finishing place. Non-numeric results are not a place."""
+    text = str(place_zh or "").strip()
+    if text.isdigit():
+        value = int(text)
+        return value if value > 0 else None
+    return None
+
+
+def _finish_places(store_path: str, date_id: int | None, scene: int) -> dict[str, int]:
+    if date_id is None:
+        return {}
+    meeting = ResultStore(default_results_dir(store_path)).load(int(date_id)) or {}
+    race = (meeting.get("races") or {}).get(str(int(scene))) or {}
+    runners = race.get("runners") or race.get("finish") or []
+    out: dict[str, int] = {}
+    for row in runners:
+        horse = str(row.get("horse") or "").strip()
+        place = finish_place(row.get("place_zh") or row.get("place"))
+        if horse and place is not None:
+            out[horse] = place
+    return out
+
+
+def _interval_rows(snaps: list[OddsSnapshot]) -> list[dict[str, Any]]:
+    board = build_live_leaderboard(snaps)
+    if board is None:
+        return []
+    return list(board.to_dict().get("leaderboard") or [])
+
+
+def _cumulative_rows(snaps: list[OddsSnapshot], *, at: str | None) -> list[dict[str, Any]]:
+    board = build_checkpoint_board(snaps, late_window_sec=DEFAULT_LATE_WINDOW_SEC)
+    if board is None or not board.frames:
+        return []
+    chosen = None
+    if at:
+        for frame in board.frames:
+            if frame.t <= at:
+                chosen = frame
+    elif board.sealed:
+        chosen = next((frame for frame in board.frames if frame.label == "SEALED"), None)
+    if chosen is None and board.latest_label:
+        chosen = next((frame for frame in board.frames if frame.label == board.latest_label), None)
+    if chosen is None:
+        chosen = board.frames[-1]
+    return [horse.to_dict() for horse in chosen.cumulative_leaderboard]
+
+
+def _pick_rows(horses: list[str], places: dict[str, int]) -> list[dict[str, Any]]:
+    return [
+        {"horse": str(horse), "finish_place": places.get(str(horse))}
+        for horse in horses
+    ]
+
+
+def attach_fund_display(
+    payload: dict[str, Any],
+    snapshots: list[OddsSnapshot],
+    *,
+    store_path: str,
+    scene: int,
+    date_id: int | None,
+    at: str | None = None,
+) -> dict[str, Any]:
+    """Attach read-only summary, burst counts and finish places. Does not rescore."""
+    scoped = snapshots_through(snapshots, at) if at else list(snapshots)
+    places = _finish_places(store_path, date_id, scene)
+    counts: dict[str, int] = {}
+    if scoped:
+        anomalies = build_anomaly_boards(scoped, date_id=date_id)
+        for row in anomalies.get("count_board") or []:
+            counts[str(row.get("horse"))] = int(row.get("event_count") or 0)
+    for row in payload.get("rows") or []:
+        horse = str(row.get("horse"))
+        row["burst_count"] = counts.get(horse, 0)
+        row["dbl_up"] = None
+        row["dbl_down"] = None
+        row["finish_place"] = places.get(horse)
+
+    consensus_horses: list[str] = []
+    shorten_horses: list[str] = []
+    if scoped:
+        indexes = build_index_boards(scoped)
+        points = build_interval_rank_points(scoped)
+        anomalies = build_anomaly_boards(scoped, date_id=date_id)
+        shorten_board = indexes.get("shorten") or {}
+        gap_board = indexes.get("gap") or indexes.get("gap_widen") or {}
+        consensus = consensus_from_boards(
+            interval_rows=_interval_rows(scoped),
+            rank_point_rows=points.get("leaderboard") or [],
+            shorten_rows=shorten_board.get("leaderboard") or [],
+            gap_rows=gap_board.get("leaderboard") or [],
+            cumulative_rows=_cumulative_rows(scoped, at=at or payload.get("as_of")),
+            sudden_rows=anomalies.get("count_board") or [],
+        )
+        consensus_horses = [str(row["horse"]) for row in consensus.get("horses") or []]
+        shorten_horses = [str(horse) for horse in (shorten_board.get("top6") or [])]
+
+    payload["index_summary"] = {
+        "consensus_zh": "綜合指數前 6",
+        "shorten_zh": "落飛指數",
+        "consensus": _pick_rows(consensus_horses, places),
+        "shorten": _pick_rows(shorten_horses, places),
+        "has_results": bool(places),
+    }
+    payload["dbl_rule_zh"] = "孖寶上、孖寶下未有每個節點組合賠率，不顯示、不估算。熱錢不加孖寶。"
+    return payload
