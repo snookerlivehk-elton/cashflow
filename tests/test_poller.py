@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -51,9 +53,19 @@ class FakeClient(J18Client):
         self.odds_calls = 0
         self.rank_calls = 0
         self.helper_calls = 0
+        self._lock = threading.Lock()
+        self.fail_timely = False
+        self.fail_rank_scenes: set[int] = set()
+        self.fail_odds_scenes: set[int] = set()
+        self.block_rank_scenes: dict[int, threading.Event] = {}
+        self.rank_started: dict[int, threading.Event] = {}
 
     def fetch_timely(self):
-        self.timely_calls += 1
+        with self._lock:
+            self.timely_calls += 1
+            fail = self.fail_timely
+        if fail:
+            raise RuntimeError("The read operation timed out")
         scene_status: dict | list
         scene_result: dict | list
         if self.idle_timely_lists:
@@ -75,12 +87,27 @@ class FakeClient(J18Client):
         return {"data": {"data": payload}}
 
     def fetch_rank(self, scene_num: int):
-        self.rank_calls += 1
+        started = self.rank_started.get(scene_num)
+        if started is not None:
+            started.set()
+        blocked = self.block_rank_scenes.get(scene_num)
+        if blocked is not None:
+            blocked.wait(timeout=5)
+        with self._lock:
+            self.rank_calls += 1
+            fail = scene_num in self.fail_rank_scenes
+        if fail:
+            raise RuntimeError("The read operation timed out")
         return self.rank
 
     def fetch_odds(self, scene_num: int):
-        self.odds_calls += 1
-        if self.empty_odds:
+        with self._lock:
+            self.odds_calls += 1
+            fail = scene_num in self.fail_odds_scenes
+            empty_odds = self.empty_odds
+        if fail:
+            raise RuntimeError("HTTP 502")
+        if empty_odds:
             empty = json.loads(json.dumps(EMPTY_ODDS))
             empty["data"]["date_id"] = self.date_id
             empty["data"]["scene_num"] = scene_num
@@ -94,7 +121,8 @@ class FakeClient(J18Client):
         return odds
 
     def fetch_helper(self, *, all_races: bool = True):
-        self.helper_calls += 1
+        with self._lock:
+            self.helper_calls += 1
         return self.helper
 
 
@@ -417,3 +445,139 @@ def test_far_scenes_are_not_polled_every_two_seconds(tmp_path, fixtures_dir):
     # Scene 2 is not due on the 5-minute far cadence.
     assert 2 not in {s.scene_num for s in written2}
     assert poller.next_sleep_seconds() == 300.0
+
+
+def test_rank_failure_does_not_write_snapshot_and_retries_soon(tmp_path, fixtures_dir):
+    store = JsonlSnapshotStore(tmp_path / "out.jsonl")
+    client = FakeClient(fixtures_dir)
+    clock = _Clock(1000.0)
+    poller = Poller(
+        client,
+        store,
+        PollerConfig(scenes=[1], global_min_interval=2.0),
+        sleep_fn=lambda _s: None,
+        clock=clock,
+        wall_clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=HKT),
+    )
+    written = poller.poll_once()
+    assert len(written) == 1
+    last_poll = poller.runtime[1].last_poll_at
+    life = poller.runtime[1].lifecycle
+
+    client.fail_rank_scenes = {1}
+    clock.t += 300.0
+    failed = poller.poll_once()
+    assert failed == []
+    assert store.count() == 1
+    assert poller.runtime[1].last_poll_at == last_poll
+    assert poller.runtime[1].lifecycle == life
+    assert poller.runtime[1].lifecycle != "SKIP"
+    assert poller.next_sleep_seconds() == 2.0
+
+    # Same instant is still inside the 2 s floor.
+    rank_after_fail = client.rank_calls
+    assert poller.poll_once() == []
+    assert client.rank_calls == rank_after_fail
+
+    client.fail_rank_scenes = set()
+    clock.t += 2.0
+    retried = poller.poll_once()
+    assert len(retried) == 1
+    assert store.count() == 2
+    # Successful far cadence stays 5 minutes; retry did not densify the table.
+    assert poller.next_sleep_seconds() == 300.0
+
+
+def test_odds_failure_does_not_write_fake_snapshot(tmp_path, fixtures_dir):
+    store = JsonlSnapshotStore(tmp_path / "out.jsonl")
+    client = FakeClient(fixtures_dir)
+    clock = _Clock(1000.0)
+    poller = Poller(
+        client,
+        store,
+        PollerConfig(scenes=[1], global_min_interval=2.0),
+        sleep_fn=lambda _s: None,
+        clock=clock,
+        wall_clock=lambda: datetime(2026, 12, 16, 18, 20, tzinfo=HKT),
+    )
+    assert len(poller.poll_once()) == 1
+    last_poll = poller.runtime[1].last_poll_at
+    assert poller.next_sleep_seconds() == 15.0
+
+    client.fail_odds_scenes = {1}
+    clock.t += 15.0
+    assert poller.poll_once() == []
+    assert store.count() == 1
+    assert poller.runtime[1].last_poll_at == last_poll
+    assert poller.next_sleep_seconds() == 2.0
+
+    client.fail_odds_scenes = set()
+    clock.t += 2.0
+    written = poller.poll_once()
+    assert len(written) == 1
+    assert store.count() == 2
+    assert poller.next_sleep_seconds() == 15.0
+
+
+def test_timely_failure_retries_soon_without_snapshots(tmp_path, fixtures_dir):
+    store = JsonlSnapshotStore(tmp_path / "out.jsonl")
+    client = FakeClient(fixtures_dir)
+    clock = _Clock(1000.0)
+    poller = Poller(
+        client,
+        store,
+        PollerConfig(scenes=[1, 2], global_min_interval=2.0),
+        sleep_fn=lambda _s: None,
+        clock=clock,
+        wall_clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=HKT),
+    )
+    client.fail_timely = True
+    assert poller.poll_once() == []
+    assert store.count() == 0
+    assert client.rank_calls == 0
+    assert poller.next_sleep_seconds() == 2.0
+
+    client.fail_timely = False
+    clock.t += 2.0
+    written = poller.poll_once()
+    assert {s.scene_num for s in written} == {1, 2}
+    assert poller.next_sleep_seconds() == 300.0
+
+
+def test_one_scene_rank_timeout_does_not_block_other_scenes(tmp_path, fixtures_dir):
+    store = JsonlSnapshotStore(tmp_path / "out.jsonl")
+    client = FakeClient(fixtures_dir)
+    hold = threading.Event()
+    started = threading.Event()
+    client.block_rank_scenes = {1: hold}
+    client.rank_started = {1: started}
+    poller = Poller(
+        client,
+        store,
+        PollerConfig(scenes=[1, 2], global_min_interval=0.0),
+        sleep_fn=lambda _s: None,
+        clock=lambda: 1000.0,
+        wall_clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=HKT),
+    )
+    result: list = []
+
+    def run() -> None:
+        result.extend(poller.poll_once())
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert started.wait(timeout=2)
+    deadline = time.time() + 2
+    scene2_written = False
+    while time.time() < deadline:
+        if any(s.scene_num == 2 for s in store.load_scene(2)):
+            scene2_written = True
+            break
+        time.sleep(0.01)
+    assert scene2_written
+    assert store.load_scene(1) == []
+    hold.set()
+    worker.join(timeout=2)
+    assert not worker.is_alive()
+    assert {s.scene_num for s in result} == {1, 2}
+    assert store.count() == 2

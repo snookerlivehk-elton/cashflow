@@ -7381,7 +7381,9 @@ class AppState:
                         date_id=self.poller.date_id,
                     )
                     self.ops.mark_poll(ok=False)
-                # Honor minutes-to-post / off-meeting sleep from poller
+                    self.poller._mark_retry()
+                # Honor minutes-to-post / off-meeting sleep from poller.
+                # After a failed request this is the snapshot floor, not cadence.
                 self._stop.wait(self.poller.next_sleep_seconds())
             self.poller_running = False
             log.info("background poller stopped")
