@@ -444,6 +444,7 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "{ id: 'money', title: '資金表（展示）' }" in PAGE_HTML
     assert "/api/fund-board" in PAGE_HTML
     assert "1萬＝0.1分" in PAGE_HTML
+    assert "<th>馬名</th><th>檔位</th>" in PAGE_HTML
     assert 'id="liveOverviewPanel" data-section-tab="overview"' in PAGE_HTML
     assert 'id="moneyListPanel" data-section-tab="money" hidden' in PAGE_HTML
     assert "function renderLiveOverview(" in PAGE_HTML

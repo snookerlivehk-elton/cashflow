@@ -18,6 +18,8 @@ from cashflow.fund_board import (
 )
 from cashflow.scoring_version import SCORING_VERSION
 from cashflow.store import JsonlSnapshotStore
+from cashflow.form_store import save_helper_form
+from cashflow.horse_cards import parse_rank_runners, save_rank_runners, default_runner_dir
 from cashflow.web import fund_board_payload, fund_horse_payload
 
 
@@ -46,6 +48,10 @@ def test_board_one_row_per_horse_without_combo_split():
     row = out["rows"][0]
     assert row["win"]["score"] == money_to_score(row["win"]["money"])
     assert row["combined"]["money"] == row["win"]["money"] + row["pla"]["money"]
+    assert row["combined"]["score"] == money_to_score(row["combined"]["money"])
+    assert row["combined"]["score_text"] == format_fund_score(row["combined"]["score"])
+    assert "dbl" not in row
+    assert "孖寶先不加" in (out.get("combined_rule_zh") or "")
     assert "DBL" not in out["pools"]
     assert SCORING_VERSION == 4
 
@@ -70,6 +76,10 @@ def test_combo_split_only_when_stored(tmp_path):
     row = next(item for item in out["rows"] if item["horse"] == "1")
     assert row["qin"] is not None and row["qpl"] is not None
     assert row["qin"]["money"] > 0
+    assert row["combined"]["money"] == (
+        row["win"]["money"] + row["pla"]["money"] + row["qin"]["money"] + row["qpl"]["money"]
+    )
+    assert row["combined"]["score_text"] == format_fund_score(money_to_score(row["combined"]["money"]))
     detail = fund_horse_payload(store, scene=5, horse="1", date_id=571)
     assert detail["intervals"]
     last = detail["intervals"][-1]
@@ -99,6 +109,53 @@ def test_fly_and_chase_use_existing_boards():
     by_horse = {row["horse"]: row for row in out["rows"]}
     assert by_horse["2"]["fly"] is True
     assert by_horse["1"]["chase"] is True
+
+
+def test_rank_runners_keep_draw_and_skip_blank():
+    parsed = parse_rank_runners({
+        "data": {
+            "horse_list": {
+                "normal": [
+                    {"num": 1, "name_ch": "甲", "barDraw": "9", "jockey_name_full": "乙", "trainer_name_full": "丙"},
+                    {"num": 2, "name_ch": "丁", "barDraw": "", "jockey_name": "戊"},
+                ],
+                "alternate": [{"num": 1, "name_ch": "後備", "barDraw": "1"}],
+            }
+        }
+    })
+    assert parsed["1"]["draw"] == "9"
+    assert "draw" not in parsed["2"]
+    assert "1" in parsed and parsed["1"]["name"] == "甲"
+
+
+def test_fund_board_attaches_stored_horse_cards(tmp_path):
+    snaps = _series()
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    store.extend(snaps)
+    helper = {"data": {"5": {"title": "2026年12月16日 20:00 沙田 第一場 1200米", "horse": [
+        {"num": "1", "name": "甲馬", "jockey": "乙騎", "trainer": "丙練"},
+    ]}}}
+    assert save_helper_form(tmp_path / "form", 571, helper, "2026-12-16")
+    save_rank_runners(default_runner_dir(store.path), 571, 5, {
+        "horse_list": {"normal": [
+            {"num": 1, "name_ch": "不應覆蓋", "barDraw": "4", "jockey_name_full": "其他", "trainer_name_full": "其他"},
+            {"num": 2, "name_ch": "丁馬", "barDraw": "7"},
+        ]}
+    })
+    out = fund_board_payload(store, scene=5, date_id=571)
+    by_horse = {row["horse"]: row for row in out["rows"]}
+    assert by_horse["1"]["name"] == "甲馬"
+    assert by_horse["1"]["draw"] == "4"
+    assert by_horse["1"]["jockey"] == "乙騎"
+    assert by_horse["1"]["trainer"] == "丙練"
+    assert by_horse["2"]["name"] == "丁馬"
+    assert by_horse["2"]["draw"] == "7"
+    assert by_horse["2"]["jockey"] is None
+    assert by_horse["3"]["name"] is None
+    assert by_horse["3"]["draw"] is None
+    detail = fund_horse_payload(store, scene=5, horse="1", date_id=571)
+    assert detail["name"] == "甲馬" and detail["draw"] == "4"
+    assert detail["jockey"] == "乙騎" and detail["trainer"] == "丙練"
 
 
 def test_replay_minute_matches_live_cumulative_snapshot():
