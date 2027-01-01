@@ -84,7 +84,9 @@ from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .poller import Poller, PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .combo_store import ComboStore, default_combo_dir
-from .fund_board import build_fund_board, build_fund_horse, minute_snapshots
+from .form_store import default_form_dir
+from .fund_board import attach_fund_display, build_fund_board, build_fund_horse, minute_snapshots
+from .parse import parse_helper_title
 from .money_list import build_money_list
 from .finalize import (
     FINALIZE_INTERVAL_SEC,
@@ -152,14 +154,28 @@ PAGE_HTML = """<!DOCTYPE html>
   .banner.offday { border-color: var(--focus); color: var(--text); background: #152033; }
   .banner.info { color: var(--text); }
   .scene-nav {
-    display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.85rem;
+    display: flex; flex-wrap: nowrap; gap: 0.4rem; margin-bottom: 0.65rem;
+    overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0.1rem 0 0.35rem;
   }
   .scene-nav button {
-    font: inherit; min-width: 2.6rem; padding: 0.4rem 0.55rem;
-    border-radius: 6px; border: 1px solid var(--line);
+    font: inherit; flex: 0 0 auto; min-width: 3.15rem; padding: 0.42rem 0.55rem 0.38rem;
+    border-radius: 8px; border: 1px solid var(--line); border-top: 4px solid #3d9a6a;
     background: var(--panel); color: var(--text); cursor: pointer;
-    font-weight: 600; font-size: 0.85rem;
+    font-weight: 700; font-size: 0.95rem;
   }
+  .race-card {
+    display: flex; flex-wrap: wrap; gap: 0.35rem 0.85rem; align-items: center;
+    margin: 0 0 0.55rem; font-size: 0.86rem; color: var(--text);
+  }
+  .race-card strong { font-weight: 700; }
+  .header-pool {
+    margin: 0 0 0.65rem; border: 1px solid var(--line); border-radius: 6px;
+    background: #121b24; padding: 0.15rem 0.55rem 0.2rem;
+  }
+  .header-pool summary {
+    cursor: pointer; color: var(--muted); font-size: 0.78rem; padding: 0.28rem 0;
+  }
+  .header-pool[open] { padding-bottom: 0.45rem; }
   .scene-nav button .tag {
     display: block; font-size: 0.65rem; font-weight: 500; color: var(--muted);
     margin-top: 0.1rem;
@@ -449,11 +465,6 @@ PAGE_HTML = """<!DOCTYPE html>
     .money-list td.ml-total .ml-main, .money-list td.ml-total .ml-sub { display: inline; }
     .money-list td.ml-cell::before { content: attr(data-label); display: block; font-size: 0.66rem; color: var(--muted); }
   }
-  .fund-banner {
-    background: #fff4d6; border: 1px solid #e0b44a; color: #7a4b00;
-    font-size: 0.95rem; font-weight: 700; text-align: center;
-    padding: 0.45rem 0.7rem; margin: 0 0 0.7rem; border-radius: 4px;
-  }
   .fund-pools {
     display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center;
     background: #f8fafc; color: #1b2430; border: 1px solid #c9d2dc;
@@ -462,17 +473,64 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-pools b { font-weight: 700; }
   .fund-wrap { overflow-x: auto; background: #fff; border-radius: 4px; }
   table.funds {
-    width: 100%; min-width: 920px; border-collapse: collapse; table-layout: fixed;
+    width: max-content; max-width: none; min-width: 0; border-collapse: collapse; table-layout: fixed;
     color: #1b2430; font-size: 0.86rem; background: #fff;
   }
   table.funds th, table.funds td {
-    border: 1px solid #c5ced8; text-align: center; padding: 0.4rem 0.2rem; height: 2.1rem;
+    border: 1px solid #c5ced8; text-align: center; padding: 0.28rem 0.08rem;
+    width: 2.55rem; height: 2.35rem; box-sizing: border-box;
   }
   table.funds thead th {
-    background: #1a3d7c; color: #fff; font-weight: 700; font-size: 0.78rem; line-height: 1.25;
+    background: #1a3d7c; color: #fff; font-weight: 700; font-size: 0.72rem; line-height: 1.2;
+    white-space: normal;
+  }
+  table.funds .fund-horse { width: 4.15rem; }
+  table.funds .horse-name { width: 12.5rem; min-width: 12.5rem; max-width: none; }
+  table.funds .fund-odds { width: 3.7rem; }
+  table.funds .score { width: 2.55rem; }
+  table.funds .fund-dbl { width: 2.7rem; color: var(--muted); }
+  table.funds .fund-sort {
+    background: none; border: 0; color: inherit; font: inherit; font-weight: 700;
+    cursor: pointer; padding: 0; width: 100%;
+  }
+  table.funds .fund-burst {
+    display: inline-block; margin-left: 0.2rem; font-size: 0.68rem; font-weight: 800; color: #9b0f1a;
+  }
+  .fund-summary {
+    display: flex; flex-direction: column; gap: 0.45rem;
+    margin: 0 0 0.65rem; font-size: 0.9rem; color: #1b2430;
+  }
+  .fund-summary-row {
+    display: flex; flex-wrap: wrap; gap: 0.45rem 0.7rem; align-items: center;
+    min-height: 3.35rem; padding: 0.42rem 0.7rem;
+    background: #fff6d8; border-radius: 10px;
+  }
+  .fund-summary b { font-weight: 700; color: #1b2430; }
+  .fund-picks { display: inline-flex; flex-wrap: wrap; gap: 0.42rem; align-items: center; }
+  .fund-pick {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 2.55rem; height: 2.55rem; min-width: 2.55rem; padding: 0;
+    border-radius: 50%; border: 1.5px solid #d4a017;
+    background: #fff; color: #1d4f91;
+    font-weight: 800; font-size: 1.05rem; line-height: 1;
+  }
+  .fund-pick.ringed { border-color: #d4a017; background: #fff; color: #1d4f91; }
+  .fund-pick.p1 { background: #d32f2f; border-color: #d32f2f; color: #fff; }
+  .fund-pick.p2 { background: #2e9a3a; border-color: #2e9a3a; color: #fff; }
+  .fund-pick.p3 { background: #1e6fd9; border-color: #1e6fd9; color: #fff; }
+  .fund-pick.p4 { background: #ef8a1f; border-color: #ef8a1f; color: #fff; }
+  .fund-pick .mark {
+    position: absolute; top: -0.28rem; left: -0.22rem;
+    min-width: 1.02rem; height: 1.02rem; padding: 0 0.12rem;
+    border-radius: 999px; background: #1c1c1c; color: #f0c14a;
+    font-size: 0.62rem; line-height: 1; font-weight: 800;
+    display: inline-flex; align-items: center; justify-content: center;
   }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
-  table.funds .horse-name { text-align: left; padding-left: 6px; color: #1548a0; font-weight: 700; }
+  table.funds thead .horse-name,
+  table.funds thead .horse-name .fund-sort { color: #fff; text-align: center; }
+  table.funds tbody .horse-name { text-align: left; padding-left: 6px; color: #1548a0; font-weight: 700; }
+  table.funds thead .fund-dbl { color: #fff; }
   table.funds .horse-link {
     background: none; border: 0; color: #1548a0; font: inherit; font-weight: 700;
     cursor: pointer; padding: 0;
@@ -505,8 +563,8 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-detail th, .fund-detail td { border-bottom: 1px solid var(--line); padding: 0.3rem 0.35rem; text-align: right; }
   .fund-detail th:first-child, .fund-detail td:first-child { text-align: left; }
   @media (max-width: 640px) {
-    table.funds { min-width: 860px; font-size: 0.78rem; }
-    table.funds th, table.funds td { padding: 0.32rem 0.12rem; }
+    table.funds { font-size: 0.78rem; }
+    table.funds th, table.funds td { padding: 0.24rem 0.08rem; }
   }
   .pool-strip {
     display: flex; flex-wrap: wrap; gap: 0.45rem 0.9rem; margin: 0.35rem 0 0.7rem;
@@ -746,6 +804,27 @@ PAGE_HTML = """<!DOCTYPE html>
     display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;
     margin: 0 0 0.85rem;
   }
+  #liveSectionTabs, #histSectionTabs {
+    display: flex; flex-wrap: nowrap; align-items: stretch; gap: 0;
+    overflow-x: auto; -webkit-overflow-scrolling: touch;
+    width: fit-content; max-width: 100%;
+    margin: 0 0 0.85rem; padding: 0.18rem;
+    border-radius: 999px; background: #243140;
+  }
+  #liveSectionTabs button, #histSectionTabs button {
+    flex: 0 0 auto; border: 0; border-radius: 999px;
+    background: transparent; color: #c5d0dc;
+    padding: 0.38rem 0.78rem; white-space: nowrap;
+  }
+  #liveSectionTabs button.active, #histSectionTabs button.active {
+    background: #15202b; color: #fff; border-color: transparent;
+  }
+  #liveSectionTabs .section-more,
+  #liveSectionTabs .section-more-menu,
+  #histSectionTabs .section-more,
+  #histSectionTabs .section-more-menu { display: none !important; }
+  #liveSectionTabs button[data-more-item="1"],
+  #histSectionTabs button[data-more-item="1"] { display: inline-flex; }
   .section-tabs button {
     font: inherit; border-radius: 6px; border: 1px solid var(--line);
     background: var(--panel); color: var(--muted); padding: 0.38rem 0.7rem;
@@ -869,9 +948,13 @@ PAGE_HTML = """<!DOCTYPE html>
   <section class="view" id="view-live">
     <div id="banner" class="banner"></div>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
-    <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
-    <div class="pool-strip" id="livePoolStrip" aria-label="彩池總額"></div>
-    <div class="meta" id="meta"></div>
+    <div class="race-card" id="liveRaceCard" aria-label="本場資料"></div>
+    <details class="header-pool" id="livePoolFold">
+      <summary>彩池與區間數字</summary>
+      <div class="meta" id="liveTune" aria-label="視窗與刷新狀態"></div>
+      <div class="pool-strip" id="livePoolStrip" aria-label="彩池總額"></div>
+      <div class="meta" id="meta"></div>
+    </details>
     <div class="flags" id="flags"></div>
     <nav class="section-tabs" id="liveSectionTabs" aria-label="臨場分頁"></nav>
     <section class="panel" id="liveOverviewPanel" data-section-tab="overview">
@@ -887,7 +970,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
-      <p class="hint help">顯示每匹馬一行的<strong>資金表</strong>，包括馬名和檔位，只作展示，不進入正式綜合指數，也不改突發正式計分。時間窗是目前累計投注額，直至<strong>封盤</strong>；已跑完場次可用 1 分鐘快照回放，只顯示該分鐘已累計的投注額和分數，不重算區間。規則：分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。綜合分數是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。連贏和位置Q 沒有組合賠率時這兩類不加，也不顯示每匹馬拆分。落飛標在獨贏賠率，位置追趕標在位置賠率。分類流入達到現行突發門檻時標異常，超過門檻 4 倍標非常異常。點馬號可看該馬分類分數和賠率。沒有資料就留空。</p>
+      <p class="hint help">顯示每匹馬一行的<strong>資金表</strong>，包括馬名，只作展示，不進入正式綜合指數，也不改突發正式計分。時間窗是目前累計投注額，直至<strong>封盤</strong>；已跑完場次可用 1 分鐘快照回放，只顯示該分鐘已累計的投注額和分數，不重算區間。規則：分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。孖寶上、孖寶下欄留空，未有每個節點組合賠率前不顯示、不估算。連贏和位置Q 沒有組合賠率時這兩類不加，也不顯示每匹馬拆分。落飛標在獨贏賠率，位置追趕標在位置賠率。分類流入達到現行突發門檻時標異常，超過門檻 4 倍標非常異常。馬號旁的突是合計突發次數，0 次不顯示。表上方列出綜合指數前 6 和落飛指數，不計入分類分數。預設按熱錢由高至低，可點欄名改排。點馬號可看該馬分類分數和賠率。沒有資料就留空。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
       <div class="fund-detail" id="fundHorseDetail" hidden></div>
@@ -1029,12 +1112,16 @@ PAGE_HTML = """<!DOCTYPE html>
     <div id="histRaceChrome" hidden>
       <div class="day-nav" id="dayNav"></div>
       <div class="scene-nav" id="histSceneNav"></div>
-      <div class="meta" id="histMeta"></div>
-      <div class="pool-strip" id="histPoolStrip" aria-label="歷史彩池總額"></div>
+      <div class="race-card" id="histRaceCard" aria-label="本場資料"></div>
+      <details class="header-pool" id="histPoolFold">
+        <summary>彩池與區間數字</summary>
+        <div class="meta" id="histMeta"></div>
+        <div class="pool-strip" id="histPoolStrip" aria-label="歷史彩池總額"></div>
+      </details>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
-      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名和檔位。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。已跑完場次可用 1 分鐘快照回放，顯示該分鐘已累計的投注額和分數，不重算區間。點馬號可看該馬分類分數和賠率。孖寶欄先不做。正式綜合指數和突發正式計分不變。</p>
+      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。馬號旁的突是合計突發次數。表上方列出綜合指數前 6 和落飛指數。預設按熱錢由高至低，可點欄名改排。已跑完場次可用 1 分鐘快照回放，顯示該分鐘已累計的投注額和分數，不重算區間。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
       <div class="fund-detail" id="histFundHorseDetail" hidden></div>
@@ -1271,12 +1358,15 @@ const state = {
   histFinishText: '',
   histCurveCount: null,
   histMoneyList: null,
+  histDays: [],
+  histRaceCard: null,
   histCandles: null,
   histCandlePool: 'COMBINED',
   histCandleHorse: null,
   histCandlePick: null,
   histDaysLoaded: false,
   liveMoneyList: null,
+  fundSort: { live: { key: 'combined', dir: 'desc' }, hist: { key: 'combined', dir: 'desc' } },
   fundReplayAt: null,
   histFundReplayAt: null,
   histReturnsPool: 'WIN',
@@ -1538,6 +1628,10 @@ function renderSectionTabs(page) {
   }
   nav.innerHTML = html;
   nav.classList.toggle('more-open', !!state.sectionMoreOpen[page]);
+  const activeBtn = nav.querySelector ? nav.querySelector('button.active') : null;
+  if (activeBtn && activeBtn.scrollIntoView) {
+    activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }
 }
 
 function redrawSectionCharts(page, tab) {
@@ -1663,6 +1757,31 @@ function renderSceneNav(targetId, scenes, selected, onPick, statusRows) {
     syncSceneNavActive(targetId, picked);
     onPick(picked);
   };
+  const active = el.querySelector ? el.querySelector('button.active') : null;
+  if (active && active.scrollIntoView) active.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+function raceCardHtml(card) {
+  const item = card || {};
+  const bits = [];
+  if (item.race_day) bits.push('<span>賽日 <strong>' + item.race_day + '</strong></span>');
+  if (item.scene != null) bits.push('<span>場次 <strong>' + item.scene + '</strong></span>');
+  bits.push('<span>開跑 <strong>' + (item.post_time || '—') + '</strong></span>');
+  bits.push('<span>場地 <strong>' + (item.venue || '—') + '</strong></span>');
+  bits.push('<span>狀態 <strong>' + (item.status || '—') + '</strong></span>');
+  return bits.join('');
+}
+function paintLiveRaceCard() {
+  const box = $('liveRaceCard');
+  if (!box) return;
+  const row = sceneStatusRow(state.scene) || {};
+  const card = row.race_card || {};
+  box.innerHTML = raceCardHtml({
+    race_day: raceDayLabel(state.liveDateId || row.date_id),
+    scene: state.scene,
+    post_time: card.post_time,
+    venue: card.venue,
+    status: row.sealed ? '封盤' : lifeZh(row.lifecycle || state.lifecycle),
+  });
 }
 
 function syncOverrideControls() {
@@ -1902,6 +2021,7 @@ async function refreshSceneStatus() {
     rememberLiveDay(data);
     if (data.meeting_active != null) state.meetingActive = !!data.meeting_active;
     paintLiveTune();
+    paintLiveRaceCard();
   } catch (e) {
     state.scenesStatus = [];
   }
@@ -2408,9 +2528,21 @@ function histLoadCurrent(seq, dateId, scene) {
     && Number(state.histScene) === Number(scene);
 }
 function paintHistMeta() {
-  if (!$('histMeta')) return;
   const dateId = state.histDateId;
   const scene = state.histScene;
+  const day = (state.histDays || []).find((d) => Number(d.date_id) === Number(dateId)) || {};
+  const sceneRow = (day.scenes || []).find((s) => Number(s.scene_num) === Number(scene)) || {};
+  const card = sceneRow.race_card || state.histRaceCard || {};
+  if ($('histRaceCard')) {
+    $('histRaceCard').innerHTML = raceCardHtml({
+      race_day: raceDayLabel(dateId),
+      scene: scene,
+      post_time: card.post_time,
+      venue: card.venue,
+      status: card.status || (sceneRow.sealed ? '封盤' : '—'),
+    });
+  }
+  if (!$('histMeta')) return;
   let html = '<span>賽馬日 <strong>' + raceDayLabel(dateId) + '</strong></span>'
     + '<span>場次 <strong>' + scene + '</strong></span>';
   if (state.histFinishText) html += state.histFinishText;
@@ -2696,9 +2828,72 @@ function fundScoreCell(cell) {
   return '<td class="' + cls.join(' ') + '">' + (cell.score_text || '—') + arrow + '</td>';
 }
 function fundOddsCell(odds, flag, tag, kind) {
-  const cls = flag ? ('odds ' + kind) : 'odds';
+  const cls = 'fund-odds ' + (flag ? ('odds ' + kind) : 'odds');
   return '<td class="' + cls + '">' + fmtOdds(odds)
     + (flag ? '<span class="tag">' + tag + '</span>' : '') + '</td>';
+}
+function fundSortState(hist) {
+  const key = hist ? 'hist' : 'live';
+  if (!state.fundSort) state.fundSort = {};
+  if (!state.fundSort[key]) state.fundSort[key] = { key: 'combined', dir: 'desc' };
+  return state.fundSort[key];
+}
+function fundSortValue(row, key) {
+  if (key === 'horse') return Number(row.horse);
+  if (key === 'name') return row.name || '';
+  if (key === 'odds_win') return row.odds_win;
+  if (key === 'odds_pla') return row.odds_pla;
+  const cell = row[key];
+  if (cell && typeof cell === 'object') return cell.score;
+  return cell;
+}
+function fundSortedRows(rows, sort) {
+  const key = (sort && sort.key) || 'combined';
+  const dir = (sort && sort.dir) === 'asc' ? 1 : -1;
+  return rows.slice().sort((a, b) => {
+    const av = fundSortValue(a, key);
+    const bv = fundSortValue(b, key);
+    const aEmpty = av == null || av === '';
+    const bEmpty = bv == null || bv === '';
+    if (aEmpty && bEmpty) return Number(a.horse) - Number(b.horse);
+    if (aEmpty) return 1;
+    if (bEmpty) return -1;
+    if (typeof av === 'string' || typeof bv === 'string') {
+      const cmp = String(av).localeCompare(String(bv), 'zh-Hant');
+      return cmp ? cmp * dir : Number(a.horse) - Number(b.horse);
+    }
+    if (av === bv) return Number(a.horse) - Number(b.horse);
+    return av > bv ? dir : -dir;
+  });
+}
+function fundSortHead(label, key, sort, extraClass) {
+  const active = sort.key === key;
+  const mark = active ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : '';
+  return '<th class="' + (extraClass || '') + '"><button type="button" class="fund-sort" data-fund-sort="'
+    + key + '">' + label + mark + '</button></th>';
+}
+function fundPickHtml(item, hasResults) {
+  const horse = item && item.horse != null ? String(item.horse) : '';
+  const place = hasResults && item ? item.finish_place : null;
+  let cls = 'fund-pick ringed';
+  let mark = '';
+  if (place === 1) { cls += ' p1'; mark = 'W'; }
+  else if (place === 2) { cls += ' p2'; mark = 'P'; }
+  else if (place === 3) { cls += ' p3'; mark = 'Q'; }
+  else if (place === 4) { cls += ' p4'; }
+  return '<span class="' + cls + '">' + (mark ? '<i class="mark">' + mark + '</i>' : '') + horse + '</span>';
+}
+function fundSummaryHtml(data) {
+  const summary = (data && data.index_summary) || {};
+  const hasResults = !!summary.has_results;
+  const picks = (rows) => (rows || []).map((item) => fundPickHtml(item, hasResults)).join('')
+    || '<span class="fund-pick">—</span>';
+  return '<div class="fund-summary">'
+    + '<div class="fund-summary-row"><b>' + (summary.consensus_zh || '綜合指數前 6') + '</b>'
+    + '<span class="fund-picks">' + picks(summary.consensus) + '</span></div>'
+    + '<div class="fund-summary-row"><b>' + (summary.shorten_zh || '落飛指數') + '</b>'
+    + '<span class="fund-picks">' + picks(summary.shorten) + '</span></div>'
+    + '</div>';
 }
 function renderFundBoard(data, boardId, metaId, detailId) {
   const box = $(boardId || 'moneyListBoard');
@@ -2727,6 +2922,8 @@ function renderFundBoard(data, boardId, metaId, detailId) {
   const combos = !!data.has_combos;
   const minutes = (data && data.minutes) || [];
   const hist = boardId === 'histMoneyListBoard';
+  const sort = fundSortState(hist);
+  const sorted = fundSortedRows(rows, sort);
   let html = '';
   if (data && minutes.length && (data.sealed || data.replay)) {
     let idx = minutes.length - 1;
@@ -2741,30 +2938,41 @@ function renderFundBoard(data, boardId, metaId, detailId) {
   } else if (data && !data.sealed) {
     html += '<div class="fund-replay">臨場即時更新</div>';
   }
-  html += '<div class="fund-banner">展示，非正式綜合指數</div>';
   html += '<div class="fund-pools">'
     + fundPoolText('獨贏', pools.WIN)
     + fundPoolText('位置', pools.PLA)
     + fundPoolText('連贏', pools.QIN)
     + fundPoolText('位置Q', pools.QPL)
     + '<span>分數：1萬＝0.1分</span>'
-    + '<span>綜合＝已有分類估算投注額加總，孖寶先不加</span></div>';
+    + '<span>熱錢＝已有分類估算投注額加總，孖寶先不加</span></div>';
+  html += fundSummaryHtml(data);
   html += '<div class="fund-wrap"><table class="funds"><thead><tr>'
-    + '<th>馬號</th><th>馬名</th><th>檔位</th><th>獨贏賠率</th><th>位置賠率</th><th>綜合分數</th>'
-    + '<th>獨贏分數</th><th>位置分數</th>';
-  if (combos) html += '<th>連贏分數</th><th>位置Q分數</th>';
+    + fundSortHead('馬號', 'horse', sort, 'fund-horse')
+    + fundSortHead('馬名', 'name', sort, 'horse-name')
+    + fundSortHead('獨贏賠率', 'odds_win', sort, 'fund-odds')
+    + fundSortHead('位置賠率', 'odds_pla', sort, 'fund-odds')
+    + fundSortHead('熱錢', 'combined', sort)
+    + fundSortHead('獨贏分數', 'win', sort)
+    + fundSortHead('位置分數', 'pla', sort);
+  if (combos) {
+    html += fundSortHead('連贏分數', 'qin', sort) + fundSortHead('位置Q分數', 'qpl', sort);
+  }
+  html += '<th class="fund-dbl">孖寶上</th><th class="fund-dbl">孖寶下</th>';
   html += '</tr></thead><tbody>';
-  rows.forEach((row) => {
-    html += '<tr data-horse="' + row.horse + '"><td>'
-      + '<button type="button" class="horse-link" data-fund-horse="' + row.horse + '">' + row.horse + '</button></td>'
+  sorted.forEach((row) => {
+    const burst = Number(row.burst_count || 0);
+    html += '<tr data-horse="' + row.horse + '"><td class="fund-horse">'
+      + '<button type="button" class="horse-link" data-fund-horse="' + row.horse + '">' + row.horse + '</button>'
+      + (burst > 0 ? '<span class="fund-burst" title="合計突發次數">突 ' + burst + '</span>' : '')
+      + '</td>'
       + '<td class="horse-name">' + (row.name || '') + '</td>'
-      + '<td>' + (row.draw || '') + '</td>'
       + fundOddsCell(row.odds_win, row.fly, '落', 'fly')
       + fundOddsCell(row.odds_pla, row.chase, '追', 'chase')
       + fundScoreCell(row.combined)
       + fundScoreCell(row.win)
       + fundScoreCell(row.pla);
     if (combos) html += fundScoreCell(row.qin) + fundScoreCell(row.qpl);
+    html += '<td class="fund-dbl"></td><td class="fund-dbl"></td>';
     html += '</tr>';
   });
   html += '</tbody></table></div>';
@@ -2774,10 +2982,23 @@ function renderFundBoard(data, boardId, metaId, detailId) {
     + '<span>▲ 向上箭頭：累計分數上升</span>'
     + '<span>橙色獨贏賠率：落飛</span>'
     + '<span>藍色位置賠率：位置追趕</span>'
-    + '<span>深紅粗體數字：突發</span></div>';
+    + '<span>深紅粗體數字：突發</span>'
+    + '<span>馬號旁「突 N」：合計突發次數</span>'
+    + '<span>孖寶上、孖寶下：未有每個節點組合賠率，不顯示、不估算</span></div>';
   box.innerHTML = html;
   box.querySelectorAll('[data-fund-horse]').forEach((btn) => {
     btn.onclick = () => openFundHorse(btn.getAttribute('data-fund-horse'), data, detailId);
+  });
+  box.querySelectorAll('[data-fund-sort]').forEach((btn) => {
+    btn.onclick = () => {
+      const key = btn.getAttribute('data-fund-sort');
+      if (sort.key === key) sort.dir = sort.dir === 'desc' ? 'asc' : 'desc';
+      else {
+        sort.key = key;
+        sort.dir = (key === 'horse' || key === 'name') ? 'asc' : 'desc';
+      }
+      renderFundBoard(data, boardId, metaId, detailId);
+    };
   });
   const slider = box.querySelector('[data-fund-replay]');
   if (slider) {
@@ -2824,7 +3045,7 @@ async function openFundHorse(horse, board, detailId) {
       + '檔位 ' + (data.draw || '') + ' · 騎師 ' + (data.jockey || '') + ' · 練馬師 ' + (data.trainer || '')
       + '。分數／原始估算金額（萬）。原始金額只放在此詳細介面。</p>';
     html += '<div class="fund-wrap"><table><thead><tr><th>時間</th><th>獨贏賠率</th><th>位置賠率</th>'
-      + '<th>綜合</th><th>獨贏</th><th>位置</th>';
+      + '<th>熱錢</th><th>獨贏</th><th>位置</th>';
     if (combos) html += '<th>連贏</th><th>位置Q</th>';
     html += '</tr></thead><tbody>';
     rows.forEach((row) => {
@@ -4689,6 +4910,7 @@ function render(data) {
   state.allowLive = data.allow_live_refresh !== false && state.meetingActive;
   if (data.poller_running != null) state.pollerRunning = !!data.poller_running;
   paintLiveTune();
+  paintLiveRaceCard();
 
   if (state.meetingActive === false) {
     showBanner(data.message || '休市／非賽馬日 — 自動刷新已暫停。可到「歷史」查看過去賽馬日。', 'offday');
@@ -4881,6 +5103,7 @@ async function loadHistory() {
     const workingDays = data.days || [];
     const archivedDays = data.archived_days || [];
     const days = workingDays.concat(archivedDays);
+    state.histDays = days;
     rememberRaceDays(days);
     state.histDaysLoaded = true;
     $('histHint').textContent = '保留約 ' + (data.keep_race_days || 15)
@@ -6034,7 +6257,15 @@ def fund_board_payload(
         payload["minutes"] = minute_snapshots(snaps)
     from .horse_cards import attach_horse_cards
 
-    return attach_horse_cards(payload, store_path=store.path, scene=scene, date_id=date_id)
+    payload = attach_horse_cards(payload, store_path=store.path, scene=scene, date_id=date_id)
+    return attach_fund_display(
+        payload,
+        snaps,
+        store_path=str(store.path),
+        scene=scene,
+        date_id=date_id,
+        at=at,
+    )
 
 
 def fund_horse_payload(
@@ -6178,6 +6409,50 @@ def anomalies_payload(
     return payload
 
 
+def _venue_from_title(title: str | None) -> str | None:
+    text = str(title or "")
+    venue = None
+    for name in ("沙田", "跑馬地"):
+        if name in text:
+            venue = name
+            break
+    surface = "草地" if "草地" in text else ("全天候" if "全天候" in text else None)
+    if venue and surface:
+        return venue + " " + surface
+    return venue or surface
+
+
+def race_card_fields(
+    store_path: str,
+    *,
+    date_id: int | None,
+    scene: int,
+    snaps: list | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    """Post time and venue from stored helper title or snapshot post time."""
+    title = None
+    if date_id is not None:
+        meeting = ResultStore(default_form_dir(store_path)).load(int(date_id)) or {}
+        race = (meeting.get("races") or {}).get(str(int(scene))) or {}
+        title = race.get("title")
+    post = None
+    parsed = parse_helper_title(title) if title else None
+    if parsed is not None:
+        post = parsed.strftime("%H:%M")
+    elif snaps:
+        raw = (snaps[-1].raw_meta or {}).get("post_time")
+        if raw:
+            text = str(raw)
+            post = text[11:16] if len(text) >= 16 and text[10] == "T" else text
+    return {
+        "title": title,
+        "post_time": post,
+        "venue": _venue_from_title(title),
+        "status": status,
+    }
+
+
 def scenes_status_payload(state: "AppState") -> dict[str, Any]:
     """Per-scene lifecycle for scene-nav + auto-jump after seal."""
     date_id = live_meeting_date_id(state)
@@ -6229,6 +6504,13 @@ def scenes_status_payload(state: "AppState") -> dict[str, Any]:
                 "scene_status": snaps[-1].scene_status,
                 "date_id": date_id if date_id is not None else snaps[-1].date_id,
                 "minutes_to_post": state.poller.minutes_to_post(n),
+                "race_card": race_card_fields(
+                    str(state.store.path),
+                    date_id=date_id if date_id is not None else snaps[-1].date_id,
+                    scene=n,
+                    snaps=snaps,
+                    status="封盤" if sealed else None,
+                ),
             }
         )
 
@@ -6702,6 +6984,15 @@ class AppState:
         )
         for day in payload["days"]:
             day["race_date"] = self.race_date_for(day["date_id"])
+            for scene in day.get("scenes") or []:
+                snaps = self.store.load_scene(int(scene["scene_num"]), date_id=int(day["date_id"]))
+                scene["race_card"] = race_card_fields(
+                    str(self.store.path),
+                    date_id=int(day["date_id"]),
+                    scene=int(scene["scene_num"]),
+                    snaps=snaps,
+                    status="封盤" if scene.get("sealed") else None,
+                )
         working_ids = {int(x) for x in payload.get("date_ids") or []}
         checkpoint_keys = {
             (int(did), int(scene))
