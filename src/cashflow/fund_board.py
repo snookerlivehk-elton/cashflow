@@ -25,7 +25,7 @@ from .anomalies import (
 )
 from .attribution import attribute_pla_delta, attribute_win_delta, implied_investments
 from .checkpoints import build_checkpoint_board
-from .consensus import consensus_from_boards
+from .consensus import METHOD_LABELS, consensus_from_boards
 from .curves import DEFAULT_LATE_WINDOW_SEC
 from .index_boards import (
     baseline_snapshot,
@@ -59,7 +59,7 @@ HINT_ZH = (
     "分數較上一分鐘或上一區間上升畫向上箭頭。"
     "孖寶上、孖寶下欄先留空，未有每個節點組合賠率前不顯示、不估算。"
     "馬號旁的突是合計突發次數，0 次不顯示，不塗進分類分數格。"
-    "表上方列出綜合指數前 6 和落飛指數，不計入分類分數。"
+    "表上方可用指數選擇看綜合指數、落飛指數及其他指數前 6，按下總覽列出各類前 6，不計入分類分數。"
     "回放以 1 分鐘快照顯示該刻已累計的投注額和分數，不重算區間。"
     "此表不進入正式綜合指數，也不改突發正式計分。"
 )
@@ -599,6 +599,30 @@ def _pick_rows(horses: list[str], places: dict[str, int]) -> list[dict[str, Any]
     ]
 
 
+def _ranked_horses(
+    rows: list[dict[str, Any]] | None,
+    *,
+    limit: int = 6,
+    score_key: str | None = None,
+    positive_only: bool = False,
+) -> list[str]:
+    out: list[str] = []
+    for row in rows or []:
+        horse = str(row.get("horse") or "").strip()
+        if not horse:
+            continue
+        if positive_only and score_key:
+            try:
+                if float(row.get(score_key) or 0) <= 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+        out.append(horse)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def attach_fund_display(
     payload: dict[str, Any],
     snapshots: list[OddsSnapshot],
@@ -625,28 +649,53 @@ def attach_fund_display(
 
     consensus_horses: list[str] = []
     shorten_horses: list[str] = []
+    board_horses: dict[str, list[str]] = {key: [] for key in METHOD_LABELS}
     if scoped:
         indexes = build_index_boards(scoped)
         points = build_interval_rank_points(scoped)
         anomalies = build_anomaly_boards(scoped, date_id=date_id)
         shorten_board = indexes.get("shorten") or {}
         gap_board = indexes.get("gap") or indexes.get("gap_widen") or {}
+        interval_rows = _interval_rows(scoped)
+        rank_rows = points.get("leaderboard") or []
+        gap_rows = gap_board.get("leaderboard") or []
+        cumulative_rows = _cumulative_rows(scoped, at=at or payload.get("as_of"))
+        sudden_rows = anomalies.get("count_board") or []
         consensus = consensus_from_boards(
-            interval_rows=_interval_rows(scoped),
-            rank_point_rows=points.get("leaderboard") or [],
+            interval_rows=interval_rows,
+            rank_point_rows=rank_rows,
             shorten_rows=shorten_board.get("leaderboard") or [],
-            gap_rows=gap_board.get("leaderboard") or [],
-            cumulative_rows=_cumulative_rows(scoped, at=at or payload.get("as_of")),
-            sudden_rows=anomalies.get("count_board") or [],
+            gap_rows=gap_rows,
+            cumulative_rows=cumulative_rows,
+            sudden_rows=sudden_rows,
         )
         consensus_horses = [str(row["horse"]) for row in consensus.get("horses") or []]
         shorten_horses = [str(horse) for horse in (shorten_board.get("top6") or [])]
+        board_horses = {
+            "interval": _ranked_horses(interval_rows),
+            "rank_points": _ranked_horses(rank_rows, score_key="points", positive_only=True),
+            "shorten": shorten_horses,
+            "gap": [str(horse) for horse in (gap_board.get("top6") or [])],
+            "cumulative": _ranked_horses(cumulative_rows),
+            "sudden": _ranked_horses(sudden_rows, score_key="event_count", positive_only=True),
+        }
+
+    boards = [
+        {"key": "consensus", "title": "綜合指數", "picks": _pick_rows(consensus_horses, places)},
+    ]
+    for key, title in METHOD_LABELS.items():
+        boards.append({
+            "key": key,
+            "title": title,
+            "picks": _pick_rows(board_horses.get(key) or [], places),
+        })
 
     payload["index_summary"] = {
         "consensus_zh": "綜合指數前 6",
         "shorten_zh": "落飛指數",
         "consensus": _pick_rows(consensus_horses, places),
         "shorten": _pick_rows(shorten_horses, places),
+        "boards": boards,
         "has_results": bool(places),
     }
     payload["dbl_rule_zh"] = "孖寶上、孖寶下未有每個節點組合賠率，不顯示、不估算。熱錢不加孖寶。"

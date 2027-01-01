@@ -212,6 +212,18 @@ def test_fund_board_payload_adds_display_fields_without_changing_scores(tmp_path
     assert out["index_summary"]["consensus_zh"] == "綜合指數前 6"
     assert out["index_summary"]["shorten_zh"] == "落飛指數"
     assert out["index_summary"]["has_results"] is True
+    board_keys = [item["key"] for item in out["index_summary"]["boards"]]
+    assert board_keys == [
+        "consensus", "interval", "rank_points", "shorten", "gap", "cumulative", "sudden",
+    ]
+    assert out["index_summary"]["boards"][0]["title"] == "綜合指數"
+    assert out["index_summary"]["boards"][3]["title"] == "落飛指數"
+    assert [item["horse"] for item in out["index_summary"]["boards"][0]["picks"]] == [
+        item["horse"] for item in out["index_summary"]["consensus"]
+    ]
+    assert [item["horse"] for item in out["index_summary"]["boards"][3]["picks"]] == [
+        item["horse"] for item in out["index_summary"]["shorten"]
+    ]
     assert "熱錢不加孖寶" in (out.get("dbl_rule_zh") or "")
     before_rows = {row["horse"]: row for row in before["rows"]}
     for row in out["rows"]:
