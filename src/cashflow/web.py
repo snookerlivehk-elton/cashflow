@@ -1087,6 +1087,9 @@ PAGE_HTML = """<!DOCTYPE html>
       </div>
       <div class="meta" id="statsReturnsMeta"></div>
       <div id="statsReturnsBoard"><p class="empty">載入模擬投注回報…</p></div>
+      <h3>入圍率</h3>
+      <p class="hint" id="statsPlaceRateHint">獨贏看頭 2 名是否有馬勝出。位置看頭 2 名逐匹是否取得位置派彩。連贏和位置Q 看頭 3 名組合是否中獎。頭 5 名是否包住官方 3 甲，頭 6 名是否包住官方 4 甲。</p>
+      <div id="statsPlaceRateBoard"><p class="empty">載入入圍率…</p></div>
       <div id="statsReturnsUnsettled"></div>
     </section>
   </section>
@@ -4012,6 +4015,31 @@ function returnsTableHtml(data) {
   return html + '</tbody></table>';
 }
 
+function placeRateTableHtml(data) {
+  const pack = data.place_rates || {};
+  const metrics = pack.metrics || [];
+  const rows = pack.rows || [];
+  if (!metrics.length || !rows.length) return '';
+  const cell = (metric) => {
+    if (!metric || !metric.hit_sample) return '—';
+    return fmtRate(metric.hit_rate) + ' · ' + metric.hit_count + '/' + metric.hit_sample;
+  };
+  const line = (row, base) => {
+    let html = '<tr' + (base ? ' class="returns-baseline"' : '') + '><td>'
+      + (row.board_zh || row.board) + '</td>';
+    metrics.forEach((metric) => {
+      html += '<td class="mono">' + cell((row.metrics || {})[metric.id]) + '</td>';
+    });
+    return html + '</tr>';
+  };
+  let html = '<table><thead><tr><th>榜</th>';
+  metrics.forEach((metric) => { html += '<th>' + (metric.label_zh || metric.id) + '</th>'; });
+  html += '</tr></thead><tbody>';
+  rows.forEach((row) => { html += line(row, false); });
+  if (pack.baseline) html += line(pack.baseline, true);
+  return html + '</tbody></table>';
+}
+
 function incompleteHtml(data) {
   const rows = data.incomplete || [];
   if (!rows.length) return '';
@@ -5130,14 +5158,19 @@ function renderStatsReturns(data) {
   const board = $('statsReturnsBoard');
   const meta = $('statsReturnsMeta');
   const unsettledBox = $('statsReturnsUnsettled');
+  const placeBoard = $('statsPlaceRateBoard');
   if (!board) return;
   if (!data) {
     board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
+    if (placeBoard) placeBoard.innerHTML = '<p class="empty">尚無入圍率</p>';
     if (meta) meta.innerHTML = '';
     if (unsettledBox) unsettledBox.innerHTML = '';
     return;
   }
   if (data.hint_zh && $('statsReturnsHint')) $('statsReturnsHint').textContent = data.hint_zh;
+  if (data.place_rates && data.place_rates.hint_zh && $('statsPlaceRateHint')) {
+    $('statsPlaceRateHint').textContent = data.place_rates.hint_zh;
+  }
   rememberReturnsDates(data);
   if (meta) {
     meta.innerHTML = '<span>檢查點 <strong>' + (data.checkpoint_zh || '封盤（最後一幀）') + '</strong></span>'
@@ -5151,6 +5184,12 @@ function renderStatsReturns(data) {
     board.innerHTML = '<p class="empty">尚無模擬投注回報</p>';
   } else {
     board.innerHTML = '<div class="returns-scroll">' + returnsTableHtml(data) + '</div>';
+  }
+  if (placeBoard) {
+    const placeHtml = placeRateTableHtml(data);
+    placeBoard.innerHTML = placeHtml
+      ? '<div class="returns-scroll">' + placeHtml + '</div>'
+      : '<p class="empty">尚無入圍率</p>';
   }
   const unsettled = data.unsettled || [];
   if (!unsettledBox) return;
@@ -5191,6 +5230,9 @@ async function loadStatsReturns() {
   if ($('statsReturnsBoard')) {
     $('statsReturnsBoard').innerHTML = '<p class="empty">載入模擬投注回報…</p>';
   }
+  if ($('statsPlaceRateBoard')) {
+    $('statsPlaceRateBoard').innerHTML = '<p class="empty">載入入圍率…</p>';
+  }
   try {
     const res = await fetch(url);
     const data = await res.json();
@@ -5202,6 +5244,10 @@ async function loadStatsReturns() {
     if (!statsReturnsSelectionMatches(dateId, pool, checkpoint, seq)) return;
     if ($('statsReturnsBoard')) {
       $('statsReturnsBoard').innerHTML = '<p class="empty">模擬投注回報載入失敗：'
+        + (e.message || e) + '</p>';
+    }
+    if ($('statsPlaceRateBoard')) {
+      $('statsPlaceRateBoard').innerHTML = '<p class="empty">入圍率載入失敗：'
         + (e.message || e) + '</p>';
     }
   }

@@ -217,6 +217,10 @@ def test_http_endpoints(tmp_path):
         assert "/api/index-boards" in html
         assert "模擬投注回報" in html
         assert "假設投注" not in html
+        assert 'id="statsPlaceRateBoard"' in html
+        assert "function placeRateTableHtml(" in html
+        assert "頭 2 名逐匹是否取得位置派彩" in html
+        assert "頭 3 名逐匹入位" not in html
         assert "歷史累計名次指數" in html
         live_html_chk = html[html.find('id="view-live"') : html.find('id="view-history"')]
         hist_html_chk = html[html.find('id="view-history"') : html.find('id="view-ops"')]

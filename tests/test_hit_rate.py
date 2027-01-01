@@ -12,7 +12,7 @@ from cashflow.anomalies import build_anomaly_boards
 from cashflow.checkpoint_stats import attach_stat_boards, drop_absent_horses
 from cashflow.checkpoint_store import CheckpointBoardStore
 from cashflow.checkpoints import build_checkpoint_board
-from cashflow.hit_rate import hit_counts, incomplete_odds, odds_baseline_ranks
+from cashflow.hit_rate import cover_counts, finish_within, hit_counts, incomplete_odds, odds_baseline_ranks
 from cashflow.hkjc_results import parse_local_results, withdrawn_horses
 from cashflow.hypothetical_returns import (
     ensure_meeting_results,
@@ -52,10 +52,54 @@ def test_baseline_and_hit_counts():
                         "QUINELLA": [{"combo": "2,4", "amount": 80}]},
             "withdrawn": ["9"]}
     assert hit_counts(["4", "1"], "WIN", race) == (1, 1)
-    assert hit_counts(["9", "2", "1"], "PLACE", race) == (1, 2)
+    assert hit_counts(["9", "2", "1"], "PLACE", race) == (1, 1)
+    assert hit_counts(["1", "2", "4"], "PLACE", race) == (1, 2)
     assert hit_counts(["2"], "QUINELLA", race) is None
     assert hit_counts(["2", "4", "9"], "QUINELLA", race) == (1, 1)
     assert hit_counts([], "WIN", race) is None
+
+
+def test_cover_counts_use_official_finish():
+    race = {
+        "finish": [
+            {"place": 1, "horse": "4"},
+            {"place": 2, "horse": "2"},
+            {"place": 3, "horse": "7"},
+            {"place": 4, "horse": "1"},
+            {"place": 5, "horse": "8"},
+        ],
+        "withdrawn": ["9"],
+    }
+    assert finish_within(race, 3) == {"4", "2", "7"}
+    assert finish_within(race, 4) == {"4", "2", "7", "1"}
+    assert cover_counts(["4", "2", "7", "8", "1", "3"], 5, 3, race) == (1, 1)
+    assert cover_counts(["4", "2", "8", "1", "3", "7"], 5, 3, race) == (0, 1)
+    assert cover_counts(["4", "2", "7", "8", "1", "3"], 6, 4, race) == (1, 1)
+    assert cover_counts(["4", "2", "7", "8", "3", "5"], 6, 4, race) == (0, 1)
+    assert cover_counts(["9", "4", "2", "7", "1", "8"], 5, 3, race) == (1, 1)
+    short = {"finish": [{"place": 1, "horse": "4"}, {"place": 2, "horse": "2"}]}
+    assert finish_within(short, 3) is None
+    assert cover_counts(["4", "2", "7"], 5, 3, short) is None
+    dead = {
+        "finish": [
+            {"place": 1, "horse": "4"},
+            {"place": 2, "horse": "2"},
+            {"place": 3, "horse": "7"},
+            {"place": 3, "horse": "1"},
+        ]
+    }
+    assert finish_within(dead, 3) == {"4", "2", "7", "1"}
+    assert cover_counts(["4", "2", "7", "8", "5"], 5, 3, dead) == (0, 1)
+    assert cover_counts(["4", "2", "7", "1", "8"], 5, 3, dead) == (1, 1)
+    first_dead = {
+        "finish": [
+            {"place": 1, "horse": "4"},
+            {"place": 1, "horse": "2"},
+            {"place": 3, "horse": "7"},
+        ]
+    }
+    assert finish_within(first_dead, 3) == {"4", "2", "7"}
+    assert cover_counts(["4", "2", "7", "8", "1"], 5, 3, first_dead) == (1, 1)
 
 
 def test_incomplete_odds():
@@ -106,6 +150,49 @@ def test_returns_report_hit_rate_baseline_and_incomplete(tmp_path, monkeypatch):
         store, results, returns, date_id=574, fetch=False, exclude_incomplete=True
     )
     assert kept["baseline"]["hit_sample"] == 1 and kept["n_incomplete"] == 1
+    assert payload["hit_metric"]["id"] == "win_top2"
+    assert "頭 2 名逐匹入位" in payload["hint_zh"]
+    assert "頭 3 名逐匹入位" not in payload["hint_zh"]
+
+
+def test_place_rates_cover_six_metrics(tmp_path):
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    _seed_two_sealed_races(store, 574)
+    results = ResultStore(tmp_path / "results")
+    returns = ReturnStore(tmp_path / "returns")
+    race = {
+        "scene_num": 1,
+        "finish": [
+            {"place": 1, "horse": "1"},
+            {"place": 2, "horse": "2"},
+            {"place": 3, "horse": "3"},
+        ],
+        "payouts": {
+            "WIN": [{"combo": "1", "amount": 40.0}],
+            "PLACE": [{"combo": "1", "amount": 15.0}, {"combo": "2", "amount": 18.0}, {"combo": "3", "amount": 22.0}],
+            "QUINELLA": [{"combo": "1,2", "amount": 80.0}],
+            "QUINELLA PLACE": [{"combo": "1,2", "amount": 40.0}],
+        },
+        "settled": True,
+    }
+    results.save(574, {"date_id": 574, "race_date": "2026-12-26", "venue_zh": "沙田", "status": "ok",
+                       "races": {"1": dict(race, scene_num=1), "2": dict(race, scene_num=2)}})
+    settle_day(store, results, returns, 574)
+    payload = evaluate_hypothetical_returns(store, results, returns, date_id=574, fetch=False, pool="PLACE")
+    assert payload["hit_metric"]["label_zh"] == "頭2逐匹入位率"
+    pack = payload["place_rates"]
+    assert [m["id"] for m in pack["metrics"]] == [
+        "win_top2", "place_top2_each", "quinella_top3", "qpl_top3", "top5_cover_top3", "top6_cover_top4",
+    ]
+    boards = [row["board"] for row in pack["rows"]]
+    assert set(boards) == {row["board"] for row in payload["rows"]}
+    assert "cumulative" not in boards and "cum" not in boards
+    row = next(r for r in pack["rows"] if r["board"] == "latest_interval")
+    assert row["metrics"]["place_top2_each"]["hit_sample"] >= 1
+    assert row["metrics"]["top5_cover_top3"]["hit_sample"] == 2
+    assert row["metrics"]["top5_cover_top3"]["hit_rate"] == 1.0
+    assert row["metrics"]["top6_cover_top4"]["hit_sample"] == 0
+    assert pack["baseline"]["board"] == "odds_baseline"
 
 
 def test_checkpoint_returns_carry_baseline(tmp_path):

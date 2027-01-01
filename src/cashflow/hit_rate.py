@@ -16,10 +16,20 @@ ODDS_MATCH_EPS = 0.05
 
 HIT_METRICS: dict[str, dict[str, str]] = {
     "WIN": {"id": "win_top2", "label_zh": "獨贏頭2命中率", "unit_zh": "場"},
-    "PLACE": {"id": "place_top3_each", "label_zh": "頭3逐匹入位率", "unit_zh": "匹"},
+    "PLACE": {"id": "place_top2_each", "label_zh": "頭2逐匹入位率", "unit_zh": "匹"},
     "QUINELLA": {"id": "quinella_top3", "label_zh": "連贏頭3命中率", "unit_zh": "場"},
     "QUINELLA PLACE": {"id": "qpl_top3", "label_zh": "位置Q頭3命中率", "unit_zh": "場"},
 }
+
+# Stats-page 入圍率. Pool metrics reuse hit_counts. Cover metrics use official finish.
+PLACE_RATE_METRICS: tuple[dict[str, Any], ...] = (
+    {"id": "win_top2", "label_zh": "獨贏頭2入圍率", "unit_zh": "場", "kind": "pool", "pool": "WIN"},
+    {"id": "place_top2_each", "label_zh": "位置頭2逐匹入圍率", "unit_zh": "匹", "kind": "pool", "pool": "PLACE"},
+    {"id": "quinella_top3", "label_zh": "連贏頭3入圍率", "unit_zh": "場", "kind": "pool", "pool": "QUINELLA"},
+    {"id": "qpl_top3", "label_zh": "位置Q頭3入圍率", "unit_zh": "場", "kind": "pool", "pool": "QUINELLA PLACE"},
+    {"id": "top5_cover_top3", "label_zh": "頭5包3甲入圍率", "unit_zh": "場", "kind": "cover", "picks": 5, "places": 3},
+    {"id": "top6_cover_top4", "label_zh": "頭6包4甲入圍率", "unit_zh": "場", "kind": "cover", "picks": 6, "places": 4},
+)
 
 
 def clean_odds(odds: Mapping[str, Any] | None) -> dict[str, float]:
@@ -86,7 +96,7 @@ def hit_counts(ranked: Iterable[str], pool: str, race: Mapping[str, Any]) -> tup
         live = [h for h in picks[:2] if h not in gone]
         return (int(any(h in winners for h in live)), 1) if live else None
     if pool == "PLACE":
-        live = [h for h in picks[:3] if h not in gone]
+        live = [h for h in picks[:2] if h not in gone]
         return (sum(h in winners for h in live), len(live)) if live else None
     pairs = [
         combo_key(",".join(pair))
@@ -96,6 +106,66 @@ def hit_counts(ranked: Iterable[str], pool: str, race: Mapping[str, Any]) -> tup
     if not pairs:
         return None
     return int(any(p in winners for p in pairs)), 1
+
+
+def finish_within(race: Mapping[str, Any] | None, max_place: int) -> set[str] | None:
+    """Horses whose official place is 1..max_place. None when that finish is incomplete."""
+    found: set[str] = set()
+    for row in (race or {}).get("finish") or []:
+        try:
+            place = int(row.get("place"))
+        except (TypeError, ValueError):
+            continue
+        horse = str(row.get("horse") or "")
+        if not horse or place < 1 or place > max_place:
+            continue
+        found.add(horse)
+    # Dead heats can skip a place number. Fewer horses than max_place means the finish is incomplete.
+    if len(found) < max_place:
+        return None
+    return found
+
+
+def cover_counts(
+    ranked: Iterable[str], n_picks: int, n_places: int, race: Mapping[str, Any]
+) -> tuple[int, int] | None:
+    """(hit, 1) when the top picks contain every official horse in places 1..n_places."""
+    needed = finish_within(race, n_places)
+    if needed is None:
+        return None
+    gone = withdrawn_of(race)
+    live = [str(h) for h in ranked if str(h) and str(h) not in gone]
+    if not live:
+        return None
+    top = set(live[:n_picks])
+    return (int(needed <= top), 1)
+
+
+def place_rate_counts(ranked: Iterable[str], metric: Mapping[str, Any], race: Mapping[str, Any]) -> tuple[int, int] | None:
+    if metric.get("kind") == "cover":
+        return cover_counts(ranked, int(metric["picks"]), int(metric["places"]), race)
+    return hit_counts(ranked, str(metric["pool"]), race)
+
+
+def add_place_rate(
+    acc: dict[str, int],
+    ranked: list[str],
+    baseline: list[str],
+    metric: Mapping[str, Any],
+    race: Mapping[str, Any],
+) -> None:
+    own = place_rate_counts(ranked, metric, race)
+    if own is None:
+        return
+    acc["hits"] += own[0]
+    acc["sample"] += own[1]
+    base = place_rate_counts(baseline, metric, race)
+    if base is None:
+        return
+    acc["paired_hits"] += own[0]
+    acc["paired_sample"] += own[1]
+    acc["base_hits"] += base[0]
+    acc["base_sample"] += base[1]
 
 
 def empty_hits() -> dict[str, int]:
