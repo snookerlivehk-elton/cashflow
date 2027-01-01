@@ -700,11 +700,21 @@ PAGE_HTML = """<!DOCTYPE html>
   .section-tabs.more-open .section-more-menu { display: flex; }
   .live-overview-rows { display: flex; flex-direction: column; gap: 0.4rem; }
   .live-overview-row {
-    display: grid; grid-template-columns: 8.4rem minmax(0, 1fr);
+    display: grid; grid-template-columns: 8.4rem minmax(0, 1fr) auto;
     gap: 0.35rem 0.55rem; align-items: center;
     padding: 0.4rem 0.5rem; border: 1px solid var(--line); border-radius: 8px;
     background: rgba(26,34,44,0.72);
   }
+  .live-overview-copy {
+    all: unset; cursor: pointer; box-sizing: border-box;
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 3.1rem; min-height: 1.7rem; padding: 0.18rem 0.48rem;
+    border-radius: 999px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text);
+    font-size: 0.72rem; font-weight: 700; line-height: 1; white-space: nowrap;
+  }
+  .live-overview-copy:hover { border-color: var(--accent); }
+  .live-overview-copy.copied { border-color: #1f8a46; color: #8fd4a8; }
   .live-overview-label {
     all: unset; cursor: pointer; box-sizing: border-box;
     display: flex; align-items: center; justify-content: center;
@@ -740,12 +750,15 @@ PAGE_HTML = """<!DOCTYPE html>
   .live-overview-pick .chg { font-size: 0.68rem; font-weight: 700; }
   .live-overview-row .empty { padding: 0.15rem 0; margin: 0; }
   @media (max-width: 640px) {
-    .live-overview-row { grid-template-columns: 1fr; }
+    .live-overview-row { grid-template-columns: minmax(0, 1fr) auto; }
     .live-overview-label { justify-content: flex-start; }
+    .live-overview-copy { grid-column: 2; grid-row: 1; }
+    .live-overview-picks, .live-overview-row .empty { grid-column: 1 / -1; }
     .live-overview-picks { gap: 0.12rem 0.22rem; }
     .live-overview-pick { gap: 0.12rem; }
     .live-overview-pick .horse { width: 1.28rem; height: 1.28rem; font-size: 0.72rem; }
     .live-overview-pick .num { font-size: 0.66rem; }
+    .live-overview-copy { min-width: 2.6rem; font-size: 0.62rem; padding: 0.14rem 0.32rem; }
   }
   #histRaceChrome[hidden],
   [data-section-tab][hidden] { display: none !important; }
@@ -1776,6 +1789,11 @@ async function boot() {
   }
   if ($('liveOverview')) {
     $('liveOverview').addEventListener('click', (ev) => {
+      const copyBtn = ev.target.closest('button[data-copy-live-board]');
+      if (copyBtn) {
+        copyLivePicksApi(copyBtn);
+        return;
+      }
       const btn = ev.target.closest('button[data-open-tab]');
       if (!btn) return;
       setSectionTab('live', btn.getAttribute('data-open-tab'));
@@ -4431,6 +4449,8 @@ function renderLiveOverview() {
       });
       html += '</div>';
     }
+    html += '<button type="button" class="live-overview-copy" data-copy-live-board="'
+      + board.id + '" data-label="複製" title="複製此策略的 API 地址">複製</button>';
     html += '</div>';
     rememberOverviewRanks(board.id, board.rows);
   });
@@ -4960,6 +4980,12 @@ function statsPicksApiUrl(board) {
     + '&scene=' + encodeURIComponent(scene);
 }
 
+function livePicksApiUrl(board) {
+  const scene = state.scene == null ? 1 : state.scene;
+  return location.origin + '/api/v1/live-picks?board=' + encodeURIComponent(board)
+    + '&scene=' + encodeURIComponent(scene);
+}
+
 function copyTextFallback(text) {
   const area = document.createElement('textarea');
   area.value = text;
@@ -4974,10 +5000,19 @@ function copyTextFallback(text) {
   return ok;
 }
 
+async function copyLivePicksApi(btn) {
+  const board = btn.getAttribute('data-copy-live-board');
+  if (!board) return;
+  await copyPicksApiUrl(btn, livePicksApiUrl(board));
+}
+
 async function copyStatsPicksApi(btn) {
   const board = btn.getAttribute('data-copy-board');
   if (!board) return;
-  const url = statsPicksApiUrl(board);
+  await copyPicksApiUrl(btn, statsPicksApiUrl(board));
+}
+
+async function copyPicksApiUrl(btn, url) {
   let ok = false;
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -5436,6 +5471,145 @@ def picks_payload(
         "scene": scene,
         "date_id": stats.get("date_id"),
         "sealed": bool(stats.get("sealed")),
+        "horses": horses,
+    }
+
+
+LIVE_PICK_BOARD_IDS = (
+    "consensus",
+    "interval",
+    "rank",
+    "shorten",
+    "gap",
+    "cum",
+    "burst",
+    "anomaly",
+)
+
+
+def _live_pick_horse_key(horse: Any) -> tuple[int, Any]:
+    text = str(horse)
+    if text.isdigit():
+        return (0, int(text))
+    return (1, text)
+
+
+def live_overview_pick_horses(
+    rows: list[Any] | None,
+    *,
+    positive_only: bool = False,
+    score_key: str = "score",
+    limit: int = 6,
+) -> list[int | str]:
+    """Horses shown on one live overview row, left to right."""
+    ranked: list[tuple[int, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict) or row.get("horse") is None:
+            continue
+        try:
+            rank_n = int(row.get("rank"))
+        except (TypeError, ValueError):
+            continue
+        if rank_n < 1 or rank_n > limit:
+            continue
+        if positive_only:
+            try:
+                score = float(row.get(score_key))
+            except (TypeError, ValueError):
+                score = 0.0
+            if score <= 0:
+                continue
+        ranked.append((rank_n, row.get("horse")))
+    ranked.sort(key=lambda item: (item[0], _live_pick_horse_key(item[1])))
+    horses: list[int | str] = []
+    for _, horse in ranked[:limit]:
+        text = str(horse)
+        horses.append(int(text) if text.isdigit() else horse)
+    return horses
+
+
+def _anomaly_overview_rows(live_board: list[Any] | None) -> list[dict[str, Any]]:
+    """Match the live overview: rank follows the live-board order, starting at 1."""
+    rows: list[dict[str, Any]] = []
+    for index, row in enumerate(live_board or [], start=1):
+        if not isinstance(row, dict):
+            continue
+        item = dict(row)
+        item["rank"] = index
+        rows.append(item)
+    return rows
+
+
+def live_picks_payload(
+    app: "AppState",
+    *,
+    scene: int,
+    board: str,
+) -> dict[str, Any]:
+    """Horses currently shown on one live overview row."""
+    if board not in LIVE_PICK_BOARD_IDS:
+        raise ValueError("unknown board")
+    resolved = request_date_id(app, None)
+    interval = _leaderboard_for(app, scene=scene, window=0.0)
+    horses: list[int | str]
+    if board == "consensus":
+        payload = consensus_payload(app, scene=scene, date_id=resolved)
+        horses = live_overview_pick_horses(payload.get("horses") or [])
+    elif board == "interval":
+        horses = live_overview_pick_horses(interval.get("leaderboard") or [])
+    elif board == "rank":
+        payload = rank_points_payload(app.store, scene=scene, date_id=resolved)
+        horses = live_overview_pick_horses(payload.get("leaderboard") or [])
+    elif board in {"shorten", "gap"}:
+        payload = index_boards_payload(app.store, scene=scene, date_id=resolved)
+        key = "shorten" if board == "shorten" else "gap_widen"
+        horses = live_overview_pick_horses(
+            ((payload.get(key) or {}).get("leaderboard") or []),
+            positive_only=True,
+        )
+    elif board == "cum":
+        checkpoint = app.checkpoint_payload(scene)
+        board_data = checkpoint.get("board") or {}
+        frames = board_data.get("frames") or []
+        chosen = None
+        if board_data.get("sealed"):
+            chosen = next((frame for frame in frames if frame.get("label") == "SEALED"), None)
+        latest = board_data.get("latest_label")
+        if chosen is None and latest:
+            chosen = next((frame for frame in frames if frame.get("label") == latest), None)
+        if chosen is None and frames:
+            chosen = frames[-1]
+        horses = live_overview_pick_horses((chosen or {}).get("cumulative_leaderboard") or [])
+    elif board == "burst":
+        payload = anomalies_payload(app.store, scene=scene, date_id=resolved)
+        rows = [
+            row
+            for row in (payload.get("count_board") or [])
+            if isinstance(row, dict) and float(row.get("event_count") or 0) > 0
+        ]
+        horses = live_overview_pick_horses(rows)
+    else:
+        payload = anomalies_payload(app.store, scene=scene, date_id=resolved)
+        horses = live_overview_pick_horses(
+            _anomaly_overview_rows(payload.get("live_board") or [])
+        )
+    date_id = interval.get("date_id")
+    if date_id is None:
+        snaps = app.store.load_scene(scene, date_id=resolved)
+        if snaps and snaps[-1].date_id is not None:
+            date_id = snaps[-1].date_id
+        else:
+            date_id = resolved
+    sealed = interval.get("race_state") in {"sealed", "finished"} or interval.get("lifecycle") in {
+        "SEALED",
+        "CLOSED",
+    }
+    return {
+        "api_version": API_VERSION,
+        "board": board,
+        "scene": scene,
+        "date_id": date_id,
+        "sealed": bool(sealed),
         "horses": horses,
     }
 
@@ -6801,6 +6975,18 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         self._json(400, {"error": "invalid board", "api_version": API_VERSION})
                         return
                     self._json(200, picks_payload(state, scene=scene, board=board))
+                    return
+                if path == "/api/v1/live-picks":
+                    board = (qs.get("board") or [""])[0]
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene", "api_version": API_VERSION})
+                        return
+                    if board not in LIVE_PICK_BOARD_IDS:
+                        self._json(400, {"error": "invalid board", "api_version": API_VERSION})
+                        return
+                    self._json(200, live_picks_payload(state, scene=scene, board=board))
                     return
                 if path == "/api/v1/replay":
                     try:

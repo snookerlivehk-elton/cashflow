@@ -6,6 +6,8 @@ Estimates late-money inflow per horse from j18 `pool.WIN` / `pool.PLA` + odds (i
 
 **J18 资金流拉取 API（简体）：** [docs/j18-moneyflow-api.zh-CN.md](docs/j18-moneyflow-api.zh-CN.md) — `/api/v1` 鉴权、接口一览与响应示例。
 
+**临场总览推荐马号 API（简体）：** [docs/live-picks-api.zh-CN.md](docs/live-picks-api.zh-CN.md) — 按场次读取临场总览各策略当前靠前马号。
+
 ## Requirements
 
 - Python 3.10+

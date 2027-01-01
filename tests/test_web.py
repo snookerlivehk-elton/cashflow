@@ -155,6 +155,10 @@ def test_http_endpoints(tmp_path):
         assert "data-copy-board" in html
         assert "/api/v1/picks?board=" in html
         assert "statsPicksApiUrl" in html
+        assert "live-overview-copy" in html
+        assert "data-copy-live-board" in html
+        assert "/api/v1/live-picks?board=" in html
+        assert "livePicksApiUrl" in html
         assert "scene-live-glow" in html
         assert 'id="scene"' not in html  # no scene dropdown
         # Live is display-only; window/refresh/reload live under 運維 overrides
