@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "0103a32"
+LIVE_VERSION = "d5d38e4"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2026-12-30"
 SCORING_VERSION_NOTE = (
@@ -25,6 +25,16 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2026-12-30",
+        "version": "d5d38e4",
+        "pr": 58,
+        "title": "版本頁改為列出已上線的 PR 55、PR 56 和 PR 57",
+        "summary": "版本頁目前線上版本改為當時伺服器上的版本。PR 55、PR 56 和 PR 57 已合入並部署，列在已上線。線上計分版本 scoring_version 仍為 4。572–575 已重建為計分版本 4。這四個賽日仍沒有連贏和位置Q 組合賠率的時間序列。",
+        "features": [
+            "已上線只列伺服器上的版本",
+        ],
+    },
     {
         "date": "2026-12-30",
         "version": "0103a32",
