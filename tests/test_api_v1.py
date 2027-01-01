@@ -643,3 +643,86 @@ def test_j18_docs_cover_anomaly_pull():
     assert "封盤" in text
     assert "密封" not in text
     assert "10000、2 分钟" not in text
+
+def test_v1_live_picks_anomaly_follows_amount_order(tmp_path):
+    store_path = tmp_path / "s.jsonl"
+    store = JsonlSnapshotStore(store_path)
+    horses = [str(i) for i in range(1, 8)]
+    win1 = {horse: 8.0 for horse in horses}
+    win2 = {
+        "1": 6.4,
+        "2": 6.0,
+        "3": 5.6,
+        "4": 5.2,
+        "5": 4.8,
+        "6": 4.4,
+        "7": 4.0,
+    }
+    pla1 = {horse: max(1.2, round(odds * 0.45, 2)) for horse, odds in win1.items()}
+    pla2 = {horse: max(1.2, round(odds * 0.45, 2)) for horse, odds in win2.items()}
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-20T10:00:00+08:00",
+            date_id=572,
+            scene_num=5,
+            win=win1,
+            pla=pla1,
+            pool={"WIN": 5_000_000, "PLA": 2_000_000},
+            lifecycle="OPEN",
+            scene_status=0,
+        )
+    )
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-20T10:05:00+08:00",
+            date_id=572,
+            scene_num=5,
+            win=win2,
+            pla=pla2,
+            pool={"WIN": 8_000_000, "PLA": 3_200_000},
+            lifecycle="OPEN",
+            scene_status=0,
+        )
+    )
+    store.append(
+        OddsSnapshot(
+            fetched_at="2026-12-20T10:10:00+08:00",
+            date_id=572,
+            scene_num=5,
+            win=win2,
+            pla=pla2,
+            pool={"WIN": 8_000_000, "PLA": 3_200_000},
+            lifecycle="OPEN",
+            scene_status=0,
+        )
+    )
+    state = AppState(
+        store_path=str(store_path),
+        scenes=[5],
+        default_scene=5,
+        window=60,
+        base_url="https://example.invalid",
+        enable_poller=False,
+        min_interval=0.0,
+        min_delta_i=100,
+        min_delta_p=1000,
+        api_key=None,
+    )
+    httpd, port = _serve(state)
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=8)
+        conn.request("GET", "/api/anomalies?scene=5")
+        anomalies = json.loads(conn.getresponse().read())
+        live_horses = [row["horse"] for row in anomalies["live_board"]]
+        assert live_horses == ["7", "6", "5", "4", "3", "2", "1"]
+        assert live_horses[:6] != ["1", "2", "3", "4", "5", "6"]
+
+        conn.request("GET", "/api/v1/live-picks?board=anomaly&scene=5")
+        res = conn.getresponse()
+        payload = json.loads(res.read())
+        assert res.status == 200
+        assert payload["horses"] == [7, 6, 5, 4, 3, 2]
+        assert payload["horses"] != [1, 2, 3, 4, 5, 6]
+    finally:
+        httpd.shutdown()
+        state.stop_poller()

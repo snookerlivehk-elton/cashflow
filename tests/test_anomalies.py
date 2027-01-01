@@ -353,6 +353,59 @@ def test_late_bucket_thresholds_by_phase():
         assert row["threshold"] == threshold, minutes
 
 
+def test_live_board_orders_qualified_horses_by_amount_then_horse():
+    # Seven horses all clear the 5-minute threshold. Smaller horse numbers
+    # receive less money, so a horse-number sort would put them first.
+    horses = [str(i) for i in range(1, 8)]
+    win1 = {horse: 8.0 for horse in horses}
+    win2 = {
+        "1": 6.4,
+        "2": 6.0,
+        "3": 5.6,
+        "4": 5.2,
+        "5": 4.8,
+        "6": 4.4,
+        "7": 4.0,
+    }
+    snaps = _pair(
+        t1="2026-12-20T10:00:00+08:00",
+        t2="2026-12-20T10:05:00+08:00",
+        win1=win1,
+        win2=win2,
+        pool1=(5_000_000, 2_000_000),
+        pool2=(8_000_000, 3_200_000),
+    )
+    boards = build_anomaly_boards(_closed_bucket(snaps))
+    live = boards["live_board"]
+    amounts = {row["horse"]: float(row["amount"]) for row in live}
+    assert set(amounts) == set(horses)
+    assert all(amount >= boards["latest_interval"]["threshold"] for amount in amounts.values())
+    assert amounts["7"] > amounts["6"] > amounts["1"]
+    assert [row["horse"] for row in live] == ["7", "6", "5", "4", "3", "2", "1"]
+    assert [row["horse"] for row in live[:6]] == ["7", "6", "5", "4", "3", "2"]
+    assert live[0]["horse"] != "1"
+    # Burst count ranking stays on event count, large count, then horse number.
+    count_horses = [row["horse"] for row in boards["count_board"]]
+    assert set(count_horses) == set(horses)
+    assert all(row["event_count"] == 1 for row in boards["count_board"])
+    assert count_horses != [row["horse"] for row in live]
+    assert count_horses == ["3", "4", "5", "6", "7", "1", "2"]
+
+    tied = _pair(
+        t1="2026-12-20T11:00:00+08:00",
+        t2="2026-12-20T11:05:00+08:00",
+        win1={"2": 8.0, "5": 8.0, "9": 20.0},
+        win2={"2": 4.0, "5": 4.0, "9": 20.0},
+        pool1=(2_000_000, 800_000),
+        pool2=(2_500_000, 1_000_000),
+    )
+    tied_boards = build_anomaly_boards(_closed_bucket(tied))
+    tied_live = tied_boards["live_board"]
+    assert [row["horse"] for row in tied_live] == ["2", "5"]
+    assert tied_live[0]["amount"] == tied_live[1]["amount"]
+    assert tied_live[0]["amount"] >= tied_boards["latest_interval"]["threshold"]
+
+
 def test_large_inflow_uses_four_times_lowered_threshold():
     snaps = _pair(
         t1="2026-12-20T12:19:30+08:00",

@@ -72,7 +72,7 @@ COUNT_HINT_ZH = (
 LIVE_HINT_ZH = (
     "顯示最新一個固定時間格剛達到突發金額門檻的馬，並列出時間、獨贏側、ΔPLA、連贏和位置Q、合計，"
     "以及是否大額流入、獨贏賠率有沒有落飛。時間窗只看最新一個時間格，直至封盤。缺少組合賠率時合計仍是獨贏側＋位置。獨贏側是獨贏加孖寶。"
-    "這不是金額排名：依馬號列出；最新一段不再達標就會下榜。"
+    "排名規則：按該格合計金額由大至小，金額相同時再按馬號。最新一段不再達標就會下榜。"
 )
 
 
@@ -380,7 +380,12 @@ def build_anomaly_boards(
         for horse, evs in events.items():
             if evs and evs[-1]["t"] == latest_t:
                 live_board.append(evs[-1])
-        live_board.sort(key=lambda r: _horse_key(str(r["horse"])))
+        live_board.sort(
+            key=lambda r: (
+                -float(r["amount"]),
+                _horse_key(str(r["horse"])),
+            )
+        )
 
     large_board = [
         {
