@@ -57,6 +57,7 @@ HINT_ZH = (
     "個位數顯示一位小數，兩位數或以上四捨五入為整數。"
     "上方是該場獨贏、位置、連贏、位置Q 累計投注額。"
     "熱錢是該馬獨贏、位置、連贏、位置Q、孖寶的估算投注額直接加總，再按 1萬＝0.1分 顯示。"
+    "獨贏或位置到 999 的格子不估算份額，保留 999，不寫成 0。"
     "孖寶還沒有每個節點組合賠率，加總先不加孖寶。"
     "連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分，這兩類也不加入熱錢。"
     "落飛標在獨贏賠率，位置追趕標在位置賠率。"
@@ -176,7 +177,7 @@ def _category_money(holdings: dict[str, dict[str, float]], key: str, horse: str,
         return None
     table = holdings.get(key) or {}
     if horse not in table:
-        return None if key in {"qin", "qpl"} else 0.0
+        return None
     return float(table[horse])
 
 

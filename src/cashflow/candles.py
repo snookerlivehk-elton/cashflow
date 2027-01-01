@@ -27,13 +27,13 @@ from .anomalies import (
     nominal_gap_sec,
     scaled_threshold,
 )
-from .attribution import implied_investments, interval_holding_deltas
+from .attribution import implied_investments, interval_holding_deltas, priced_interval_deltas
 from .double_pool import pool_dbl, snapshot_at_or_before, split_by_win
 from .models import ComboMoney, OddsSnapshot
 from .sampling import LATE_BUCKET_SEC, scene_post_time, snapshot_time
 from .seal import sealed_view
 
-CANDLE_VERSION = 7
+CANDLE_VERSION = 8
 BUCKET_SEC = LATE_BUCKET_SEC
 MIN_T30_FRAMES = 120
 SPARSE_MEDIAN_GAP_SEC = 15.0
@@ -262,11 +262,18 @@ def _mark(horse_inflow: float, pool_inflow: float, threshold: float) -> str | No
     return "ordinary"
 
 
+_REVERSE_POOLS = {POOL_WIN, POOL_PLA, POOL_DBL_UP, POOL_DBL_DOWN}
+
+
 def _interval_inflows(
     before: dict[str, float],
     after: dict[str, float],
     pool_inflow: float,
+    *,
+    pool: str | None = None,
 ) -> dict[str, float]:
+    if pool in _REVERSE_POOLS:
+        return priced_interval_deltas(before, after, pool_inflow)
     return interval_holding_deltas(before, after, pool_inflow)
 
 
@@ -366,9 +373,12 @@ def _short_percents(
             continue
         m1 = _horse_money(t1, pool, prev1)
         m2 = _horse_money(t2, pool, prev2)
-        if horse not in m1 and horse not in m2:
+        if pool in _REVERSE_POOLS:
+            if horse not in m1 or horse not in m2:
+                continue
+        elif horse not in m1 and horse not in m2:
             continue
-        horse_inflow = _interval_inflows(m1, m2, pool_inflow).get(horse, 0.0)
+        horse_inflow = _interval_inflows(m1, m2, pool_inflow, pool=pool).get(horse, 0.0)
         pct = _rel_pct(horse_inflow, pool_inflow)
         if pct is not None:
             out.append(pct)
@@ -446,6 +456,7 @@ def _combined_interval(
             _horse_money(t1, pool, None),
             _horse_money(t2, pool, None),
             delta,
+            pool=pool,
         )
         for horse, amount in allocated.items():
             flows[horse] = flows.get(horse, 0.0) + amount
@@ -683,7 +694,14 @@ def build_candle_board(
                     continue
                 m1 = _horse_money(t1, pool, prev1)
                 m2 = _horse_money(t2, pool, prev2)
-                horse_inflow = _interval_inflows(m1, m2, pool_inflow or 0.0).get(horse, 0.0)
+                if pool in _REVERSE_POOLS and (horse not in m1 or horse not in m2):
+                    horse_rows[horse].append(
+                        _empty_candle(t_label, gap=False, blank=True, threshold=threshold)
+                    )
+                    continue
+                horse_inflow = _interval_inflows(
+                    m1, m2, pool_inflow or 0.0, pool=pool
+                ).get(horse, 0.0)
                 share = _share(m2, horse, p2)
                 if blank:
                     row = _empty_candle(t_label, gap=False, blank=True, threshold=threshold)

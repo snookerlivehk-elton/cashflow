@@ -26,6 +26,15 @@ def test_combo_shares_sum_to_two():
     assert shares["1"] == 0.75 and "4" not in shares
 
 
+def test_combo_999_still_excluded_from_reverse():
+    from cashflow.combo_inflow import combo_horse_money
+
+    odds = {"1_2": 4.0, "1_3": 8.0, "2_3": 8.0, "3_4": 999}
+    money = combo_horse_money(odds, 1_000_000)
+    assert "4" not in money
+    assert abs(sum(money.values()) - 1_000_000) < 1e-6
+
+
 def test_half_share_money_matches_combo_split():
     from cashflow.combo_inflow import combo_horse_money
 

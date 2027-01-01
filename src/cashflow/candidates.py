@@ -10,7 +10,7 @@ from bisect import bisect_right
 from datetime import datetime, timedelta
 from typing import Any, Mapping
 
-from .attribution import implied_investments, interval_holding_deltas
+from .attribution import implied_investments, priced_interval_deltas
 from .checkpoints import build_cumulative_series
 from .consensus import consensus_from_boards
 from .index_boards import gap_widen_scores, implied_shares, late_candidates
@@ -40,11 +40,14 @@ def gap_widen_scores_v2(now: OddsSnapshot, first: OddsSnapshot) -> dict[str, flo
     share0, share1 = implied_shares(first.pla), implied_shares(now.pla)
     inv0 = implied_investments(first.pla, first.pool_pla)
     inv1 = implied_investments(now.pla, now.pool_pla)
-    allocated = interval_holding_deltas(inv0, inv1, delta_pool)
+    allocated = priced_interval_deltas(inv0, inv1, delta_pool)
     out: dict[str, float] = {}
     for horse, score in scores.items():
-        before, after = share0.get(horse, 0.0), share1.get(horse, 0.0)
-        inflow = allocated.get(horse, 0.0) / delta_pool
+        before, after = share0.get(horse), share1.get(horse)
+        if before is None or after is None or horse not in allocated:
+            out[horse] = 0.0
+            continue
+        inflow = allocated[horse] / delta_pool
         out[horse] = score if score > 0 and after > before and inflow > before else 0.0
     return out
 

@@ -16,6 +16,7 @@ from cashflow.fund_board import (
     minute_snapshots,
     money_to_score,
 )
+from cashflow.attribution import implied_investments
 from cashflow.scoring_version import SCORING_VERSION
 from cashflow.store import JsonlSnapshotStore
 from cashflow.form_store import save_helper_form
@@ -65,6 +66,38 @@ def test_board_one_row_per_horse_without_combo_split():
     assert "rise" not in row["win"]
     assert "rise" not in row["pla"]
     assert "DBL" not in out["pools"]
+    assert SCORING_VERSION == 4
+
+
+def test_fund_board_excludes_999_without_writing_zero():
+    snaps = _series()
+    last = snaps[-1]
+    snaps[-1] = replace(
+        last,
+        win={**last.win, "3": 999.0},
+        pla={**last.pla, "2": 999.0},
+    )
+    snaps = seal_tail(snaps)
+    now = snaps[-1]
+    out = build_fund_board(snaps)
+    by_horse = {row["horse"]: row for row in out["rows"]}
+    assert "3" not in by_horse
+    assert now.win["3"] == 999.0
+    assert now.pla["2"] == 999.0
+    assert by_horse["2"]["odds_pla"] == 999.0
+    assert by_horse["2"]["pla"] is None
+    assert by_horse["2"]["win"]["money"] > 0
+    win_money = implied_investments(now.win, now.pool_win)
+    pla_money = implied_investments(now.pla, now.pool_pla)
+    assert "3" not in win_money
+    assert "2" not in pla_money
+    assert abs(sum(win_money.values()) - now.pool_win) < 1e-6
+    listed_win = sum(row["win"]["money"] for row in out["rows"])
+    assert abs(listed_win - now.pool_win) < 1e-6
+    assert by_horse["1"]["combined"]["money"] == (
+        by_horse["1"]["win"]["money"] + by_horse["1"]["pla"]["money"]
+    )
+    assert by_horse["2"]["combined"]["money"] == by_horse["2"]["win"]["money"]
     assert SCORING_VERSION == 4
 
 

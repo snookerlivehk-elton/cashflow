@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .lifecycle import should_attribute
 from .models import HorseDelta, OddsSnapshot, WinAttributionDelta
+from .sampling import PLACEHOLDER_ODDS
 from .seal import attribution_lifecycle
 
 DEFAULT_ODDS_LAG_MIN_DELTA_P = 50_000.0
@@ -64,8 +65,39 @@ def interval_holding_deltas(
     return allocate_interval_from_floor(raw, pool_delta)
 
 
+def priced_interval_deltas(
+    before: dict[str, float],
+    after: dict[str, float],
+    pool_delta: float,
+) -> dict[str, float]:
+    """Interval deltas only for horses with a holding on both frames.
+
+    A missing holding means that frame had no usable reverse price, such as
+    the 999 display cap. That absence is not written as a zero holding.
+    """
+    horses = set(before) & set(after)
+    raw = {horse: float(after[horse]) - float(before[horse]) for horse in horses}
+    return allocate_interval_from_floor(raw, pool_delta)
+
+
+def usable_reverse_odds(value: object) -> float | None:
+    """Odds that can enter reverse inference. 999 is a display cap, not a price."""
+    try:
+        odds = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if odds <= 0 or odds >= PLACEHOLDER_ODDS:
+        return None
+    return odds
+
+
 def implied_shares(odds: dict[str, float]) -> dict[str, float]:
-    weights = {h: 1.0 / o for h, o in odds.items() if o and o > 0}
+    weights: dict[str, float] = {}
+    for horse, raw in odds.items():
+        price = usable_reverse_odds(raw)
+        if price is None:
+            continue
+        weights[horse] = 1.0 / price
     total = sum(weights.values())
     if total <= 0:
         return {}
@@ -153,11 +185,11 @@ def attribute_pool_delta(
 
     inv1 = implied_investments({h: odds_t1[h] for h in common}, p1)
     inv2 = implied_investments({h: odds_t2[h] for h in common}, p2)
-    raw = {h: inv2[h] - inv1[h] for h in common}
-    allocated = allocate_interval_from_floor(raw, delta_p)
+    priced = [h for h in common if h in inv1 and h in inv2]
+    allocated = priced_interval_deltas(inv1, inv2, delta_p)
 
     horses: list[HorseDelta] = []
-    for h in common:
+    for h in priced:
         d_i = allocated[h]
         share = (d_i / delta_p) if abs(delta_p) >= 1e-9 else None
         horses.append(
