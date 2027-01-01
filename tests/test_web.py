@@ -441,7 +441,9 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' }" in PAGE_HTML
     assert "defaultTab: 'overview'" in PAGE_HTML
     assert "{ id: 'overview', title: '總覽' }" in PAGE_HTML
-    assert "{ id: 'money', title: '綜合資金列表' }" in PAGE_HTML
+    assert "{ id: 'money', title: '資金表（展示）' }" in PAGE_HTML
+    assert "/api/fund-board" in PAGE_HTML
+    assert "1萬＝0.1分" in PAGE_HTML
     assert 'id="liveOverviewPanel" data-section-tab="overview"' in PAGE_HTML
     assert 'id="moneyListPanel" data-section-tab="money" hidden' in PAGE_HTML
     assert "function renderLiveOverview(" in PAGE_HTML
@@ -503,8 +505,8 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "查看最近已存賽日" in PAGE_HTML
     assert 'id="histMoneyListPanel"' in PAGE_HTML
     assert "金額由彩池和賠率估算，不是官方單馬投注額。" in PAGE_HTML
-    assert "連贏和位置Q 沒有真實組合賠率時只顯示彩池總額" in PAGE_HTML
-    assert "不補造每匹馬份額" in PAGE_HTML
+    assert "連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分" in PAGE_HTML
+    assert "不顯示每匹馬拆分" in PAGE_HTML
     hist_load = PAGE_HTML[
         PAGE_HTML.find("async function loadHistScene()") : PAGE_HTML.find("async function loadOps()")
     ]

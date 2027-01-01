@@ -78,6 +78,7 @@ from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .poller import Poller, PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .combo_store import ComboStore, default_combo_dir
+from .fund_board import build_fund_board, build_fund_horse, minute_snapshots
 from .money_list import build_money_list
 from .finalize import (
     FINALIZE_INTERVAL_SEC,
@@ -429,6 +430,64 @@ PAGE_HTML = """<!DOCTYPE html>
     .money-list td.ml-total { grid-column: span 2; }
     .money-list td.ml-total .ml-main, .money-list td.ml-total .ml-sub { display: inline; }
     .money-list td.ml-cell::before { content: attr(data-label); display: block; font-size: 0.66rem; color: var(--muted); }
+  }
+  .fund-banner {
+    background: #fff4d6; border: 1px solid #e0b44a; color: #7a4b00;
+    font-size: 0.95rem; font-weight: 700; text-align: center;
+    padding: 0.45rem 0.7rem; margin: 0 0 0.7rem; border-radius: 4px;
+  }
+  .fund-pools {
+    display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center;
+    background: #f8fafc; color: #1b2430; border: 1px solid #c9d2dc;
+    padding: 0.45rem 0.7rem; margin: 0 0 0.7rem; font-size: 0.82rem;
+  }
+  .fund-pools b { font-weight: 700; }
+  .fund-wrap { overflow-x: auto; background: #fff; border-radius: 4px; }
+  table.funds {
+    width: 100%; min-width: 760px; border-collapse: collapse; table-layout: fixed;
+    color: #1b2430; font-size: 0.86rem; background: #fff;
+  }
+  table.funds th, table.funds td {
+    border: 1px solid #c5ced8; text-align: center; padding: 0.4rem 0.2rem; height: 2.1rem;
+  }
+  table.funds thead th {
+    background: #1a3d7c; color: #fff; font-weight: 700; font-size: 0.78rem; line-height: 1.25;
+  }
+  table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
+  table.funds .horse-link {
+    background: none; border: 0; color: #1548a0; font: inherit; font-weight: 700;
+    cursor: pointer; padding: 0;
+  }
+  table.funds .odds.fly { color: #c05612; font-weight: 800; }
+  table.funds .odds.chase { color: #1e5bb8; font-weight: 800; }
+  table.funds .odds .tag { display: inline-block; margin-left: 3px; font-size: 0.7rem; font-weight: 800; }
+  table.funds .score { font-weight: 700; }
+  table.funds .score.anom { background: #2e9a3a !important; color: #fff; }
+  table.funds .score.severe { background: #8a4b22 !important; color: #fff; }
+  table.funds .score.burst { color: #9b0f1a; font-weight: 800; }
+  table.funds .score.anom.burst, table.funds .score.severe.burst {
+    color: #9b0f1a; text-shadow: 0 0 2px #fff, 0 0 3px #fff;
+  }
+  table.funds .up { color: #1f7a2e; font-size: 0.7rem; margin-left: 2px; font-weight: 800; }
+  table.funds .score.anom .up, table.funds .score.severe .up { color: #fff; }
+  table.funds .score.burst .up, table.funds .score.anom.burst .up, table.funds .score.severe.burst .up { color: #9b0f1a; }
+  table.funds tr.ml-focus td { outline: 2px solid #e87722; }
+  .fund-legend { display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; margin-top: 0.7rem; font-size: 0.78rem; color: var(--muted); }
+  .fund-swatch { width: 0.85rem; height: 0.85rem; display: inline-block; vertical-align: -2px; margin-right: 0.25rem; }
+  .fund-swatch.green { background: #2e9a3a; }
+  .fund-swatch.brown { background: #8a4b22; }
+  .fund-replay {
+    display: flex; flex-wrap: wrap; gap: 0.45rem 0.8rem; align-items: center;
+    margin: 0 0 0.55rem; font-size: 0.82rem; color: var(--muted);
+  }
+  .fund-replay input { width: min(280px, 100%); }
+  .fund-detail { margin-top: 0.85rem; }
+  .fund-detail table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  .fund-detail th, .fund-detail td { border-bottom: 1px solid var(--line); padding: 0.3rem 0.35rem; text-align: right; }
+  .fund-detail th:first-child, .fund-detail td:first-child { text-align: left; }
+  @media (max-width: 640px) {
+    table.funds { min-width: 720px; font-size: 0.78rem; }
+    table.funds th, table.funds td { padding: 0.32rem 0.12rem; }
   }
   .pool-strip {
     display: flex; flex-wrap: wrap; gap: 0.45rem 0.9rem; margin: 0.35rem 0 0.7rem;
@@ -803,15 +862,16 @@ PAGE_HTML = """<!DOCTYPE html>
       <p class="live-overview-legend" id="liveOverviewLegend">馬號由熱到冷：<span><i class="heat-hot"></i>熱 ≤5</span><span><i class="heat-mid"></i>中 ≤12</span><span><i class="heat-cold"></i>冷</span></p>
       <div id="liveOverview"><p class="empty">載入中…</p></div>
       <h2>異動列</h2>
-      <p class="hint">只列達到現有突發門檻、大額，或獨贏落飛／回飛的紀錄。點一筆會跳到該馬在綜合資金列表的位置。門檻沿用現行絕對金額。</p>
+      <p class="hint">只列達到現有突發門檻、大額，或獨贏落飛／回飛的紀錄。點一筆會跳到該馬在資金表的位置。門檻沿用現行絕對金額。</p>
       <div class="move-list" id="liveMoveList"><p class="empty">尚無異動</p></div>
       <p class="offday-link" id="offdayHistoryLink" hidden><button type="button" class="action" id="offdayHistoryBtn">查看最近已存賽日</button></p>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
-      <h2>綜合資金列表</h2>
-      <p class="hint">每匹馬一行，金額由彩池總額和賠率估算。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。合計流入是全彩池流入，有組合賠率時包含連贏和位置Q。流入按最新一個突發時間格計算。流入達到突發門檻標「突發」，超過門檻 4 倍標「大額」。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。有組合賠率時，連贏和位置Q 顯示半份估算金額，全場合計等於該彩池總額。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示，兩邊不要加總。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。封盤後停在封盤時的數字。金額單位：萬。</p>
+      <h2>資金表（展示）</h2>
+      <p class="hint">展示用單場資金表，每匹馬一行。分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。落飛標在獨贏賠率，位置追趕標在位置賠率。分類流入達到現行突發門檻時，數字用深紅粗體，並以綠色標異常；超過門檻 4 倍以棕色標非常異常。未開跑場次即時更新。即日已跑完場次可在同一介面以 1 分鐘快照回放，只顯示該分鐘已累計的投注額和分數，不重算區間。臨場和回放在同一時刻的累計數字相同。指數、突發、落飛、位置追趕仍按原來時間格。點馬號可看該馬分類分數和賠率。孖寶欄先不做。此表不進入正式綜合指數，也不改突發正式計分。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
+      <div class="fund-detail" id="fundHorseDetail" hidden></div>
     </section>
     <section class="panel" id="intervalTopPanel" data-section-tab="interval" hidden>
       <h2>區間資金指數</h2>
@@ -954,10 +1014,11 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="pool-strip" id="histPoolStrip" aria-label="歷史彩池總額"></div>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money" hidden>
-      <h2>綜合資金列表</h2>
-      <p class="hint">與臨場同一張表，按所選賽日和場次讀已存資料。各彩池持份分開列出：獨贏、位置、連贏、位置Q、孖寶。有組合賠率時，連贏和位置Q 顯示半份估算金額，全場合計等於該彩池總額。連贏和位置Q 沒有真實組合賠率時只顯示彩池總額，不補造每匹馬份額。孖寶參照獨贏賠率拆分。孖寶上、孖寶下分開展示。正式資金指數的獨贏側已含孖寶。每一欄旁邊保留市場熱門名次。金額單位：萬。</p>
+      <h2>資金表（展示）</h2>
+      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。已跑完場次可用 1 分鐘快照回放，顯示該分鐘已累計的投注額和分數，不重算區間。點馬號可看該馬分類分數和賠率。孖寶欄先不做。正式綜合指數和突發正式計分不變。</p>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
+      <div class="fund-detail" id="histFundHorseDetail" hidden></div>
     </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
@@ -1197,6 +1258,8 @@ const state = {
   histCandlePick: null,
   histDaysLoaded: false,
   liveMoneyList: null,
+  fundReplayAt: null,
+  histFundReplayAt: null,
   histReturnsPool: 'WIN',
   histReturnsFrom: '',
   histReturnsTo: '',
@@ -1231,7 +1294,7 @@ const SECTION_PAGES = {
     primary: ['overview', 'money'],
     tabs: [
       { id: 'overview', title: '總覽' },
-      { id: 'money', title: '綜合資金列表' },
+      { id: 'money', title: '資金表（展示）' },
       { id: 'interval', title: '區間資金指數' },
       { id: 'rank', title: '累計名次指數' },
       { id: 'shorten', title: '落飛指數（參考）' },
@@ -1251,7 +1314,7 @@ const SECTION_PAGES = {
     primary: ['returns', 'money'],
     tabs: [
       { id: 'returns', title: '模擬投注回報' },
-      { id: 'money', title: '綜合資金列表' },
+      { id: 'money', title: '資金表（展示）' },
       { id: 'candles', title: '資金陰陽燭' },
       { id: 'rankcurve', title: '歷史區間排名曲線' },
       { id: 'rank', title: '歷史累計名次指數' },
@@ -1833,6 +1896,7 @@ async function refreshSceneStatus() {
   renderSceneNav('sceneNav', scenes, state.scene, async (n) => {
     const token = beginSceneSwitch();
     state.scene = n;
+    state.fundReplayAt = null;
     state.lastJumpedFrom = null;
     await refreshSceneStatus();
     if (Number(state.scene) !== Number(n) || token !== state.sceneSwitchSeq) {
@@ -2596,26 +2660,45 @@ function paintPoolStrip(stripId, data) {
 function marketRankText(row) {
   return row && row.market_rank != null ? ('市場熱門名次 第 ' + row.market_rank) : '市場熱門名次 —';
 }
-function renderMoneyList(data, boardId, metaId) {
+function fundPoolText(label, value) {
+  const text = value == null || Number.isNaN(Number(value))
+    ? '—'
+    : Math.round(Number(value)).toLocaleString('en-HK');
+  return '<span>' + label + ' <b>' + text + '</b></span>';
+}
+function fundScoreCell(cell) {
+  if (!cell) return '<td class="score">—</td>';
+  const mark = cell.mark;
+  const cls = ['score'];
+  if (mark === 'large') cls.push('severe');
+  else if (mark === 'burst') cls.push('anom');
+  if (mark === 'burst' || mark === 'large') cls.push('burst');
+  const arrow = cell.rise ? '<span class="up">▲</span>' : '';
+  return '<td class="' + cls.join(' ') + '">' + (cell.score_text || '—') + arrow + '</td>';
+}
+function fundOddsCell(odds, flag, tag, kind) {
+  const cls = flag ? ('odds ' + kind) : 'odds';
+  return '<td class="' + cls + '">' + fmtOdds(odds)
+    + (flag ? '<span class="tag">' + tag + '</span>' : '') + '</td>';
+}
+function renderFundBoard(data, boardId, metaId, detailId) {
   const box = $(boardId || 'moneyListBoard');
   const meta = $(metaId || 'moneyListMeta');
+  const detail = $(detailId || 'fundHorseDetail');
   if (!box) return;
+  if (detail) { detail.hidden = true; detail.innerHTML = ''; }
   const rows = (data && data.rows) || [];
   const win = data && data.window;
-  const dbl = (data && data.double) || {};
   const pools = (data && data.pools) || {};
   if (meta) {
     meta.textContent = [
-      '金額單位：萬',
-      data && data.sealed ? '已封盤' : '',
-      win ? '區間 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2) : '',
-      data && data.threshold ? '突發門檻 ' + moneyWan(data.threshold) + ' · 大額超過 ' + moneyWan(data.large_threshold) : '',
+      data && data.score_rule_zh ? data.score_rule_zh : '1萬＝0.1分',
+      data && data.sealed ? '已封盤' : '臨場',
+      data && data.as_of ? '快照 ' + shortTime(data.as_of) : '',
+      data && data.replay ? '回放該分鐘累計' : '',
+      data && data.threshold ? '突發門檻沿用現行絕對金額' : '',
       win && !data.threshold ? '間隔過長，不標突發' : '',
-      rows.length && !data.has_combos ? '連贏、位置Q 尚無真實組合賠率，只顯示彩池總額，不補造每匹馬份額' : '',
-      pools.QIN != null ? '連贏總額 ' + moneyWan(pools.QIN) : '',
-      pools.QPL != null ? '位置Q總額 ' + moneyWan(pools.QPL) : '',
-      dbl.up_pool != null ? '孖寶 ' + moneyWan(dbl.up_pool) : '',
-      dbl.down_pool != null ? '上關孖寶 ' + moneyWan(dbl.down_pool) : '',
+      rows.length && !data.has_combos ? '連贏、位置Q 尚無組合賠率，不顯示每匹馬拆分' : '',
     ].filter(Boolean).join(' · ');
   }
   if (!rows.length) {
@@ -2623,40 +2706,135 @@ function renderMoneyList(data, boardId, metaId) {
     return;
   }
   const combos = !!data.has_combos;
-  const showUp = !!dbl.has_up;
-  const showDown = !!dbl.has_down;
-  let html = renderPoolChart(rows, pools);
-  html += '<table class="money-list"><thead><tr><th>馬</th><th>市場熱門名次</th><th>獨贏</th><th>位置</th>'
-    + (showUp ? '<th>孖寶上</th>' : '')
-    + (showDown ? '<th>孖寶下</th>' : '')
-    + '<th>合計</th>'
-    + (combos ? '<th>連贏</th><th>位置Q</th>' : '') + '</tr></thead><tbody>';
+  const minutes = (data && data.minutes) || [];
+  const hist = boardId === 'histMoneyListBoard';
+  let html = '';
+  if (data && minutes.length && (data.sealed || data.replay)) {
+    let idx = minutes.length - 1;
+    const at = data.replay_at || data.as_of;
+    const found = minutes.findIndex((item) => item.fetched_at === at);
+    if (found >= 0) idx = found;
+    html += '<div class="fund-replay">回放 1 分鐘快照 '
+      + '<input type="range" min="0" max="' + (minutes.length - 1) + '" value="' + idx
+      + '" data-fund-replay="' + (hist ? 'hist' : 'live') + '">'
+      + '<strong>' + (minutes[idx].label || '') + '</strong>'
+      + '<span>只顯示該分鐘已累計的投注額和分數，不重算區間</span></div>';
+  } else if (data && !data.sealed) {
+    html += '<div class="fund-replay">臨場即時更新</div>';
+  }
+  html += '<div class="fund-banner">展示，非正式綜合指數</div>';
+  html += '<div class="fund-pools">'
+    + fundPoolText('獨贏', pools.WIN)
+    + fundPoolText('位置', pools.PLA)
+    + fundPoolText('連贏', pools.QIN)
+    + fundPoolText('位置Q', pools.QPL)
+    + '<span>分數：1萬＝0.1分</span></div>';
+  html += '<div class="fund-wrap"><table class="funds"><thead><tr>'
+    + '<th>馬號</th><th>獨贏賠率</th><th>位置賠率</th><th>綜合分數</th>'
+    + '<th>獨贏分數</th><th>位置分數</th>';
+  if (combos) html += '<th>連贏分數</th><th>位置Q分數</th>';
+  html += '</tr></thead><tbody>';
   rows.forEach((row) => {
-    html += '<tr data-horse="' + row.horse + '"><td class="ml-horse"><span class="ml-num">' + row.horse + '</span>'
-      + '<span class="ml-sub">' + fmtOdds(row.odds_win) + ' / ' + fmtOdds(row.odds_pla) + '</span></td>'
-      + '<td class="ml-cell" data-label="市場熱門名次"><span class="ml-main mono">'
-      + (row.market_rank == null ? '—' : row.market_rank) + '</span></td>'
-      + moneyCell('獨贏', moneyWan(row.win.money), moneyFlow(row.win.inflow) + ' · ' + marketRankText(row), row.win)
-      + moneyCell('位置', moneyWan(row.pla.money), moneyFlow(row.pla.inflow) + ' · ' + marketRankText(row), row.pla)
-      + (showUp ? moneyCell('孖寶上', moneyWan(row.dbl_up && row.dbl_up.money), moneyFlow(row.dbl_up && row.dbl_up.inflow) + ' · ' + marketRankText(row), row.dbl_up) : '')
-      + (showDown ? moneyCell('孖寶下', moneyWan(row.dbl_down && row.dbl_down.money), moneyFlow(row.dbl_down && row.dbl_down.inflow) + ' · ' + marketRankText(row), row.dbl_down) : '')
-      + moneyCell('合計', moneyFlow(row.total.inflow), '', row.total, 'ml-total')
-      + (combos ? comboCell('連贏', row.qin, pools.QIN, data.threshold, data.large_threshold) + comboCell('位置Q', row.qpl, pools.QPL, data.threshold, data.large_threshold) : '')
-      + '</tr>';
+    html += '<tr data-horse="' + row.horse + '"><td>'
+      + '<button type="button" class="horse-link" data-fund-horse="' + row.horse + '">' + row.horse + '</button></td>'
+      + fundOddsCell(row.odds_win, row.fly, '落', 'fly')
+      + fundOddsCell(row.odds_pla, row.chase, '追', 'chase')
+      + fundScoreCell(row.combined)
+      + fundScoreCell(row.win)
+      + fundScoreCell(row.pla);
+    if (combos) html += fundScoreCell(row.qin) + fundScoreCell(row.qpl);
+    html += '</tr>';
   });
-  box.innerHTML = html + '</tbody></table>';
+  html += '</tbody></table></div>';
+  html += '<div class="fund-legend">'
+    + '<span><i class="fund-swatch green"></i>綠色：異常</span>'
+    + '<span><i class="fund-swatch brown"></i>棕色：非常異常</span>'
+    + '<span>▲ 向上箭頭：累計分數上升</span>'
+    + '<span>橙色獨贏賠率：落飛</span>'
+    + '<span>藍色位置賠率：位置追趕</span>'
+    + '<span>深紅粗體數字：突發</span></div>';
+  box.innerHTML = html;
+  box.querySelectorAll('[data-fund-horse]').forEach((btn) => {
+    btn.onclick = () => openFundHorse(btn.getAttribute('data-fund-horse'), data, detailId);
+  });
+  const slider = box.querySelector('[data-fund-replay]');
+  if (slider) {
+    slider.oninput = () => {
+      const item = minutes[Number(slider.value)];
+      if (!item) return;
+      if (hist) {
+        state.histFundReplayAt = item.fetched_at;
+        loadHistMoneyList(null, state.histDateId, state.histScene);
+      } else {
+        state.fundReplayAt = item.fetched_at;
+        loadMoneyList(state.loadSeq, state.scene);
+      }
+    };
+  }
+}
+function fundDetailScore(cell) {
+  if (!cell) return '—';
+  return (cell.score_text || '—') + ' / ' + moneyWan(cell.money);
+}
+async function openFundHorse(horse, board, detailId) {
+  const box = $(detailId || 'fundHorseDetail');
+  if (!box || !horse) return;
+  const scene = board && board.scene_num != null ? board.scene_num : state.scene;
+  const dateId = board && board.date_id != null ? board.date_id : null;
+  box.hidden = false;
+  box.innerHTML = '<p class="empty">載入馬匹詳細…</p>';
+  try {
+    let url = '/api/fund-horse?scene=' + encodeURIComponent(scene)
+      + '&horse=' + encodeURIComponent(horse);
+    if (dateId != null) url += '&date_id=' + encodeURIComponent(dateId);
+    if (board && board.replay && board.replay_at) url += '&at=' + encodeURIComponent(board.replay_at);
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    const rows = data.intervals || [];
+    if (!rows.length) {
+      box.innerHTML = '<p class="empty">' + (data.empty_reason || '尚無區間') + '</p>';
+      return;
+    }
+    const combos = !!data.has_combos;
+    let html = '<h3>馬 ' + horse + ' 區間分類分數和賠率</h3>';
+    html += '<p class="hint">分數／原始估算金額（萬）。原始金額只放在此詳細介面。</p>';
+    html += '<div class="fund-wrap"><table><thead><tr><th>時間</th><th>獨贏賠率</th><th>位置賠率</th>'
+      + '<th>綜合</th><th>獨贏</th><th>位置</th>';
+    if (combos) html += '<th>連贏</th><th>位置Q</th>';
+    html += '</tr></thead><tbody>';
+    rows.forEach((row) => {
+      html += '<tr><td>' + shortTime(row.fetched_at) + '</td><td>' + fmtOdds(row.odds_win)
+        + '</td><td>' + fmtOdds(row.odds_pla) + '</td><td>' + fundDetailScore(row.combined)
+        + '</td><td>' + fundDetailScore(row.win) + '</td><td>' + fundDetailScore(row.pla) + '</td>';
+      if (combos) html += '<td>' + fundDetailScore(row.qin) + '</td><td>' + fundDetailScore(row.qpl) + '</td>';
+      html += '</tr>';
+    });
+    box.innerHTML = html + '</tbody></table></div>';
+  } catch (e) {
+    box.innerHTML = '<p class="err">' + (e.message || e) + '</p>';
+  }
 }
 async function loadMoneyList(seq, scene) {
   seq = seq == null ? state.loadSeq : seq;
   scene = scene == null ? state.scene : scene;
   try {
-    const res = await fetch('/api/money-list?scene=' + encodeURIComponent(scene));
-    const data = await res.json();
+    let boardUrl = '/api/fund-board?scene=' + encodeURIComponent(scene);
+    if (state.fundReplayAt) boardUrl += '&at=' + encodeURIComponent(state.fundReplayAt);
+    const [moneyRes, boardRes] = await Promise.all([
+      fetch('/api/money-list?scene=' + encodeURIComponent(scene)),
+      fetch(boardUrl),
+    ]);
+    const money = await moneyRes.json();
+    const data = await boardRes.json();
     if (!liveLoadCurrent(seq, scene)) return;
-    if (!res.ok) throw new Error(data.error || res.statusText);
-    state.liveMoneyList = data;
-    renderMoneyList(data, 'moneyListBoard', 'moneyListMeta');
-    paintPoolStrip('livePoolStrip', data);
+    if (!moneyRes.ok) throw new Error(money.error || moneyRes.statusText);
+    if (!boardRes.ok) throw new Error(data.error || boardRes.statusText);
+    state.liveMoneyList = money;
+    state.liveFundBoard = data;
+    if (!data.sealed && !data.replay) state.fundReplayAt = null;
+    renderFundBoard(data, 'moneyListBoard', 'moneyListMeta', 'fundHorseDetail');
+    paintPoolStrip('livePoolStrip', money);
     renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
@@ -2666,14 +2844,20 @@ async function loadMoneyList(seq, scene) {
 }
 async function loadHistMoneyList(seq, dateId, scene) {
   try {
-    const res = await fetch('/api/money-list?scene=' + encodeURIComponent(scene)
-      + '&date_id=' + encodeURIComponent(dateId));
-    const data = await res.json();
+    let q = '?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId);
+    if (state.histFundReplayAt) q += '&at=' + encodeURIComponent(state.histFundReplayAt);
+    const [moneyRes, boardRes] = await Promise.all([
+      fetch('/api/money-list?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId)),
+      fetch('/api/fund-board' + q),
+    ]);
+    const money = await moneyRes.json();
+    const data = await boardRes.json();
     if (!histLoadCurrent(seq, dateId, scene)) return;
-    if (!res.ok) throw new Error(data.error || res.statusText);
-    state.histMoneyList = data;
-    renderMoneyList(data, 'histMoneyListBoard', 'histMoneyListMeta');
-    paintPoolStrip('histPoolStrip', data);
+    if (!moneyRes.ok) throw new Error(money.error || moneyRes.statusText);
+    if (!boardRes.ok) throw new Error(data.error || boardRes.statusText);
+    state.histMoneyList = money;
+    renderFundBoard(data, 'histMoneyListBoard', 'histMoneyListMeta', 'histFundHorseDetail');
+    paintPoolStrip('histPoolStrip', money);
   } catch (e) {
     if (!histLoadCurrent(seq, dateId, scene)) return;
     if ($('histMoneyListBoard')) $('histMoneyListBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
@@ -4723,6 +4907,7 @@ async function loadHistory() {
     }
     renderSceneNav('histSceneNav', sceneNums, state.histScene, (n) => {
       state.histScene = n;
+      state.histFundReplayAt = null;
       state.histRankCurveHorses = null;
       state.histTimelineKey = null;
       state.histSceneSeq += 1;
@@ -5791,6 +5976,52 @@ def money_list_payload(
         previous_snapshots=previous,
         last_scene=last_scene,
     )
+    payload["scene_num"] = scene
+    payload["date_id"] = date_id
+    return payload
+
+
+def _scene_snaps(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+) -> tuple[list, int | None]:
+    snaps = store.load_scene(scene, date_id=date_id)
+    if date_id is None and snaps and snaps[-1].date_id is not None:
+        date_id = snaps[-1].date_id
+        snaps = [s for s in snaps if s.date_id == date_id]
+    return snaps, date_id
+
+
+def fund_board_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+    at: str | None = None,
+) -> dict[str, Any]:
+    """Display-only funds table. Does not write files or change official scores."""
+    snaps, date_id = _scene_snaps(store, scene=scene, date_id=date_id)
+    payload = build_fund_board(snaps, at=at)
+    payload["scene_num"] = scene
+    payload["date_id"] = date_id
+    if at:
+        payload["minutes"] = minute_snapshots(snaps)
+    return payload
+
+
+def fund_horse_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    horse: str,
+    date_id: int | None = None,
+    at: str | None = None,
+) -> dict[str, Any]:
+    """One horse's interval category scores and odds. Read only."""
+    snaps, date_id = _scene_snaps(store, scene=scene, date_id=date_id)
+    payload = build_fund_horse(snaps, horse, at=at)
     payload["scene_num"] = scene
     payload["date_id"] = date_id
     return payload
@@ -7097,6 +7328,41 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         scene_count=poller_count,
                         known_scenes=state.scenes,
                     ),
+                ))
+                return
+            if path == "/api/fund-board":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                at = (qs.get("at") or [None])[0]
+                self._json(200, fund_board_payload(
+                    state.store,
+                    scene=scene,
+                    date_id=request_date_id(state, date_id),
+                    at=str(at) if at else None,
+                ))
+                return
+            if path == "/api/fund-horse":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    horse = str((qs.get("horse") or [""])[0]).strip()
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                if not horse:
+                    self._json(400, {"error": "missing horse"})
+                    return
+                at = (qs.get("at") or [None])[0]
+                self._json(200, fund_horse_payload(
+                    state.store,
+                    scene=scene,
+                    horse=horse,
+                    date_id=request_date_id(state, date_id),
+                    at=str(at) if at else None,
                 ))
                 return
             if path == "/api/rank-points":
