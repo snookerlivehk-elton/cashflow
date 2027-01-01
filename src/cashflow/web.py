@@ -478,15 +478,16 @@ PAGE_HTML = """<!DOCTYPE html>
     display: inline-block; margin-left: 0.2rem; font-size: 0.68rem; font-weight: 800; color: #9b0f1a;
   }
   .fund-summary {
-    display: flex; flex-wrap: wrap; gap: 0.45rem 0.9rem; align-items: center;
-    margin: 0 0 0.55rem; font-size: 0.8rem; color: #1b2430;
+    display: flex; flex-direction: column; gap: 0.35rem;
+    margin: 0 0 0.55rem; font-size: 0.84rem; color: #e8eef5;
   }
-  .fund-summary b { font-weight: 700; }
+  .fund-summary-row { display: flex; flex-wrap: wrap; gap: 0.4rem 0.55rem; align-items: center; }
+  .fund-summary b { font-weight: 700; color: #fff; }
   .fund-picks { display: inline-flex; flex-wrap: wrap; gap: 0.28rem; align-items: center; }
   .fund-pick {
     position: relative; display: inline-flex; align-items: center; justify-content: center;
     min-width: 1.55rem; height: 1.55rem; padding: 0 0.2rem; border-radius: 999px;
-    font-weight: 800; color: #1548a0;
+    font-weight: 800; color: #e8eef5;
   }
   .fund-pick.ringed { border: 2px solid #d4a017; background: #fff; color: #8a6a12; }
   .fund-pick.p1 { background: #d32f2f; border-color: #b71c1c; color: #fff; }
@@ -501,7 +502,10 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-pick.p2 .mark { color: #c8e6c9; }
   .fund-pick.p3 .mark { color: #bbdefb; }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
-  table.funds .horse-name { text-align: left; padding-left: 6px; color: #1548a0; font-weight: 700; }
+  table.funds thead .horse-name,
+  table.funds thead .horse-name .fund-sort { color: #fff; text-align: center; }
+  table.funds tbody .horse-name { text-align: left; padding-left: 6px; color: #1548a0; font-weight: 700; }
+  table.funds thead .fund-dbl { color: #fff; }
   table.funds .horse-link {
     background: none; border: 0; color: #1548a0; font: inherit; font-weight: 700;
     cursor: pointer; padding: 0;
@@ -775,6 +779,27 @@ PAGE_HTML = """<!DOCTYPE html>
     display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;
     margin: 0 0 0.85rem;
   }
+  #liveSectionTabs, #histSectionTabs {
+    display: flex; flex-wrap: nowrap; align-items: stretch; gap: 0;
+    overflow-x: auto; -webkit-overflow-scrolling: touch;
+    width: fit-content; max-width: 100%;
+    margin: 0 0 0.85rem; padding: 0.18rem;
+    border-radius: 999px; background: #243140;
+  }
+  #liveSectionTabs button, #histSectionTabs button {
+    flex: 0 0 auto; border: 0; border-radius: 999px;
+    background: transparent; color: #c5d0dc;
+    padding: 0.38rem 0.78rem; white-space: nowrap;
+  }
+  #liveSectionTabs button.active, #histSectionTabs button.active {
+    background: #15202b; color: #fff; border-color: transparent;
+  }
+  #liveSectionTabs .section-more,
+  #liveSectionTabs .section-more-menu,
+  #histSectionTabs .section-more,
+  #histSectionTabs .section-more-menu { display: none !important; }
+  #liveSectionTabs button[data-more-item="1"],
+  #histSectionTabs button[data-more-item="1"] { display: inline-flex; }
   .section-tabs button {
     font: inherit; border-radius: 6px; border: 1px solid var(--line);
     background: var(--panel); color: var(--muted); padding: 0.38rem 0.7rem;
@@ -1578,6 +1603,10 @@ function renderSectionTabs(page) {
   }
   nav.innerHTML = html;
   nav.classList.toggle('more-open', !!state.sectionMoreOpen[page]);
+  const activeBtn = nav.querySelector ? nav.querySelector('button.active') : null;
+  if (activeBtn && activeBtn.scrollIntoView) {
+    activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }
 }
 
 function redrawSectionCharts(page, tab) {
@@ -2835,11 +2864,12 @@ function fundSummaryHtml(data) {
   const hasResults = !!summary.has_results;
   const picks = (rows) => (rows || []).map((item) => fundPickHtml(item, hasResults)).join('')
     || '<span class="fund-pick">—</span>';
-  return '<div class="fund-summary"><span>正式指數摘要（不計入分類分數）</span>'
-    + '<span><b>' + (summary.consensus_zh || '綜合指數前 6') + '</b> <span class="fund-picks">'
-    + picks(summary.consensus) + '</span></span>'
-    + '<span><b>' + (summary.shorten_zh || '落飛指數') + '</b> <span class="fund-picks">'
-    + picks(summary.shorten) + '</span></span></div>';
+  return '<div class="fund-summary">'
+    + '<div class="fund-summary-row"><b>' + (summary.consensus_zh || '綜合指數前 6') + '</b>'
+    + '<span class="fund-picks">' + picks(summary.consensus) + '</span></div>'
+    + '<div class="fund-summary-row"><b>' + (summary.shorten_zh || '落飛指數') + '</b>'
+    + '<span class="fund-picks">' + picks(summary.shorten) + '</span></div>'
+    + '</div>';
 }
 function renderFundBoard(data, boardId, metaId, detailId) {
   const box = $(boardId || 'moneyListBoard');
@@ -2870,7 +2900,7 @@ function renderFundBoard(data, boardId, metaId, detailId) {
   const hist = boardId === 'histMoneyListBoard';
   const sort = fundSortState(hist);
   const sorted = fundSortedRows(rows, sort);
-  let html = fundSummaryHtml(data);
+  let html = '';
   if (data && minutes.length && (data.sealed || data.replay)) {
     let idx = minutes.length - 1;
     const at = data.replay_at || data.as_of;
@@ -2891,6 +2921,7 @@ function renderFundBoard(data, boardId, metaId, detailId) {
     + fundPoolText('位置Q', pools.QPL)
     + '<span>分數：1萬＝0.1分</span>'
     + '<span>熱錢＝已有分類估算投注額加總，孖寶先不加</span></div>';
+  html += fundSummaryHtml(data);
   html += '<div class="fund-wrap"><table class="funds"><thead><tr>'
     + fundSortHead('馬號', 'horse', sort, 'fund-horse')
     + fundSortHead('馬名', 'name', sort, 'horse-name')

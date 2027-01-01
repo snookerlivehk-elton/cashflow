@@ -451,6 +451,11 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "綜合分數" not in PAGE_HTML
     assert "<th>綜合</th>" not in PAGE_HTML
     assert "熱錢＝已有分類估算投注額加總" in PAGE_HTML
+    assert "綜合＝" not in PAGE_HTML
+    assert "fund-summary-row" in PAGE_HTML
+    assert "綜合指數前 6" in PAGE_HTML
+    assert "落飛指數" in PAGE_HTML
+    assert "fundSortHead('馬名', 'name', sort, 'horse-name')" in PAGE_HTML
     assert "熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算" in PAGE_HTML
     assert "綜合指數" in PAGE_HTML
     assert "展示，非正式綜合指數" not in PAGE_HTML
@@ -486,6 +491,9 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert 'id="intervalTopPanel" data-section-tab="interval" hidden' in PAGE_HTML
     assert ">更多<" in PAGE_HTML
     assert "data-more-item" in PAGE_HTML
+    assert "#liveSectionTabs, #histSectionTabs" in PAGE_HTML
+    assert "border-radius: 999px; background: #243140" in PAGE_HTML
+    assert "#liveSectionTabs button[data-more-item=\"1\"]" in PAGE_HTML
     assert "單馬彩池曲線" not in PAGE_HTML
     assert "horsePoolCurve" not in PAGE_HTML
     live_html = PAGE_HTML[PAGE_HTML.find('id="view-live"') : PAGE_HTML.find('id="view-history"')]
