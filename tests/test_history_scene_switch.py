@@ -203,10 +203,10 @@ function get(url) {{
   await evalJs("setSectionTab('history', 'checkpoint')");
   await evalJs("document.querySelector('#histSceneNav button[data-scene=\\"1\\"]').click()");
   await new Promise((r) => setTimeout(r, 1200));
-  const first = await evalJs("document.getElementById('histCpMeta').textContent + '|' + document.getElementById('histMeta').innerText");
+      const first = await evalJs("document.getElementById('histCpMeta').textContent + '|' + document.getElementById('histRaceCard').innerText + '|' + document.getElementById('histMeta').innerText");
   await evalJs("document.querySelector('#histSceneNav button[data-scene=\\"2\\"]').click()");
   await new Promise((r) => setTimeout(r, 1200));
-  const second = await evalJs("document.getElementById('histCpMeta').textContent + '|' + document.getElementById('histMeta').innerText + '|' + document.getElementById('histCpBoard').innerText");
+      const second = await evalJs("document.getElementById('histCpMeta').textContent + '|' + document.getElementById('histRaceCard').innerText + '|' + document.getElementById('histMeta').innerText + '|' + document.getElementById('histCpBoard').innerText");
   console.log(JSON.stringify({{first, second}}));
   ws.close();
   child.kill();
