@@ -49,7 +49,7 @@ BODY = r"""
       HIDDEN_RACE_TABS.splice(HIDDEN_RACE_TABS.indexOf('shorten'), 1);
       setSectionTab('live', 'shorten');
       const restored = !$('indexShortenPanel').hidden && !!$('indexShortenBoard').textContent;
-      const hist = JSON.stringify(sectionTabsFor('history')) === JSON.stringify(sectionTabsFor('live'));
+      const hist = JSON.stringify(sectionTabsFor('history').slice(0, -1)) === JSON.stringify(sectionTabsFor('live')) && sectionTabsFor('history').pop().id === 'returns';
       setSectionTab('live', 'interval'); setSectionTab('live', 'overview');
       return [home, list, jump, empty, copied.endsWith('/api/v1/live-picks?board=rank&scene=6'), !$('moneyListPanel').hidden, gone, kept, only, safe, restored, hist];
     })()`));
@@ -88,7 +88,7 @@ HIST = r"""
   console.log(JSON.stringify(await run(`(async () => {
     const $ = (id) => document.getElementById(id);
     const names = (id) => Array.from(document.querySelectorAll('#' + id + ' > [data-section]')).map((b) => b.textContent).join();
-    const r = {tabs: names('histSectionTabs') === names('liveSectionTabs') && names('histSectionTabs') === '資金表（展示）,區間資金指數'
+    const r = {tabs: names('liveSectionTabs') === '資金表（展示）,區間資金指數' && names('histSectionTabs') === names('liveSectionTabs') + ',模擬投注回報'
       && !$('histMoneyListPanel').hidden && !$('histRaceChrome').hidden && !!$('dayNav').children.length};
     state.histAnomalies = {events: [{horse: '2', t: '2026-12-16T19:59:00+08:00', amount: 500000}]};
     renderHistMoves();
@@ -104,6 +104,10 @@ HIST = r"""
     for (let i = 0; i < 50 && !histIndexFrames.view; i++) await new Promise((f) => setTimeout(f, 100));
     r.step = $('histIntervalCumMeta').textContent.includes('T15 節點') && !indexFrames.view;
     r.quiet = !calls.some((u) => /curves|replay|hypothetical-returns|consensus/.test(u));
+    document.querySelector('#histSectionTabs [data-section="returns"]').click();
+    for (let i = 0; i < 50 && $('histReturnsBoard').textContent.includes('載入模擬'); i++) await new Promise((f) => setTimeout(f, 100));
+    r.returns = !$('histReturnsPanel').hidden && $('histRaceChrome').hidden && calls.some((u) => u.includes('hypothetical-returns'))
+      && !$('histReturnsBoard').textContent.includes('載入模擬');
     return r;
   })()`)));
   child.kill(); process.exit(0);
@@ -126,6 +130,6 @@ def test_history_matches_live(tmp_path):
         proc = subprocess.run(["node", str(script), chrome, str(port), str(tmp_path / "c")],
                               capture_output=True, text=True, timeout=90)
         assert proc.returncode == 0, proc.stderr
-        assert json.loads(proc.stdout) == dict.fromkeys(["tabs", "jump", "interval", "step", "quiet"], True)
+        assert json.loads(proc.stdout) == dict.fromkeys(["tabs", "jump", "interval", "step", "quiet", "returns"], True)
     finally:
         httpd.shutdown()

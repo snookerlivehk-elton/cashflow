@@ -93,8 +93,8 @@ from .finalize import (
     finalize_pending_days,
     persist_sealed_display,
 )
-from .history_archive import archived_history_days, history_scene_snapshots
-from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention
+from .history_archive import archived_day_scenes, archived_history_days, history_scene_snapshots
+from .retention import DEFAULT_RETENTION_RACE_DAYS, apply_retention, archive_path
 from .store import JsonlSnapshotStore, meeting_date_id
 from .changelog import changelog_payload, render_changelog_html
 
@@ -1363,7 +1363,6 @@ PAGE_HTML = """<!DOCTYPE html>
       <p class="hint">最新一段間隔剛達到突發金額門檻的馬。按該格合計金額由大至小排列，金額相同時再按馬號。顯示時間、ΔWIN、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏＋位置。這一段不再達標就會下榜。</p>
       <div id="histAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
-  </section>
     <section class="panel" id="histCandlePanel" data-section-tab="candles" hidden>
       <h2>資金陰陽燭</h2>
       <p class="hint">每根燭是該馬在 30 秒一格的資金流入，相對該彩池同一格流入的百分比。百分比只表示集中程度。該馬流入為負時，百分比為負。百分比可以超過 100%，例如其他馬這一格流入為負。彩池流入低於現行突發門檻時留空；該馬絕對流入未達門檻標普通流入，達到門檻才標突發，超過 4 倍標大額。各彩池分開：獨贏、位置、孖寶上、孖寶下。孖寶參照該場獨贏賠率拆分，不是真實投注佔比。連贏和位置Q 沒有組合賠率時只顯示彩池總額。綜合燭先把獨贏、位置、本場孖寶，以及有組合賠率時的連贏、位置Q 半份加總，再除以這些彩池的合計流入，不是把各彩池百分比平均。孖寶下不併入綜合。沒有組合賠率時，綜合只含獨贏、位置和本場孖寶，並說明缺少連贏、位置Q；這兩個彩池總額不計入分母。缺幀標出，不補造高低。燭身同一顏色。收市高於開市畫空心，收市低於開市畫實心。影線是高和低。圖上有時間刻度，點一格可看該格時間、開高低收和流入。窄螢幕可左右滑動看完整時間。保留窗口內的賽日讀已存燭圖，打開頁面不重算。更早且已壓縮的賽日從壓縮快照重畫陰陽燭和節點。沒有壓縮快照時會寫明，不補造。金額單位：萬。</p>
@@ -1604,7 +1603,7 @@ const state = {
 };
 
 // Live and history share these tabs. Ids in HIDDEN_RACE_TABS stay out of both navigations;
-// remove one to show that tab again. candles and returns exist on history only.
+// remove one to show that tab again. returns and candles exist on history only.
 const RACE_TABS = [
   { id: 'money', title: '資金表（展示）' },
   { id: 'interval', title: '區間資金指數' },
@@ -1615,7 +1614,7 @@ const RACE_TABS = [
   { id: 'anomaly', title: '即時流入異常（參考）' },
 ];
 const RACE_PRIMARY_TABS = ['money'];
-const HIDDEN_RACE_TABS = ['shorten', 'gap', 'cum', 'burst', 'anomaly', 'candles', 'returns'];
+const HIDDEN_RACE_TABS = ['shorten', 'gap', 'cum', 'burst', 'anomaly', 'candles'];
 
 const SECTION_PAGES = {
   live: {
@@ -1628,7 +1627,7 @@ const SECTION_PAGES = {
     nav: 'histSectionTabs',
     defaultTab: 'money',
     primary: RACE_PRIMARY_TABS,
-    tabs: RACE_TABS.concat([{ id: 'candles', title: '資金陰陽燭' }, { id: 'returns', title: '模擬投注回報' }]),
+    tabs: RACE_TABS.concat([{ id: 'returns', title: '模擬投注回報' }, { id: 'candles', title: '資金陰陽燭' }]),
   },
   stats: {
     nav: 'statsSectionTabs',
@@ -5743,7 +5742,8 @@ async function loadHistory() {
     $('histHint').textContent = '保留約 ' + (data.keep_race_days || 15)
       + ' 個賽馬日 · 現有 ' + (data.date_ids || []).length
       + ' 日'
-      + (archivedDays.length ? ' · 已壓縮 ' + archivedDays.length + ' 日' : '');
+      + (archivedDays.length ? ' · 已壓縮 ' + archivedDays.length + ' 日可回看' : '')
+      + ' · 更早的模擬投注可在模擬投注回報查看';
     if (!days.length) {
       $('dayNav').innerHTML = '';
       $('histSceneNav').innerHTML = '';
@@ -6957,6 +6957,50 @@ def money_list_last_scene(state: "AppState", date_id: int | None) -> int | None:
     return meeting_last_scene(
         state.store, date_id, scene_count=poller_count, known_scenes=state.scenes,
     )
+
+
+class _ArchivedDay:
+    """Read-only stand-in for the store over one compressed race day."""
+
+    def __init__(self, store: JsonlSnapshotStore, date_id: int, scenes: dict[int, list]) -> None:
+        self.path = store.path
+        self.combos = store.combos
+        self.date_id = date_id
+        self.scenes = scenes
+
+    def load_scene(self, scene: int, date_id: int | None = None) -> list:
+        return list(self.scenes.get(int(scene), [])) if date_id in (None, self.date_id) else []
+
+    def scenes_for(self, date_id: int) -> list[int]:
+        return sorted(self.scenes)
+
+
+_ARCHIVED: dict[tuple[str, int], tuple[tuple[int, int], _ArchivedDay]] = {}
+_ARCHIVED_LOCK = threading.Lock()
+
+
+def history_store(store: JsonlSnapshotStore, date_id: int | None) -> Any:
+    """The store, or the compressed day when history asks for one no longer stored."""
+    if date_id is None or store.has_date(int(date_id)):
+        return store
+    try:
+        st = archive_path(store.path, date_id).stat()
+    except OSError:
+        return store
+    key, stamp = (str(store.path), int(date_id)), (st.st_mtime_ns, st.st_size)
+    with _ARCHIVED_LOCK:
+        hit = _ARCHIVED.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        scenes, error = archived_day_scenes(store, int(date_id))
+        if error or not scenes:
+            return store
+        day = _ArchivedDay(store, int(date_id), scenes)
+        _ARCHIVED.pop(key, None)
+        _ARCHIVED[key] = (stamp, day)
+        while len(_ARCHIVED) > 2:
+            del _ARCHIVED[next(iter(_ARCHIVED))]
+        return day
 
 
 def _scene_snaps(
@@ -8476,7 +8520,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 if date_id is not None:
                     self._json(200, leaderboard_payload(
-                        state.store, scene=scene, window=window, date_id=date_id,
+                        history_store(state.store, date_id), scene=scene, window=window, date_id=date_id,
                         min_delta_i=state.min_delta_i, min_delta_p=state.min_delta_p,
                     ))
                     return
@@ -8538,7 +8582,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._json(
                     200,
                     anomalies_payload(
-                        state.store, scene=scene, date_id=request_date_id(state, date_id)
+                        history_store(state.store, date_id), scene=scene, date_id=request_date_id(state, date_id)
                     ),
                 )
                 return
@@ -8552,7 +8596,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._json(
                     200,
                     index_boards_payload(
-                        state.store, scene=scene, date_id=request_date_id(state, date_id)
+                        history_store(state.store, date_id), scene=scene, date_id=request_date_id(state, date_id)
                     ),
                 )
                 return
@@ -8574,7 +8618,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 resolved_date = request_date_id(state, date_id)
                 self._json(200, money_list_payload(
-                    state.store,
+                    history_store(state.store, date_id),
                     scene=scene,
                     date_id=resolved_date,
                     last_scene=money_list_last_scene(state, resolved_date),
@@ -8589,7 +8633,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 at = (qs.get("at") or [None])[0]
                 self._json(200, fund_board_payload(
-                    state.store,
+                    history_store(state.store, date_id),
                     scene=scene,
                     date_id=request_date_id(state, date_id),
                     at=str(at) if at else None,
@@ -8604,7 +8648,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 at = (qs.get("at") or [None])[0]
                 self._json(200, flow_trend_payload(
-                    state.store, scene=scene, date_id=request_date_id(state, date_id), at=str(at) if at else None,
+                    history_store(state.store, date_id), scene=scene, date_id=request_date_id(state, date_id), at=str(at) if at else None,
                 ))
                 return
             if path == "/api/index-step":
@@ -8616,7 +8660,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 at = (qs.get("at") or [None])[0]
                 self._json(200, index_step_payload(
-                    state.store, scene=scene, date_id=request_date_id(state, date_id), at=str(at) if at else None,
+                    history_store(state.store, date_id), scene=scene, date_id=request_date_id(state, date_id), at=str(at) if at else None,
                 ))
                 return
             if path in {"/api/fund-frames", "/api/index-frames"}:
@@ -8635,7 +8679,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     except Exception:  # noqa: BLE001
                         log.exception("fund frames lookup failed")
                 if body is None:
-                    self._json(200, {"ready": False, "pending": state.fund_frames is not None})
+                    self._json(200, {"ready": False, "pending": state.fund_frames is not None
+                        and history_store(state.store, date_id) is state.store})
                     return
                 self._send_gzip(body)
                 return
@@ -8652,7 +8697,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 at = (qs.get("at") or [None])[0]
                 self._json(200, fund_horse_payload(
-                    state.store,
+                    history_store(state.store, date_id),
                     scene=scene,
                     horse=horse,
                     date_id=request_date_id(state, date_id),
@@ -8669,7 +8714,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._json(
                     200,
                     pool_index_payload(
-                        state.store, scene=scene, date_id=request_date_id(state, date_id)
+                        history_store(state.store, date_id), scene=scene, date_id=request_date_id(state, date_id)
                     ),
                 )
                 return
@@ -8683,7 +8728,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._json(
                     200,
                     rank_points_payload(
-                        state.store, scene=scene, date_id=request_date_id(state, date_id)
+                        history_store(state.store, date_id), scene=scene, date_id=request_date_id(state, date_id)
                     ),
                 )
                 return

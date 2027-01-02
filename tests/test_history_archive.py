@@ -160,3 +160,33 @@ def test_history_page_mentions_archived_days():
     assert "沒有壓縮快照時會寫明" in PAGE_HTML
     assert "checkpointButtonHtml(f, board, history)" in PAGE_HTML
     assert "封盤前 " in PAGE_HTML
+
+
+def test_archived_day_serves_funds_and_interval_read_only(tmp_path):
+    from cashflow import fund_frames as ff
+    from cashflow.web import fund_board_payload
+
+    state = _archived_state(tmp_path, keep_candle_file=True, keep_checkpoint=True)
+    state.fund_frames = ff.FundFrames(state.store)
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    httpd = _server(state)
+    try:
+        q = "?scene=2&date_id=575"
+        board = _get(httpd, "/api/fund-board" + q)[1]
+        assert board["rows"] and board["date_id"] == 575
+        at = "&at=" + board["timeline"]["frames"][1].replace("+", "%2B")
+        assert _get(httpd, "/api/fund-board" + q + at)[1]["replay"]
+        assert _get(httpd, "/api/money-list" + q)[0] == 200
+        assert _get(httpd, "/api/flow-trend" + q)[1]["trend"]
+        assert _get(httpd, "/api/index-step" + q)[1]["bars"]
+        assert _get(httpd, "/api/index-step" + q + at)[1]["intervals"]
+        assert _get(httpd, "/api/leaderboard" + q)[1]["snapshot_count"] > 1
+        assert _get(httpd, "/api/rank-points" + q)[1]["snapshot_count"] > 1
+        assert _get(httpd, "/api/pool-index" + q)[1]["as_of"]
+        assert _get(httpd, "/api/anomalies" + q)[0] == 200
+        assert _get(httpd, "/api/fund-horse" + q + "&horse=" + str(board["rows"][0]["horse"]))[1]["intervals"]
+        assert _get(httpd, "/api/index-frames" + q)[1] == {"ready": False, "pending": False}
+        assert not fund_board_payload(state.store, scene=2, date_id=575)["rows"]
+    finally:
+        httpd.shutdown()
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
