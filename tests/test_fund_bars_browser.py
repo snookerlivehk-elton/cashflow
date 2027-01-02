@@ -15,7 +15,7 @@ HEAD = BROWSER[: BROWSER.index("  await send('Page.navigate'")]
 BODY = r"""
   const out = {};
   for (const [page, query, id, tab, scope, width] of [
-    ['history', '?page=history', 'histMoneyListBoard', 'rank', 'hist', 1280],
+    ['history', '?page=history', 'histMoneyListBoard', 'interval', 'hist', 1280],
     ['live', '?scene=6', 'moneyListBoard', 'interval', 'live', 360],
     ['live', '?scene=5', 'moneyListBoard', 'interval', 'live', 1280]]) {
     await send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 600});
@@ -77,7 +77,7 @@ BODY = r"""
       window.fetch = real;
       if ('${scope}' === 'hist') {
         tap('[data-pool="WIN"]');
-        r.follows = r.follows && ok() && document.getElementById('histPoolRankBoard').textContent !== '載入中…';
+        r.follows = r.follows && ok() && document.getElementById('histPoolIntervalBoard').textContent !== '載入中…';
         tap('[data-pool=""]');
       }
       tap('[data-fund-step="1"]');
