@@ -11,6 +11,7 @@ until each node has combination odds. 熱錢 does not add 孖寶.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
@@ -28,7 +29,7 @@ from .attribution import (
     implied_investments,
     interval_holding_deltas,
 )
-from .checkpoints import build_checkpoint_board
+from .checkpoints import SEALED_LABEL, build_checkpoint_board, resolve_post_time
 from .consensus import METHOD_LABELS, consensus_from_boards
 from .curves import DEFAULT_LATE_WINDOW_SEC
 from .index_boards import build_index_boards, odds_above_one
@@ -36,6 +37,7 @@ from .leaderboard import DISCLAIMER, build_live_leaderboard, race_state_for
 from .lifecycle import estimate_minutes_from_time_bar
 from .models import OddsSnapshot, parse_fetched_at
 from .money_list import inflow_mark
+from .parse import HKT
 from .rank_points import build_interval_rank_points
 from .ranking import horse_sort_key
 from .result_store import ResultStore, default_results_dir
@@ -43,6 +45,7 @@ from .sampling import (
     BASELINE_PENDING_ZH,
     FAR_BUCKET_SEC,
     LATE_BUCKET_SEC,
+    resolve_baseline,
     sample_grid,
     scene_post_time,
     snapshot_time,
@@ -75,7 +78,8 @@ HINT_ZH = (
     "落飛指數、位置追趕指數和突發流入指數只在上方指數區；突發流入指數前 6 補上次數。"
     "孖寶上、孖寶下欄先留空，未有每個節點組合賠率前不顯示、不估算。"
     "表上方可用指數選擇看綜合指數、落飛指數及其他指數前 6，按下總覽列出各類前 6，不計入分類分數。"
-    "回放以 1 分鐘快照顯示該刻已累計的投注額和分數。對照欄和標記跟著該時刻更新。"
+    "時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤，左右箭頭每次移動一幀有變化的快照，"
+    "顯示該刻已累計的投注額和分數。對照欄和標記跟著該時刻更新。"
     "此表不進入正式綜合指數，也不改突發正式計分。"
 )
 
@@ -88,6 +92,9 @@ RISE_LATE_ANOM = 0.30
 RISE_SEVERE = 0.80
 
 CATEGORY_KEYS = ("win", "pla", "qin", "qpl")
+
+# Main nodes on the funds-table timeline. Official checkpoints keep T-4.
+TIMELINE_OFFSETS_MIN = (30, 15, 10, 5, 3, 2, 1)
 
 
 def money_to_score(amount: float | None) -> float | None:
@@ -313,6 +320,103 @@ def minute_snapshots(snapshots: list[OddsSnapshot]) -> list[dict[str, str]]:
     ]
 
 
+def _frame_content(snap: OddsSnapshot) -> tuple:
+    return (
+        snap.win,
+        snap.pla,
+        snap.pool_win,
+        snap.pool_pla,
+        _pool_amount(snap, "QIN"),
+        _pool_amount(snap, "QPL"),
+        snap.combo,
+    )
+
+
+def _timeline_start(snaps: list[OddsSnapshot], grid) -> int:
+    """First frame whose truncated series already has a baseline."""
+    if not grid.fallback:
+        return grid.start
+    for i in range(grid.start, grid.end + 1):
+        if resolve_baseline(snaps[: i + 1], post_dt=grid.post_dt) is not None:
+            return i
+    return grid.end
+
+
+def fund_timeline(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
+    """Steppable frames and main nodes for the funds-table timeline.
+
+    A frame is a stored snapshot whose odds or pools differ from the one
+    before. Nodes count back from 封盤 like the checkpoints; before 封盤 they
+    count back from the scheduled post time. Each node shows the last frame
+    at or before its time.
+    """
+    empty = {"anchor": None, "anchor_at": None, "frames": [], "nodes": []}
+    snaps, seal = sealed_view(snapshots)
+    if not snaps:
+        return empty
+    grid = sample_grid(snaps, seal=seal)
+    if grid.start is None:
+        return empty
+    start = _timeline_start(snaps, grid)
+    frames: list[str] = []
+    times: list[float] = []
+    prev = None
+    for i in range(start, grid.end + 1):
+        ts = snapshot_time(snaps[i])
+        if ts is None:
+            continue
+        content = _frame_content(snaps[i])
+        if prev is not None and content == prev:
+            if i != grid.end:
+                continue
+            if len(frames) > 1:
+                frames.pop()
+                times.pop()
+        prev = content
+        frames.append(snaps[i].fetched_at)
+        times.append(ts.timestamp())
+    if not frames:
+        return empty
+
+    if seal.sealed:
+        post, post_iso, anchor = resolve_post_time(snaps)
+        post = post if post.tzinfo is not None else post.replace(tzinfo=HKT)
+    else:
+        post = grid.post_dt if grid.post_dt is not None else scene_post_time(snaps)
+        post_iso = None if post is None else post.isoformat()
+        anchor = None if post is None else "scheduled"
+
+    nodes: list[dict[str, Any]] = []
+    for minutes in TIMELINE_OFFSETS_MIN:
+        node = {
+            "key": f"T-{minutes}",
+            "label": f"T{minutes}",
+            "target_at": None,
+            "fetched_at": None,
+            "status": "pending" if not seal.sealed else "missing",
+        }
+        if post is not None:
+            target = post - timedelta(minutes=minutes)
+            node["target_at"] = target.isoformat()
+            epoch = target.timestamp()
+            if epoch <= times[-1]:
+                i = bisect_right(times, epoch) - 1
+                if i >= 0:
+                    node["fetched_at"] = frames[i]
+                    node["status"] = "ready"
+                else:
+                    node["status"] = "missing"
+        nodes.append(node)
+    nodes.append({
+        "key": SEALED_LABEL,
+        "label": "封盤",
+        "target_at": post_iso if seal.sealed else None,
+        "fetched_at": frames[-1] if seal.sealed else None,
+        "status": "ready" if seal.sealed else "pending",
+    })
+    return {"anchor": anchor, "anchor_at": post_iso, "frames": frames, "nodes": nodes}
+
+
 def snapshots_through(snapshots: list[OddsSnapshot], at: str | None) -> list[OddsSnapshot]:
     """Snapshots at or before ``at``. Missing ``at`` keeps the full series."""
     if not at:
@@ -425,8 +529,15 @@ def _plain_combined(snap: OddsSnapshot, horse: str) -> dict[str, Any] | None:
     return _sum_cells(parts)
 
 
-def _replay_meta(payload: dict[str, Any], minutes: list[dict[str, str]], at: str | None) -> dict[str, Any]:
+def _replay_meta(
+    payload: dict[str, Any],
+    minutes: list[dict[str, str]],
+    at: str | None,
+    timeline: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     payload["minutes"] = minutes
+    if timeline is not None:
+        payload["timeline"] = timeline
     payload["replay"] = bool(at)
     payload["replay_at"] = at or payload.get("as_of")
     payload["snapshot_zh"] = "該刻累計快照，不重算區間"
@@ -555,8 +666,10 @@ def build_fund_board(
     snapshots: list[OddsSnapshot],
     *,
     at: str | None = None,
+    with_timeline: bool = True,
 ) -> dict[str, Any]:
     minutes = minute_snapshots(snapshots)
+    timeline = fund_timeline(snapshots) if with_timeline else None
     race_sealed = bool(sealed_view(snapshots)[1].sealed)
     if at:
         snapshots = snapshots_through(snapshots, at)
@@ -565,13 +678,13 @@ def build_fund_board(
         payload = _empty_payload([], reason="尚無快照")
         payload["sealed"] = race_sealed
         payload["sealed_zh"] = "封盤" if race_sealed else None
-        return _replay_meta(payload, minutes, at)
+        return _replay_meta(payload, minutes, at, timeline)
     grid = sample_grid(snaps, seal=seal)
     if grid.start is None:
         payload = _empty_payload(snaps, reason=BASELINE_PENDING_ZH)
         payload["sealed"] = race_sealed or seal.sealed
         payload["sealed_zh"] = "封盤" if payload["sealed"] else None
-        return _replay_meta(payload, minutes, at)
+        return _replay_meta(payload, minutes, at, timeline)
 
     rows, meta = _frame_rows(snaps, seal, attach_ref_columns=True)
     now = meta["now"]
@@ -618,7 +731,7 @@ def build_fund_board(
             else "開跑前 5 分鐘以前對照 3 分鐘前"
         ),
     }
-    return _replay_meta(payload, minutes, at)
+    return _replay_meta(payload, minutes, at, timeline)
 
 
 def _interval_frames(snaps: list[OddsSnapshot], grid) -> list[OddsSnapshot]:
@@ -645,7 +758,7 @@ def build_fund_horse(
     minutes = minute_snapshots(snapshots)
     if at:
         snapshots = snapshots_through(snapshots, at)
-    board = build_fund_board(snapshots, at=at)
+    board = build_fund_board(snapshots, at=at, with_timeline=False)
     snaps, seal = sealed_view(snapshots)
     out: dict[str, Any] = {
         "horse": horse,
@@ -668,6 +781,7 @@ def build_fund_horse(
         return out
     if at:
         wanted = {item["fetched_at"] for item in minutes if item["fetched_at"] <= (board.get("as_of") or at)}
+        wanted.add(board.get("as_of") or at)
         frames = [snap for snap in snaps[: grid.end + 1] if snap.fetched_at in wanted]
         out["hint_zh"] = "回放列出該馬每分鐘快照的累計分類分數、原始估算金額和賠率。不重算區間。"
     else:
