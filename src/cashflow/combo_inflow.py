@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from .attribution import interval_holding_deltas
+from .attribution import SpanInflow, interval_holding_deltas
 from .combo_store import ComboStore, default_combo_dir
 from .models import ComboMoney, OddsSnapshot
 
@@ -87,6 +87,45 @@ def combo_delta(t1: OddsSnapshot, t2: OddsSnapshot) -> tuple[dict[str, float], f
         for horse, amount in allocated.items():
             out[horse] = out.get(horse, 0.0) + amount
     return out, delta_pool
+
+
+class ComboSpan:
+    """連贏 and 位置Q inflow between the first and last stored combo frames.
+
+    Frames without combo odds in between are bridged.
+    """
+
+    def __init__(self) -> None:
+        self.spans: dict[str, SpanInflow] = {}
+        self._last: dict[str, tuple[dict[str, float], float]] = {}
+        self.used = False
+
+    def add(self, snap: OddsSnapshot, *, restart: bool = False) -> None:
+        if restart:
+            self._last.clear()
+        if snap.combo is None:
+            return
+        for pool, money in snap.combo.money.items():
+            total = snap.combo.pools[pool]
+            last = self._last.get(pool)
+            if last is not None and money:
+                self.used = True
+                self.spans.setdefault(pool, SpanInflow()).add_holdings(
+                    last[0], money, total - last[1]
+                )
+            if money:
+                self._last[pool] = (money, total)
+
+    @property
+    def pool(self) -> float:
+        return sum(span.pool for span in self.spans.values())
+
+    def inflow(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for span in self.spans.values():
+            for horse, amount in span.inflow().items():
+                out[horse] = out.get(horse, 0.0) + amount
+        return out
 
 
 def combo_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:

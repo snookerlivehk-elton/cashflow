@@ -56,7 +56,7 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | --- | --- |
 | `GET /` | SPA: 臨場 / 歷史 / 運維 |
 | `GET /api/health` | Health check |
-| `GET /api/leaderboard?scene=&window=` | Live rank from the latest adjacent snapshot interval (`window` is ignored) |
+| `GET /api/leaderboard?scene=&window=` | Live rank over a rolling time window (`window` is ignored) |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve. 已封盤場次只讀已存檔 |
 | `GET /api/candles?scene=&date_id=` | 已存每匹馬資金陰陽燭。歷史頁只讀此檔，打開頁面不重算 |
@@ -91,7 +91,7 @@ Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoin
 | `GET /api/v1/scenes` | Per-scene lifecycle list |
 | `GET /api/v1/history` | Retained ~15 race days + scene inventory |
 | `GET /api/v1/ops` | Ops events + dense-window snapshot gaps |
-| `GET /api/v1/leaderboard?scene=&window=` | Live adjacent-interval board (combined + WIN/PLA breakdown; `window` ignored) |
+| `GET /api/v1/leaderboard?scene=&window=` | Live rolling-window board (combined + WIN/PLA breakdown; `window` ignored) |
 | `GET /api/v1/curves?scene=&date_id=` | Lean late-window cum WIN/PLA series |
 | `GET /api/v1/checkpoints?scene=&label=&date_id=` | T-30…T-1 + SEALED interval rank/flow (`label` optional filter) |
 | `GET /api/v1/replay?scene=&index=&date_id=` | Curve scrub slice |
@@ -125,7 +125,7 @@ Suggested env vars:
 | `STORE_PATH` | `/data/snapshots.jsonl` (in image) / `data/snapshots.jsonl` locally | Snapshot JSONL |
 | `SCENE` | first of `SCENES` | Default scene in UI |
 | `SCENES` | `1,2,…,11` | Scene list + poller targets |
-| `WINDOW_SECONDS` | `0` | Ignored; live ranking uses the latest adjacent snapshot interval |
+| `WINDOW_SECONDS` | `0` | Ignored; live ranking picks the rolling window by time to post |
 | `ENABLE_POLLER` | `0` | `1` = background lifecycle poller thread |
 | `REFRESH_MODE` | `auto` | UI default: `auto` \| `5` \| `8` \| `10` \| `20` \| `30` \| `off` |
 | `MIN_INTERVAL` | `2` | Per-scene snapshot floor in seconds; timely/rank/odds for the same frame may run together |
@@ -190,7 +190,7 @@ cashflow poll --dry-run --max-polls 3 -v
 ### Leaderboard from store
 
 ```bash
-# latest adjacent snapshot interval (default)
+# rolling time window (default)
 cashflow rank --store data/snapshots.jsonl --scene 5
 
 cashflow rank --store data/snapshots.jsonl --scene 5 --json
@@ -273,7 +273,9 @@ cashflow checkpoints --store data/snapshots.jsonl --scene 5
 cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --json
 ```
 
-UI: live top board is the latest adjacent-snapshot interval; after 封盤 it freezes on the last interval before 封盤. **檢查點區間資金／排名** tabs stay for T-30…封盤 replay (SEALED shown as **封盤**). Cumulative boards remain as reference.
+UI: live top board covers a rolling window that ends at the latest changed frame and is recomputed on every update. The window is 20 minutes before T-120, 10 minutes from T-120 to T-30, 1 minute from T-30 to T-5 and 30 seconds from T-5. After 封盤 it freezes on the window ending at 封盤. Checkpoint nodes keep their node-to-node span.
+
+Inflow over any span is the direct difference between its two ends. When the pool grew and a horse's difference is negative, that horse gets 0 and the positive differences are scaled to the pool change. A shrinking pool keeps the raw differences. **檢查點區間資金／排名** tabs stay for T-30…封盤 replay (SEALED shown as **封盤**). Cumulative boards remain as reference.
 
 ### 累計名次指數
 
@@ -311,7 +313,7 @@ cashflow results --store data/snapshots.jsonl
 
 ### Scoring version and rebuild
 
-Checkpoints and 模擬投注 records carry `scoring_version` (currently 5; 孖寶 is independent and excluded from official scoring; unversioned records count as 1). Online reads keep older records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
+Checkpoints and 模擬投注 records carry `scoring_version` (currently 6; 孖寶 is independent and excluded from official scoring; unversioned records count as 1). Online reads keep older records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
 
 ```bash
 cashflow rebuild --date-id 572          # dry run: show differences

@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import timedelta
 
 from .attribution import (
-    accumulate_deltas,
     attribute_pla_delta,
     attribute_win_delta,
+    span_inflow,
 )
-from .combo_inflow import combo_changed, combo_delta, combo_ready
+from .combo_inflow import ComboSpan, combo_changed, combo_ready
 from .models import (
     Leaderboard,
     LeaderboardEntry,
@@ -27,6 +27,7 @@ from .ranking import (
     score_horse,
 )
 from .ranking import window_seconds as span_seconds
+from .sampling import rolling_start_index, rolling_window_sec, scene_post_time
 from .seal import effective_lifecycle, resolve_seal, sealed_view
 
 DISCLAIMER = (
@@ -225,17 +226,7 @@ def _snapshot_pair_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:
     return t1.win != t2.win or t1.pla != t2.pla or combo_changed(t1, t2)
 
 
-def live_interval_pair(
-    snapshots: list[OddsSnapshot],
-) -> tuple[OddsSnapshot, OddsSnapshot] | None:
-    """One adjacent pair for the live board.
-
-    Uses the latest interval whose WIN pool, PLA pool, or WIN/PLA odds
-    changed. A newer frame with the same pools and odds does not replace
-    that pair, so the ranking stays on the last interval that moved.
-    After 封盤, the search stops at the 封盤 anchor, so later confirmation
-    frames are not used. Returns None when no interval has changed yet.
-    """
+def _live_interval(snapshots: list[OddsSnapshot]):
     snaps, state = sealed_view(snapshots)
     if len(snaps) < 2:
         return None
@@ -243,8 +234,23 @@ def live_interval_pair(
     end_i = len(snaps) - 1 if anchor is None else anchor
     for i in range(end_i, 0, -1):
         if _snapshot_pair_changed(snaps[i - 1], snaps[i]):
-            return snaps[i - 1], snaps[i]
+            seconds = rolling_window_sec(snaps[i], scene_post_time(snaps))
+            return snaps[rolling_start_index(snaps, i, seconds): i + 1], seconds
     return None
+
+
+def live_interval_pair(
+    snapshots: list[OddsSnapshot],
+) -> tuple[OddsSnapshot, OddsSnapshot] | None:
+    """Start and end frames of the rolling window behind the live board.
+
+    The window ends at the latest frame whose pools or odds changed, so a newer
+    unchanged frame keeps the same ranking. Its length depends on the time to
+    post. After 封盤, the search stops at the 封盤 anchor. Returns None when no
+    interval has changed yet.
+    """
+    found = _live_interval(snapshots)
+    return None if found is None else (found[0][0], found[0][-1])
 
 
 def build_live_leaderboard(
@@ -255,11 +261,16 @@ def build_live_leaderboard(
     top_n: int | None = None,
     pla_weight: float = PLA_SCORE_WEIGHT,
 ) -> Leaderboard | None:
-    """Rank the full field by one adjacent ΔWIN+ΔPLA interval. No rolling sum."""
-    pair = live_interval_pair(snapshots)
-    if pair is None:
+    """Rank the full field by inflow across the rolling window."""
+    found = _live_interval(snapshots)
+    if found is None:
         return None
-    t1, t2 = pair
+    window, seconds = found
+    t1, t2 = window[0], window[-1]
+    combo = ComboSpan()
+    for snap in window:
+        combo.add(snap)
+    combo_used = combo_ready(t1, t2) or combo.used
     win_delta = attribute_win_delta(t1, t2, skip_unchanged=False)
     pla_delta = attribute_pla_delta(t1, t2, skip_unchanged=False)
     if win_delta is None:
@@ -272,9 +283,10 @@ def build_live_leaderboard(
         top_n=top_n,
         pla_weight=pla_weight,
         field_horses=field_horses_from_snapshots(snapshots),
-        combo=combo_delta(t1, t2),
-        combo_used=combo_ready(t1, t2),
+        combo=(combo.inflow(), combo.pool),
+        combo_used=combo_used,
     )
+    board.window = {"t1": t1.fetched_at, "t2": t2.fetched_at, "kind": f"rolling_{seconds}s"}
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
     life = effective_lifecycle(snaps)
     state, message = race_state_for(life, snaps)
@@ -316,21 +328,16 @@ def build_rolling_leaderboard(
 
     win_deltas = deltas_from_snapshots(windowed, skip_sealed=False, pool="WIN")
     pla_deltas = deltas_from_snapshots(windowed, skip_sealed=False, pool="PLA")
-    combo_by: dict[str, float] = {}
-    delta_pool_combo = 0.0
-    combo_used = False
-    for a, b in pair_snapshots(windowed):
-        if combo_ready(a, b):
-            combo_used = True
-        part, part_pool = combo_delta(a, b)
-        delta_pool_combo += part_pool
-        for horse, amount in part.items():
-            combo_by[horse] = combo_by.get(horse, 0.0) + amount
+    combo = ComboSpan()
+    for snap in windowed:
+        combo.add(snap)
+    combo_by, delta_pool_combo = combo.inflow(), combo.pool
+    combo_used = combo.used
     if not win_deltas and not pla_deltas and not combo_by:
         return None
 
-    win_totals = accumulate_deltas(win_deltas, drop_flagged=True) if win_deltas else {}
-    pla_totals = accumulate_deltas(pla_deltas, drop_flagged=True) if pla_deltas else {}
+    win_totals = span_inflow(win_deltas)
+    pla_totals = span_inflow(pla_deltas)
     t1, t2 = windowed[0], windowed[-1]
     delta_pool_win = t2.pool_win - t1.pool_win
     delta_pool_pla = t2.pool_pla - t1.pool_pla

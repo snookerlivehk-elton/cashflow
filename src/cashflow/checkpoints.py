@@ -22,8 +22,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from .attribution import attribute_pla_delta, attribute_win_delta
-from .combo_inflow import combo_delta, combo_ready
+from .attribution import (
+    SpanInflow,
+    allocate_interval_from_floor,
+    attribute_pla_delta,
+    attribute_win_delta,
+)
+from .combo_inflow import ComboSpan
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount, score_horse
 from .scoring_version import SCORING_VERSION, record_scoring_version
@@ -277,6 +282,8 @@ class _CumPoint:
     cum_combo: dict[str, float] = field(default_factory=dict)
     pool_combo: float = 0.0
     combo_used: bool = False
+    # Raw holding and pool change per pool since the first frame.
+    raw: dict[str, tuple[dict[str, float], float]] = field(default_factory=dict)
 
 
 def _label_for_offset(minutes: int) -> str:
@@ -331,13 +338,16 @@ def build_cumulative_series(
     pla_weight: float = PLA_SCORE_WEIGHT,
     seal: SealState | None = None,
 ) -> list[_CumPoint]:
-    """Full-resolution cumulative ΔWIN/ΔPLA along snapshots (no density downsample)."""
+    """Full-resolution cumulative inflow: each frame minus the first frame."""
     snaps = sorted(snapshots, key=lambda s: s.fetched_at)
     if not snaps:
         return []
     if seal is None:
         snaps, seal = sealed_view(snaps)
 
+    win_span, pla_span, combo_span = SpanInflow(), SpanInflow(), ComboSpan()
+    combo_span.add(snaps[0])
+    raw: dict[str, tuple[dict[str, float], float]] = {}
     cum_win: dict[str, float] = {}
     cum_pla: dict[str, float] = {}
     cum_combo: dict[str, float] = {}
@@ -385,34 +395,28 @@ def build_cumulative_series(
                     cum_combo=dict(cum_combo),
                     pool_combo=pool_combo,
                     combo_used=combo_used,
+                raw=raw,
                 )
             )
             continue
         d_win = attribute_win_delta(t1, t2)
         d_pla = attribute_pla_delta(t1, t2)
-        flags: list[str] = []
-        if d_win is not None:
-            flags.extend(d_win.flags)
-            if "field_changed" not in d_win.flags and "odds_lag" not in d_win.flags:
-                for h in d_win.horses:
-                    cum_win[h.horse] = (
-                        cum_win.get(h.horse, 0.0) + h.delta_investment_est
-                    )
+        flags: list[str] = list(d_win.flags) if d_win is not None else []
         if d_pla is not None:
-            for f in d_pla.flags:
-                if f not in flags:
-                    flags.append(f)
-            if "field_changed" not in d_pla.flags and "odds_lag" not in d_pla.flags:
-                for h in d_pla.horses:
-                    cum_pla[h.horse] = (
-                        cum_pla.get(h.horse, 0.0) + h.delta_investment_est
-                    )
-        d_combo, d_pool_combo = combo_delta(t1, t2)
-        if combo_ready(t1, t2) and "field_changed" not in flags:
+            flags.extend(f for f in d_pla.flags if f not in flags)
+        win_span.add_delta(d_win)
+        pla_span.add_delta(d_pla)
+        combo_span.add(t2, restart="field_changed" in flags)
+        if d_win is not None:
+            cum_win = win_span.inflow()
+        if d_pla is not None:
+            cum_pla = pla_span.inflow()
+        if combo_span.used:
             combo_used = True
-            pool_combo += d_pool_combo
-            for horse, amount in d_combo.items():
-                cum_combo[horse] = cum_combo.get(horse, 0.0) + amount
+            pool_combo = combo_span.pool
+            cum_combo = combo_span.inflow()
+        spans = {"WIN": win_span, "PLA": pla_span, **combo_span.spans}
+        raw = {pool: (dict(span.raw), span.pool) for pool, span in spans.items()}
         points.append(
             _CumPoint(
                 t=t2.fetched_at,
@@ -432,9 +436,45 @@ def build_cumulative_series(
                 cum_combo=dict(cum_combo),
                 pool_combo=pool_combo,
                 combo_used=combo_used,
+                raw=raw,
             )
         )
     return points
+
+
+def _span_between(a: _CumPoint, b: _CumPoint, pool: str) -> dict[str, float]:
+    """Inflow of one pool from ``a`` to ``b``, allocated once over that span."""
+    raw_a, pool_a = a.raw.get(pool, ({}, 0.0))
+    raw_b, pool_b = b.raw.get(pool, ({}, 0.0))
+    return allocate_interval_from_floor(
+        {h: raw_b.get(h, 0.0) - raw_a.get(h, 0.0) for h in set(raw_a) | set(raw_b)},
+        pool_b - pool_a,
+    )
+
+
+def span_parts(
+    a: _CumPoint, b: _CumPoint
+) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
+    """WIN, PLA and combo inflow between two points of one series."""
+    combo: dict[str, float] = {}
+    for pool in (set(a.raw) | set(b.raw)) - {"WIN", "PLA"}:
+        for horse, amount in _span_between(a, b, pool).items():
+            combo[horse] = combo.get(horse, 0.0) + amount
+    return _span_between(a, b, "WIN"), _span_between(a, b, "PLA"), combo
+
+
+def span_combined(a: _CumPoint, b: _CumPoint) -> dict[str, float]:
+    win, pla, combo = span_parts(a, b)
+    return _combined_cum(win, pla, cum_combo=combo)
+
+
+def _interp_raw(a: _CumPoint, b: _CumPoint, w: float):
+    out = {}
+    for pool in set(a.raw) | set(b.raw):
+        raw_a, pool_a = a.raw.get(pool, ({}, 0.0))
+        raw_b, pool_b = b.raw.get(pool, ({}, 0.0))
+        out[pool] = (_interp_dicts(raw_a, raw_b, w), _lerp(pool_a, pool_b, w))
+    return out
 
 
 def _lerp(a: float, b: float, w: float) -> float:
@@ -497,6 +537,7 @@ def sample_at(
                 cum_combo=cum_combo,
                 pool_combo=_lerp(left.pool_combo, right.pool_combo, w),
                 combo_used=left.combo_used or right.combo_used,
+                raw=_interp_raw(left, right, w),
             )
             return fused, "interpolate", 0.0, True
     if best_i < len(points) - 1:
@@ -524,6 +565,7 @@ def sample_at(
                 cum_combo=cum_combo,
                 pool_combo=_lerp(left.pool_combo, right.pool_combo, w),
                 combo_used=left.combo_used or right.combo_used,
+                raw=_interp_raw(left, right, w),
             )
             return fused, "interpolate", 0.0, True
 
@@ -657,16 +699,17 @@ def _rank_frame(
     interval_scored: list[tuple] = []
     cum_scored: list[tuple] = []
     horses = usable_horses(sample) or usable_horses(prev)
+    span_win, span_pla, span_combo = span_parts(prev, sample)
     for horse in horses:
         cw = sample.cum_win.get(horse, 0.0)
         cp = sample.cum_pla.get(horse, 0.0)
         cum = sample.cum.get(horse)
         if cum is None:
             cum = combined_amount(cw, cp, delta_combo=sample.cum_combo.get(horse, 0.0))
-        dw = cw - prev.cum_win.get(horse, 0.0)
-        dp = cp - prev.cum_pla.get(horse, 0.0)
+        dw = span_win.get(horse, 0.0)
+        dp = span_pla.get(horse, 0.0)
         cc = sample.cum_combo.get(horse, 0.0)
-        dc = cc - prev.cum_combo.get(horse, 0.0)
+        dc = span_combo.get(horse, 0.0)
         di = combined_amount(dw, dp, delta_combo=dc)
         if min_abs_delta_i and abs(di) < min_abs_delta_i:
             # Full-field boards keep every usable-odds horse; a positive

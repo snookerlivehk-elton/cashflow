@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any, Mapping
 
 from .attribution import implied_investments, interval_holding_deltas
-from .checkpoints import build_cumulative_series
+from .checkpoints import build_cumulative_series, span_combined
 from .consensus import consensus_from_boards
 from .index_boards import gap_widen_scores, implied_shares, late_candidates
 from .models import OddsSnapshot, parse_fetched_at
@@ -64,8 +64,9 @@ class IntervalWindow:
             return {}
         begin = max(0, bisect_right(self.times, at - timedelta(seconds=INTERVAL_WINDOW_SEC)) - 1)
         a, b = self.series[begin], self.series[end]
+        flows = span_combined(a, b)
         return {
-            horse: b.cum.get(horse, 0.0) - a.cum.get(horse, 0.0)
+            horse: flows.get(horse, 0.0)
             for horse in b.odds
             if b.odds.get(horse)
         }

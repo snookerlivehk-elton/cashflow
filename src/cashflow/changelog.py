@@ -10,11 +10,11 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "501de1d"
+LIVE_VERSION = "ea0ae7b"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
-    "線上計分版本 scoring_version 為 5，孖寶不再併入獨贏。"
+    "線上計分版本 scoring_version 為 6，區間流入改用滾動時間窗和頭尾相減，孖寶不併入獨贏。"
     "572–576 已存的檢查點和模擬投注仍是計分版本 4，標為舊版計分，沒有重建。"
     "這四個賽日仍沒有連贏和位置Q 組合賠率的時間序列，576 起才有。"
     "PR 81 改了區間流入分配，已存的檢查點和模擬投注沒有重建。"
@@ -26,6 +26,72 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-02",
+        "version": "ea0ae7b",
+        "pr": 101,
+        "title": "區間流入改用滾動時間窗和頭尾相減",
+        "summary": "負差額改為歸零，其餘按比例分攤彩池增量。區間資金指數改看滾動時間窗：T-120 前 20 分鐘，T-120 至 T-30 10 分鐘，T-30 至 T-5 1 分鐘，T-5 起 30 秒，每次更新都重算。一段時間的累計流入改用頭尾直接相減。突發流入的時間格、門檻和綜合指數權重不變，scoring_version 提高到 6。已鎖定的資料保持原樣。",
+        "features": [
+            "負差額歸零再按比例縮放",
+            "區間資金改用滾動時間窗",
+            "累計流入頭尾直接相減",
+            "scoring_version 提高到 6",
+        ],
+    },
+    {
+        "date": "2027-01-02",
+        "version": "241ce19",
+        "pr": 98,
+        "title": "歷史頁改讀預算快照",
+        "summary": "已封盤場次的資金表、各指數、曲線和檢查點預先存成快照，歷史頁同時載入各部分並壓縮傳輸。陰陽燭在打開該分頁時才載入。計分不變。",
+        "features": [
+            "歷史頁預算快照",
+            "並行載入並壓縮傳輸",
+        ],
+    },
+    {
+        "date": "2027-01-02",
+        "version": "affc4ac",
+        "pr": 97,
+        "title": "累計排名改為只在八個節點更新",
+        "summary": "區間資金指數頁的累計排名只在時間軸八個節點更新，逐幀時顯示最近一個已過的節點並註明節點。第一個節點之前不顯示排名。區間資金表仍逐幀更新。計分不變。",
+        "features": [
+            "累計排名只在八個節點更新",
+        ],
+    },
+    {
+        "date": "2027-01-02",
+        "version": "cd1f6bc",
+        "pr": 100,
+        "title": "收斂資金表指數卡片高度",
+        "summary": "減少資金表上方指數卡片的內距、間距和選擇按鈕佔位，適度縮小馬號圓圈，W、P、Q 標記完整顯示。只改樣式，指數計算不變。",
+        "features": [
+            "收斂資金表指數卡片高度",
+        ],
+    },
+    {
+        "date": "2027-01-02",
+        "version": "35b4df2",
+        "pr": 95,
+        "title": "新增數據更新監察和資料延遲提示",
+        "summary": "每次抓取的結果按賽日記錄。運維頁可看各場成功率、空檔、更新間隔，以及最終賠率和派彩是否收齊。臨場頁在資料延遲時提示。計分和抓取間隔不變。",
+        "features": [
+            "運維頁數據更新監察",
+            "臨場資料延遲提示",
+        ],
+    },
+    {
+        "date": "2027-01-02",
+        "version": "ec6b814",
+        "pr": 94,
+        "title": "抓取失敗按間隔分級重試，各場互不等待",
+        "summary": "抓取失敗後按該輪間隔最多重試 1 至 3 次，重試總時間不超過間隔，仍失敗就等下一輪。臨場逾時改為 3 秒，慢的場次不再拖住其他場次，遇到限流會暫停。抓取間隔和計分不變。",
+        "features": [
+            "抓取失敗分級重試",
+            "各場抓取互不等待",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "501de1d",
@@ -1064,46 +1130,11 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
-        "pr": 98,
-        "version": "",
-        "status": "未上線",
-        "title": "歷史頁改讀預算快照",
-        "summary": "已封盤場次的資金表、各指數、曲線和檢查點預先存成快照，歷史頁同時載入各部分並壓縮傳輸。陰陽燭在打開該分頁時才載入。計分不變。",
-    },
-    {
-        "pr": 97,
-        "version": "",
-        "status": "未上線",
-        "title": "累計排名改為只在八個節點更新",
-        "summary": "區間資金指數頁的累計排名只在時間軸八個節點更新，逐幀時顯示最近一個已過的節點並註明節點。第一個節點之前不顯示排名。區間資金表仍逐幀更新。計分不變。",
-    },
-    {
-        "pr": 100,
-        "version": "",
-        "status": "未上線",
-        "title": "收斂資金表指數卡片高度",
-        "summary": "減少資金表上方指數卡片的內距、間距和選擇按鈕佔位，適度縮小馬號圓圈，W、P、Q 標記完整顯示。只改樣式，指數計算不變。",
-    },
-    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",
         "title": "獨贏、位置反推排除 999",
         "summary": "擬在獨贏和位置反推時排除 999 賠率。做法已獲同意，尚未決定上線，分支與 main 有衝突。",
-    },
-    {
-        "pr": 94,
-        "version": "",
-        "status": "未上線",
-        "title": "抓取失敗按間隔分級重試，各場互不等待",
-        "summary": "抓取失敗後按該輪間隔最多重試 1 至 3 次，重試總時間不超過間隔，仍失敗就等下一輪。臨場逾時改為 3 秒，慢的場次不再拖住其他場次，遇到限流會暫停。抓取間隔和計分不變。",
-    },
-    {
-        "pr": 95,
-        "version": "",
-        "status": "未上線",
-        "title": "新增數據更新監察和資料延遲提示",
-        "summary": "每次抓取的結果按賽日記錄。運維頁可看各場成功率、空檔、更新間隔，以及最終賠率和派彩是否收齊。臨場頁在資料延遲時提示。計分和抓取間隔不變。",
     },
     {
         "pr": 65,

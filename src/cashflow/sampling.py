@@ -212,3 +212,46 @@ def sample_grid(
     return SampleGrid(
         baseline.index, tuple(points), post_dt, seal.sealed, end, baseline.fallback
     )
+
+
+# Rolling window of 區間資金, longest first: (minutes before post, seconds).
+# Longer windows early, where pools grow slowly; shorter ones near post.
+ROLLING_WINDOWS = ((MID_FROM_MIN, 1200), (LATE_FROM_MIN, 600), (5, 60))
+ROLLING_FINAL_SEC = 30
+
+
+def rolling_window_sec(snap: OddsSnapshot, post_dt: datetime | None) -> int:
+    """Length of the rolling window that ends at ``snap``."""
+    ts = snapshot_time(snap)
+    if post_dt is None or ts is None:
+        return ROLLING_WINDOWS[0][1]
+    minutes = (_aware(post_dt) - ts).total_seconds() / 60
+    for limit, seconds in ROLLING_WINDOWS:
+        if minutes > limit:
+            return seconds
+    return ROLLING_FINAL_SEC
+
+
+def rolling_start_index(
+    snaps: list[OddsSnapshot], end: int, seconds: float, usable=None
+) -> int:
+    """Latest frame at or before ``end - seconds``, else the earliest usable one.
+
+    The window never reaches back across a change of field. ``usable`` skips
+    frames that lack the data being compared.
+    """
+    end_ts = snapshot_time(snaps[end])
+    target = None if end_ts is None else end_ts.timestamp() - seconds
+    field = set(snaps[end].win)
+    start = end - 1
+    for i in range(end - 1, -1, -1):
+        snap = snaps[i]
+        if set(snap.win) != field:
+            break
+        if usable is not None and not usable(snap):
+            continue
+        start = i
+        ts = snapshot_time(snap)
+        if target is None or ts is None or ts.timestamp() <= target:
+            break
+    return start

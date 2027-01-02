@@ -338,7 +338,7 @@ def test_index_boards_do_not_change_live_rank_or_rank_points_or_pla_weight(tmp_p
     boards = index_boards_payload(store, scene=1)
     built = build_live_leaderboard(snaps, min_abs_delta_i=1, min_delta_p=1)
     assert PLA_SCORE_WEIGHT == 1.0
-    assert live["window"]["kind"] == "adjacent"
+    assert live["window"]["kind"] == "rolling_1200s"
     assert live["leaderboard"]
     assert points["rank_basis"] == "interval_rank_points"
     assert boards["shorten"]["top6"]
@@ -432,7 +432,7 @@ def test_index_boards_http_and_ui_copy(tmp_path):
 
         conn.request("GET", "/api/leaderboard?scene=1")
         live = json.loads(conn.getresponse().read())
-        assert live["window"]["kind"] == "adjacent"
+        assert live["window"]["kind"] == "rolling_1200s"
         assert "ratio" not in live["leaderboard"][0]
     finally:
         httpd.shutdown()
