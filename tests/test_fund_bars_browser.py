@@ -7,7 +7,7 @@ from test_fund_frames import BROWSER, _get, _store
 from test_fund_replay_browser import _serve
 
 from cashflow import fund_frames as ff
-from cashflow.fund_bars import pack_bars, segment_start, segment_starts
+from cashflow.fund_bars import pack_bars, segment_start, segment_starts, t30_frame
 from cashflow.fund_board import CATEGORY_KEYS, build_fund_board, fund_timeline
 from cashflow.index_frames import build_index_step
 
@@ -84,8 +84,11 @@ BODY = r"""
       r.back = !f.view && ok();
       tap('.fund-bar-col');
       r.detail = await until(() => document.querySelector('#' + f.prefix + 'Horse table'));
+      r.split = document.querySelectorAll('#' + f.prefix + 'Split .fund-split-parts span').length === 4;
       const cell = (score) => ({score, score_text: String(score)});
       const t = document.createElement('div');
+      const cut = (now, ref, t30, past) => { const s = fundBarSplit({combined: {score: now}, combined_ref: {score: ref}, t30}, past); return [s.pre, s.mid, s.added].join('/'); };
+      r.parts = [cut(10, 8, null, null), cut(10, 6, 7, 'x'), cut(10, 8, 5, 'x'), cut(10, 12, 5, 'x')].join(' ');
       t.innerHTML = fundBarsHtml({segment: {label: 'T10', to: 'T5', flows: true}}, [
         {horse: '1', odds: 30, combined: cell(5), flow: 40, held: 100}, {horse: '2', odds: 3, combined: cell(9), flow: 60, held: 900}]);
       const col = (c) => Array.from(t.querySelectorAll('.fund-bar-col ' + c)).map((e) => e.textContent).join();
@@ -94,7 +97,7 @@ BODY = r"""
       t.innerHTML = fundBarsHtml({}, [{horse: '1', combined: cell(5), combined_ref: cell(7)}, {horse: '2', combined: cell(3)}]);
       r.edge = Array.from(t.querySelectorAll('em')).map((e) => e.textContent).join() + t.querySelectorAll('.fund-bar-col .fund-bar-add:not(.none)').length;
       tap('[data-fund-bars-toggle]');
-      r.closed = !box.querySelector('.fund-bars-plot') && document.getElementById(f.prefix + 'Horse').hidden;
+      r.closed = !box.querySelector('.fund-bars-plot') && !document.getElementById(f.prefix + 'Split').innerHTML && document.getElementById(f.prefix + 'Horse').hidden;
       tap('[data-fund-bars-toggle]');
       return r;
     })()`);
@@ -123,8 +126,8 @@ def test_fund_bars(tmp_path):
         assert len(out) == 3
         for query, got in out.items():
             want = dict.fromkeys(
-                ["removed", "styled", "moving", "bars", "fits", "pools", "follows", "back", "detail", "closed"], True)
-            assert got == {**want, "edge": "-2.0,—0", "lean": "2,1|3.0,30|60,40|-30,+30|0.7,4.0|T10 → T5 流入"}, query
+                ["removed", "split", "styled", "moving", "bars", "fits", "pools", "follows", "back", "detail", "closed"], True)
+            assert got == {**want, "edge": "-2.0,—0", "parts": "8/0/2 6/0/4 5/3/2 5/5/0", "lean": "2,1|3.0,30|60,40|-30,+30|0.7,4.0|T10 → T5 流入"}, query
     finally:
         httpd.shutdown()
 
@@ -137,10 +140,10 @@ def test_bars_match_fund_board(tmp_path):
         board = build_fund_board(snaps, at=at, with_timeline=False)
         ref = build_fund_board(snaps, at=board["ref_at"]) if board["ref_at"] else {"rows": []}
         past = {r["horse"]: r for r in ref["rows"]}
-        as_of, ref_at, lookback, horses, cells, odds, seg = pack_bars([s for s in snaps if not at or s.fetched_at <= at])
+        as_of, ref_at, lookback, horses, cells, odds, seg, t30 = pack_bars([s for s in snaps if not at or s.fetched_at <= at])
         assert (as_of, ref_at, lookback) == (board["as_of"], board["ref_at"], board["ref_lookback_sec"])
         assert horses == [r["horse"] for r in board["rows"]]
-        assert odds == [r["odds_win"] for r in board["rows"]] and seg is None
+        assert odds == [r["odds_win"] for r in board["rows"]] and seg is None and t30 is None
         for c, key in enumerate(("combined", *CATEGORY_KEYS)):
             for i, row in enumerate(board["rows"]):
                 before = row["combined_ref"] if c == 0 else (past.get(row["horse"]) or {}).get(key)
@@ -168,6 +171,18 @@ def test_segment_runs_from_previous_node(tmp_path):
     assert cells[1][0] == [round(flows[h]) for h in bars[3]]
     assert abs(sum(cells[1][0]) - delta) <= len(bars[3])
     assert abs(sum(cells[0][0]) - sum(sum(c[0]) for c in cells[1:] if c)) <= 4 * len(bars[3])
+
+
+def test_holdings_at_t30(tmp_path):
+    snaps = _store(tmp_path).load_scene(5, date_id=571)
+    tl = fund_timeline(snaps)
+    t30 = t30_frame(tl)
+    at = pack_bars([s for s in snaps if s.fetched_at <= t30], [], t30)
+    assert at[7] is None
+    later = pack_bars(snaps, [], t30)
+    assert later[7] == [t30, [c[0] for c in at[4]]]
+    assert t30_frame({"frames": ["a"], "nodes": [{"key": "T-30", "status": "missing"}]}) == "a"
+    assert t30_frame({"frames": ["a"], "nodes": [{"key": "T-30", "status": "pending"}]}) is None
 
 
 def test_single_step_matches_precomputed_frames(tmp_path):

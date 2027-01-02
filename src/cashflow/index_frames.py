@@ -13,7 +13,7 @@ import time
 from bisect import bisect_right
 from typing import Any
 
-from .fund_bars import pack_bars, segment_starts
+from .fund_bars import pack_bars, segment_starts, t30_frame
 from .fund_board import fund_timeline, snapshots_through
 from .index_cache import IndexCache, cached
 from .leaderboard import build_live_leaderboard
@@ -114,6 +114,7 @@ def build_index_frames(
     frames = []
     bars = []
     starts = segment_starts(timeline)
+    t30 = t30_frame(timeline)
     for i, at in enumerate(times):
         began = time.monotonic()
         scope = scope_at(i)
@@ -123,7 +124,7 @@ def build_index_frames(
             len(nodes) - 1 if nodes else None,
             [intervals.add(iv) for iv in frame_intervals(scope)],
         ])
-        bars.append(pack_bars(scope, starts))
+        bars.append(pack_bars(scope, starts, t30))
         if duty < 1.0:
             time.sleep((time.monotonic() - began) * (1.0 / duty - 1.0))
     return {
@@ -156,12 +157,13 @@ def build_index_step(snaps: list[OddsSnapshot], at: str | None = None) -> dict[s
         "empty_reason": BASELINE_PENDING_ZH if snaps else "尚無快照",
     }
     starts = segment_starts(timeline)
+    t30 = t30_frame(timeline)
 
     def bars_of(series: list[OddsSnapshot]) -> list[Any] | None:
         # Later nodes leave the key of an earlier frame unchanged.
         last = max((s.fetched_at for s in series), default="")
         known = tuple(s for s in starts if s[0] < last)
-        return _STEP_CACHE.get("bars", series, lambda: pack_bars(series, starts), known)
+        return _STEP_CACHE.get("bars", series, lambda: pack_bars(series, starts, t30), (known, t30 if t30 and t30 < last else None))
 
     if not at:
         out["bars"] = bars_of(snaps)

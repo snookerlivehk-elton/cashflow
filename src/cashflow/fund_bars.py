@@ -94,13 +94,35 @@ def _segment(scope: list[OddsSnapshot], start: tuple[str, str] | None, horses: l
     return [start[1], begin.fetched_at, cells]
 
 
-def pack_bars(snapshots: list[OddsSnapshot], starts: list[tuple[str, str]] | None = None) -> list[Any] | None:
-    """``[as_of, ref_at, lookback, horses, cells, odds, segment]`` of the latest frame.
+def t30_frame(timeline: dict[str, Any]) -> str | None:
+    """Frame of the T30 node; the first frame when recording began later."""
+    node = next((n for n in timeline.get("nodes") or [] if n["key"] == "T-30"), None)
+    if node is None:
+        return None
+    if node.get("fetched_at"):
+        return node["fetched_at"]
+    frames = timeline.get("frames") or []
+    return frames[0] if node.get("status") == "missing" and frames else None
+
+
+def _before_t30(scope: list[OddsSnapshot], t30: str | None, horses: list[str]) -> list[Any] | None:
+    """``[at, held]`` at T30, or None up to and including T30 itself."""
+    if t30 is None or scope[-1].fetched_at <= t30:
+        return None
+    snap = next((s for s in reversed(scope) if s.fetched_at <= t30), None)
+    return None if snap is None else [snap.fetched_at, [_whole(v) for v in _amounts(snap, horses)]]
+
+
+def pack_bars(
+    snapshots: list[OddsSnapshot], starts: list[tuple[str, str]] | None = None, t30: str | None = None
+) -> list[Any] | None:
+    """``[as_of, ref_at, lookback, horses, cells, odds, segment, t30]`` of the latest frame.
 
     ``cells`` holds, for 合併 and each pool in ``CATEGORIES`` order,
     ``[now, ref, marks]`` or None when that pool has no split. ``marks`` is
     one digit per horse: 0 none, 1 異常, 2 非常異常. ``odds`` are the 獨贏
-    odds of this frame and ``segment`` the inflow since the previous node.
+    odds of this frame, ``segment`` the inflow since the previous node and
+    ``t30`` the holdings at T30 once the frame is past it.
     """
     snaps, seal = sealed_view(snapshots)
     if not snaps:
@@ -138,4 +160,5 @@ def pack_bars(snapshots: list[OddsSnapshot], starts: list[tuple[str, str]] | Non
         cells.append([_whole(values), _whole(prev), marks])
     odds = [odds_above_one(now.win.get(h)) for h in horses]
     segment = _segment(scope, segment_start(starts or [], now.fetched_at), horses)
-    return [now.fetched_at, None if ref is None else ref.fetched_at, lookback, horses, cells, odds, segment]
+    return [now.fetched_at, None if ref is None else ref.fetched_at, lookback, horses, cells, odds, segment,
+            _before_t30(scope, t30, horses)]
