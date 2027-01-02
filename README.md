@@ -68,7 +68,8 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | `GET /api/fund-horse?scene=&horse=&date_id=&at=` | One horse's category scores, raw amounts, odds, name, draw, jockey and trainer. `at` lists minute snapshots plus that frame. Read only |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
 | `GET /api/pool-index?scene=&date_id=` | Display-only 區間資金 and 累計名次 for 獨贏, 位置, 連贏 and 位置Q separately, computed in one pass. Not part of 綜合指數. Read only. This and the existing index builders share a bounded in-memory cache (`index_cache.py`) |
-| `GET /api/index-frames?scene=&date_id=` | 區間資金 for every timeline frame of a sealed race and 累計名次 at its eight nodes (combined and per pool). Built with `/api/fund-frames` and kept in the same file under `data/fund_frames/` |
+| `GET /api/index-frames?scene=&date_id=` | 區間資金 for every timeline frame of a sealed race and 累計名次 at its eight nodes (combined and per pool). Also per-horse holdings for the bar charts of every frame. Built with `/api/fund-frames` and kept in the same file under `data/fund_frames/` |
+| `GET /api/index-step?scene=&date_id=&at=` | Timeline and latest bar chart data of the 區間資金指數 page. With `at`, one frame of the same content as `/api/index-frames`, used for open races and until the precomputed frames are ready. Read only, cached in memory |
 | History reads (`?date_id=`) | For sealed races, `money-list`, `fund-board`, `curves`, `checkpoints`, `rank-points`, `index-boards`, `anomalies`, `consensus` and `pool-index` are served from precomputed `data/fund_frames/views_*` files. They are rebuilt when the snapshots, stored checkpoints, results or horse cards change. Larger JSON responses are gzipped |
 | `GET /api/index-boards?scene=&date_id=` | 落飛 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |

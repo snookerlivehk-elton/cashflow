@@ -39,7 +39,7 @@ from .seal import resolve_seal
 
 log = logging.getLogger(__name__)
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
 MEMORY_RACES = 12
 SCAN_SEC = 60.0
@@ -59,6 +59,13 @@ POOL_KEYS = ("WIN", "PLA", "QIN", "QPL")
 
 def default_frames_dir(store_path: str | Path) -> Path:
     return Path(store_path).resolve().parent / "fund_frames"
+
+
+def horse_names(horses: list[str], store_path: str | Path, *, scene: int, date_id: int | None) -> dict[str, Any]:
+    cards = attach_horse_cards(
+        {"rows": [{"horse": h} for h in horses]}, store_path=store_path, scene=scene, date_id=date_id,
+    )
+    return {row["horse"]: row.get("name") for row in cards["rows"]}
 
 
 def code_fingerprint() -> str:
@@ -267,20 +274,22 @@ class FundFrames:
         if index:
             if not extra_body:
                 return gzip.compress(_dumps({"ready": False, "pending": False}))
+            names = self._names(horses, race)
+            slot = ("index:" + key, _dumps({"names": names}))
+            with self._lock:
+                if slot in self._memory:
+                    self._memory.move_to_end(slot)
+                    return self._memory[slot]
             try:
-                gzip.decompress(extra_body)
+                raw = gzip.decompress(extra_body)
             except (OSError, EOFError, zlib.error):
                 log.warning("broken index frames %s", path.name)
                 self._discard(path, race)
                 return None
-            return extra_body
-        cards = attach_horse_cards(
-            {"rows": [{"horse": h} for h in horses]},
-            store_path=self.store.path, scene=race[1], date_id=race[0],
-        )
+            return self._remember(slot, gzip.compress(slot[1][:-1] + b"," + raw[1:], 5))
         extra = _dumps({
             "key": key,
-            "names": {row["horse"]: row.get("name") for row in cards["rows"]},
+            "names": self._names(horses, race),
             "places": _finish_places(str(self.store.path), race[0], race[1]),
         })
         slot = (key, extra)
@@ -294,7 +303,12 @@ class FundFrames:
             log.warning("broken fund frames %s", path.name)
             self._discard(path, race)
             return None
-        out = gzip.compress(extra[:-1] + b"," + raw[1:], 5)
+        return self._remember(slot, gzip.compress(extra[:-1] + b"," + raw[1:], 5))
+
+    def _names(self, horses: list[str], race: tuple[int, int]) -> dict[str, Any]:
+        return horse_names(horses, self.store.path, scene=race[1], date_id=race[0])
+
+    def _remember(self, slot: tuple[str, bytes], out: bytes) -> bytes:
         with self._lock:
             self._memory[slot] = out
             while len(self._memory) > MEMORY_RACES:

@@ -1141,6 +1141,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 103,
+        "version": "",
+        "status": "未上線",
+        "title": "資金棒形圖移到區間資金指數頁並按分類顯示",
+        "summary": "每匹馬資金棒形圖由資金表移到區間資金指數頁。合併分頁顯示總資金，獨贏、位置、連贏、QP 分頁只顯示該分類金額。未封盤場次也可回看，歷史累計名次指數頁加入同樣的棒形圖和時間軸。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",
