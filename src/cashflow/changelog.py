@@ -1042,6 +1042,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 92,
+        "version": "",
+        "status": "未上線",
+        "title": "資金表新增每匹馬總資金棒形圖",
+        "summary": "資金表時間軸下方新增直向棒形圖。下方實心是之前累計的熱錢，上方空心是對照窗內（3 分鐘或 30 秒）新增的部分，跟隨時間軸。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",
