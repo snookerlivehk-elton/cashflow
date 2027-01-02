@@ -451,7 +451,10 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "function fitFundNameColumn(table)" in PAGE_HTML
     assert "fitFundNameColumn(box.querySelector('table.funds'))" in PAGE_HTML
     assert "text-overflow: ellipsis" not in PAGE_HTML
-    assert "table.funds .fund-odds { width: 4.15rem; }" in PAGE_HTML
+    assert "table.funds .fund-odds { width: 4.55rem; }" in PAGE_HTML
+    assert "function fmtFundOdds(n)" in PAGE_HTML
+    assert "fmtFundOdds(odds)" in PAGE_HTML
+    assert "item.event_count + '次</span>'" in PAGE_HTML
     assert "table.funds .score { width: 2.55rem; }" in PAGE_HTML
     assert "table.funds .fund-horse { width: 4.15rem; }" in PAGE_HTML
     assert "<th>檔位</th>" not in PAGE_HTML

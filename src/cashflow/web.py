@@ -472,7 +472,7 @@ PAGE_HTML = """<!DOCTYPE html>
     min-width: var(--fund-name-col, calc(4em + 12px));
     max-width: none; white-space: nowrap; overflow: visible; text-overflow: clip;
   }
-  table.funds .fund-odds { width: 4.15rem; }
+  table.funds .fund-odds { width: 4.55rem; }
   table.funds .score { width: 2.55rem; }
   table.funds .fund-dbl { width: 2.7rem; color: var(--muted); }
   table.funds .fund-sort {
@@ -535,7 +535,8 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .fund-pick-wrap { display: inline-flex; align-items: center; gap: 0.18rem; }
   .fund-burst-n {
-    min-width: 1.05rem; color: #9b0f1a; font-size: 0.72rem; font-weight: 800; line-height: 1;
+    min-width: 1.35rem; color: #9b0f1a; font-size: 0.78rem; font-weight: 800; line-height: 1;
+    white-space: nowrap;
   }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
   table.funds thead .horse-name,
@@ -550,7 +551,8 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   table.funds .odds.fly { color: #c05612; font-weight: 800; }
   table.funds .odds.back { color: #1e5bb8; font-weight: 800; }
-  table.funds .odds .tag { display: inline-block; margin-left: 3px; font-size: 0.72rem; font-weight: 800; }
+  table.funds .odds .tag { display: inline-block; margin-left: 4px; font-size: 0.72rem; font-weight: 800; }
+  table.funds .odds .tag.flat { margin-left: 5px; }
   table.funds .score { font-weight: 700; }
   table.funds .score.anom { background: #2e9a3a !important; color: #fff; }
   table.funds .score.severe { background: #8a4b22 !important; color: #fff; }
@@ -1566,6 +1568,12 @@ function fmtOdds(n) {
   const x = Number(n);
   const rounded = Math.round(x * 100) / 100;
   if (Math.abs(rounded - Math.round(rounded)) < 1e-9) return String(Math.round(rounded));
+  return String(rounded);
+}
+function fmtFundOdds(n) {
+  if (n == null || n === '' || Number.isNaN(Number(n))) return '—';
+  const rounded = Math.round(Number(n) * 100) / 100;
+  if (Math.abs(rounded - Math.round(rounded)) < 1e-9) return rounded.toFixed(1);
   return String(rounded);
 }
 function pct(n) {
@@ -2850,8 +2858,9 @@ function fundOddsCell(odds, move) {
   const tag = fundMoveTag(move);
   const kind = move === 'fly' || move === 'back' ? move : '';
   const cls = 'fund-odds odds' + (kind ? (' ' + kind) : '');
-  return '<td class="' + cls + '">' + (odds == null || odds === '' ? '—' : fmtOdds(odds))
-    + (tag ? '<span class="tag">' + tag + '</span>' : '') + '</td>';
+  const tagCls = move === 'flat' ? 'tag flat' : 'tag';
+  return '<td class="' + cls + '">' + (odds == null || odds === '' ? '—' : fmtFundOdds(odds))
+    + (tag ? '<span class="' + tagCls + '">' + tag + '</span>' : '') + '</td>';
 }
 function fundSortState(hist) {
   const key = hist ? 'hist' : 'live';
@@ -2930,7 +2939,7 @@ function fundPickHtml(item, hasResults, showCount) {
   else if (place === 3) { cls += ' p3'; mark = 'Q'; }
   else if (place === 4) { cls += ' p4'; }
   const count = showCount && item && item.event_count != null
-    ? '<span class="fund-burst-n" title="突發次數">' + item.event_count + '</span>' : '';
+    ? '<span class="fund-burst-n" title="突發次數">' + item.event_count + '次</span>' : '';
   return '<span class="fund-pick-wrap"><span class="' + cls + '">'
     + (mark ? '<i class="mark">' + mark + '</i>' : '') + horse + '</span>' + count + '</span>';
 }
@@ -3172,8 +3181,8 @@ async function openFundHorse(horse, board, detailId) {
     if (combos) html += '<th>連贏</th><th>位置Q</th>';
     html += '</tr></thead><tbody>';
     rows.forEach((row) => {
-      html += '<tr><td>' + shortTime(row.fetched_at) + '</td><td>' + fmtOdds(row.odds_win)
-        + '</td><td>' + fmtOdds(row.odds_pla) + '</td><td>' + fundDetailScore(row.combined)
+      html += '<tr><td>' + shortTime(row.fetched_at) + '</td><td>' + fmtFundOdds(row.odds_win)
+        + '</td><td>' + fmtFundOdds(row.odds_pla) + '</td><td>' + fundDetailScore(row.combined)
         + '</td><td>' + fundDetailScore(row.win) + '</td><td>' + fundDetailScore(row.pla) + '</td>';
       if (combos) html += '<td>' + fundDetailScore(row.qin) + '</td><td>' + fundDetailScore(row.qpl) + '</td>';
       html += '</tr>';
