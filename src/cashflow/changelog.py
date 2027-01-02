@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "4e61b7d"
+LIVE_VERSION = "173f0dc"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,18 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-02",
+        "version": "173f0dc",
+        "pr": 105,
+        "title": "資金表頁新增資金趨向指數",
+        "summary": "臨場和歷史資金表頁新增獨立的資金趨向指數圖，以 0–100 分顯示每匹馬的基礎份額和開跑前 30 分鐘起的持續超額流入，並跟隨資金表時間軸逐節點、逐幀顯示當時的指數。有馬匹退出時由變動後起計，延遲開跑時圓圈由目前幀往回算。獨立展示，計分不變。",
+        "features": [
+            "資金表頁新增資金趨向指數",
+            "逐節點、逐幀顯示當時指數",
+            "新增 /api/flow-trend",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "4e61b7d",
