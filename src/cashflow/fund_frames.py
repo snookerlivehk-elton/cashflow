@@ -39,7 +39,7 @@ from .seal import resolve_seal
 
 log = logging.getLogger(__name__)
 
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
 MEMORY_RACES = 12
 SCAN_SEC = 60.0
