@@ -744,7 +744,8 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-bars-key .fund-lean-key { border-color: #234a73; }
   .fund-bars-key .fund-lean-key.high { border-color: #4f7fae; }
   .fund-bars-note { margin: 0.5rem 0 0; font-size: 0.76rem; color: #777; }
-  .fund-bars-detail { max-width: 56rem; max-height: 22rem; overflow: auto; margin: 0 0 0.8rem; }
+  #indexBars + .fund-bars-detail, #histIndexBars + .fund-bars-detail { max-width: 56rem; }
+  .fund-bars-detail { max-width: 52rem; max-height: 22rem; overflow: auto; margin: 0 0 0.8rem; }
   @media (max-width: 640px) {
     .fund-bars { padding: 0.7rem 0.25rem; }
     .fund-bars-head, .fund-seg-head, .fund-bars .fund-bars-key, .fund-bars-note { padding: 0 0.3rem; }
