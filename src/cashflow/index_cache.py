@@ -133,3 +133,26 @@ def cached_checkpoint_board(snaps: list[OddsSnapshot], **kwargs: Any):
         lambda: build_checkpoint_board(snaps, **kwargs),
         tuple(sorted(kwargs.items())),
     )
+
+
+# Per-interval reuse while one process builds every frame of a single race.
+# Off in the web server; only the fund-frames worker turns it on.
+_INTERVALS: dict[Hashable, tuple[OddsSnapshot, OddsSnapshot, Any]] | None = None
+
+
+def reuse_intervals(enabled: bool) -> None:
+    global _INTERVALS
+    _INTERVALS = {} if enabled else None
+
+
+def interval_cached(name: str, t1: OddsSnapshot, t2: OddsSnapshot, build: Callable[[], Any], args: Hashable = ()) -> Any:
+    """Reuse one interval's result. Callers must not edit the returned value."""
+    memo = _INTERVALS
+    if memo is None:
+        return build()
+    key = (name, id(t1), id(t2), args)
+    hit = memo.get(key)
+    if hit is None:
+        # Holding both snapshots keeps their ids from being reused.
+        hit = memo[key] = (t1, t2, build())
+    return hit[2]
