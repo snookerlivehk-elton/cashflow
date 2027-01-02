@@ -101,7 +101,7 @@ BODY = r"""
   console.log(JSON.stringify(await run(`(async () => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const count = (s) => seen.filter((u) => u.includes(s)).length;
-    const out = {early: count('/api/consensus') === 1, noCandles: count('/api/candles') === 0};
+    const out = {early: count('/api/anomalies') === 1, noCandles: count('/api/candles') === 0};
     const box = document.getElementById('histMoneyListBoard');
     box.querySelector('[data-fund-step="-1"]').click();
     box.querySelector('[data-fund-step="-1"]').click();
@@ -109,8 +109,9 @@ BODY = r"""
     while (nav.busy) await wait(50);
     const t = fundFramesState.hist.doc.timeline.frames;
     out.stepped = nav.data.replay_at === t[t.length - 3] && count('&at=') === 0;
-    for (let i = 0; i < 50 && !document.querySelector('#histRankPointsBoard table'); i++) await wait(100);
-    out.once = count('/api/rank-points') === 1 && count('/api/curves') === 1;
+    for (let i = 0; i < 50 && !document.querySelector('#histIntervalCumBoard table'); i++) await wait(100);
+    out.once = count('/api/rank-points') === 1 && count('/api/curves') === 0;
+    HIDDEN_RACE_TABS.splice(HIDDEN_RACE_TABS.indexOf('candles'), 1);
     setSectionTab('history', 'candles');
     for (let i = 0; i < 50 && !state.histCandles; i++) await wait(100);
     out.candles = count('/api/candles') === 1 && !!state.histCandles;

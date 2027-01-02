@@ -324,6 +324,7 @@ global.fetch = async (url) => {
   state.cfg = { scenes: [1] };
   await refreshSceneStatus();
   await loadHistory();
+  await loadHypotheticalReturns();
   await loadStatsPage();
   await loadStatsReturns();
   await loadOps();
