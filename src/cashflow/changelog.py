@@ -1130,6 +1130,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 102,
+        "version": "",
+        "status": "未上線",
+        "title": "資金表指數卡顯示 T-5 入圍率",
+        "summary": "資金表上方的指數卡顯示六項 T-5 入圍率，合計全部已結算賽日（含舊版計分），並註明場數和計分版本。累計資金參考沒有統計，留空。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

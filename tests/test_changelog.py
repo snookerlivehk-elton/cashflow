@@ -104,7 +104,7 @@ def test_unreleased_work_is_not_marked_live():
     assert 55 not in open_prs
     assert 56 not in open_prs
     assert 57 not in open_prs
-    assert {15, 13, 17, 21, 23, 24, 59, 65, 82} <= open_prs
+    assert {15, 13, 17, 21, 23, 24, 59, 65, 82, 102} <= open_prs
     assert set(range(58, 90)) - {59, 65, 82} <= live_prs
     assert {94, 95, 97, 98, 100, 101} <= live_prs
     for item in payload["unreleased"]:

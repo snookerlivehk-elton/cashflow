@@ -78,6 +78,7 @@ from .ops import OpsEventLog, history_days_payload, ops_status_payload
 from .fetch_monitor import MonitoredPoller, ReportCache, build_report
 from .poller import PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
+from .index_rates import build_index_rates
 from .combo_store import ComboStore, default_combo_dir
 from .form_store import default_form_dir
 from .fund_frames import FundFrames
@@ -602,6 +603,29 @@ PAGE_HTML = """<!DOCTYPE html>
     .fund-summary-row[data-fund-board] { padding: 0.25rem 0.55rem; }
     .fund-summary-row[data-fund-board] .fund-index-label { font-size: 0.82rem; }
     .fund-summary-row[data-fund-board] .fund-pick { width: 2rem; height: 2rem; min-width: 2rem; font-size: 0.95rem; }
+  }
+  .fund-rates {
+    display: grid; grid-template-columns: repeat(6, 3.1rem); gap: 0 0.4rem;
+    margin-left: auto; text-align: center; line-height: 1.2; font-variant-numeric: tabular-nums;
+  }
+  .fund-rate { display: flex; flex-direction: column; white-space: nowrap; }
+  .fund-rate span { color: #6b5a2a; font-size: 0.7rem; }
+  .fund-rate strong { color: #1b2430; font-size: 0.8rem; font-weight: 700; }
+  .fund-index-bar .fund-rate-note { flex: 1 1 11rem; font-size: 0.72rem; line-height: 1.25; }
+  @media (max-width: 599px) {
+    .fund-summary-row.has-rates { gap: 0.35rem 0.4rem; }
+    .fund-summary-row.has-rates .fund-index-label { flex: 0 0 auto; min-width: 6em; }
+    .fund-summary-row.has-rates .fund-picks { order: 2; flex: 1 0 100%; }
+    .fund-rates {
+      order: 1; flex: 1 1 13rem; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.05rem 0.6rem;
+      margin: 0; padding: 0.1rem 0.3rem; border-radius: 5px; background: rgba(224, 165, 38, 0.13);
+    }
+    .fund-rate { flex-direction: row; justify-content: space-between; align-items: baseline; gap: 0.1rem; }
+    .fund-rate span { font-size: 0.68rem; }
+    .fund-rate strong { font-size: 0.74rem; }
+  }
+    .fund-rate span { font-size: 0.64rem; }
+    .fund-rate strong { font-size: 0.74rem; }
   }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
   table.funds thead .horse-name,
@@ -3140,6 +3164,54 @@ function fundIndexChosen(boards, view) {
   const chosen = boards.filter((board) => view.selected.includes(board.key));
   return chosen.length ? chosen : boards.slice(0, 1);
 }
+const fundRates = { data: null, at: 0, busy: false };
+function fundRatesFor(key) {
+  return (fundRates.data && fundRates.data.boards && fundRates.data.boards[key]) || null;
+}
+function fundRatesHtml(key) {
+  const cells = fundRatesFor(key);
+  if (!cells) return '';
+  return '<span class="fund-rates" aria-label="' + fundRates.data.checkpoint + ' 入圍率">'
+    + fundRates.data.metrics.map((m) => {
+      const c = cells[m.id] || {};
+      const has = c.sample > 0 && c.rate != null;
+      const tip = m.label_zh + '：' + m.rule_zh + (has ? '（' + c.hits + '/' + c.sample + ' ' + m.unit_zh + '）' : '（沒有數據）');
+      return '<span class="fund-rate" title="' + tip + '"><span>' + m.short_zh + '</span><strong>'
+        + (has ? Math.round(c.rate * 100) + '%' : '—') + '</strong></span>';
+    }).join('') + '</span>';
+}
+function fundRateNoteHtml() {
+  const d = fundRates.data;
+  const vers = d.scoring_versions || [];
+  const ver = vers.map((v) => 'v' + v.version + (vers.length > 1 ? '（' + v.n_races + '）' : '')).join('、');
+  const old = vers.some((v) => v.version !== d.current_scoring_version) ? '，現行 v' + d.current_scoring_version : '';
+  const tip = d.metrics.map((m) => m.short_zh + '：' + m.rule_zh).join('；');
+  return '<span class="fund-index-note fund-rate-note" title="' + tip + '">' + d.checkpoint + ' 入圍率 · '
+    + d.n_races + ' 場 · 計分 ' + ver + old + '<br>獨贏、位置取頭2，連贏、QP取頭3</span>';
+}
+async function loadFundRates() {
+  if (fundRates.busy || Date.now() - fundRates.at < 600000) return;
+  fundRates.busy = true;
+  fundRates.at = Date.now();
+  try {
+    const res = await fetch('/api/index-rates');
+    if (!res.ok) throw new Error(res.statusText);
+    const data = await res.json();
+    if (JSON.stringify(data) === JSON.stringify(fundRates.data)) return;
+    fundRates.data = data;
+    document.querySelectorAll('.fund-summary').forEach((el) => {
+      const box = el.parentElement;
+      if (!box || !box.fundArgs || !el.querySelector('[data-fund-index-toggle]')) return;
+      const hist = box.id === 'histMoneyListBoard';
+      patchFundHtml(el, fundSummaryHtml(box.fundArgs[0], hist), true);
+      bindFundIndexControls(box, ...box.fundArgs, hist);
+    });
+  } catch (e) {
+    fundRates.at = Date.now() - 540000;
+  } finally {
+    fundRates.busy = false;
+  }
+}
 function fundSummaryHtml(data, hist) {
   const summary = (data && data.index_summary) || {};
   const hasResults = !!summary.has_results;
@@ -3152,7 +3224,8 @@ function fundSummaryHtml(data, hist) {
   let html = '<div class="fund-summary"><div class="fund-index-bar"><div class="fund-index-pick">'
     + '<button type="button" class="fund-index-btn" data-fund-index-toggle="' + scope + '" aria-expanded="' + !!view.menu + '">'
     + (view.menu ? '完成' : '選擇指數（' + chosen.length + '）') + ' <span class="chev">' + (view.menu ? '▴' : '▾') + '</span></button></div>'
-    + (view.menu ? '<span class="fund-index-note">可多選，至少保留一個</span>' : '') + '</div>';
+    + (view.menu ? '<span class="fund-index-note">可多選，至少保留一個</span>'
+      : chosen.some((board) => fundRatesFor(board.key)) ? fundRateNoteHtml() : '') + '</div>';
   if (view.menu) {
     html += '<div class="fund-index-menu" role="group" aria-label="選擇指數" data-fund-index-menu="' + scope + '">'
       + boards.map((board) => {
@@ -3164,9 +3237,10 @@ function fundSummaryHtml(data, hist) {
       + '</div>';
   }
   chosen.forEach((board) => {
-    html += '<div class="fund-summary-row" data-fund-board="' + board.key + '">'
+    const rates = fundRatesHtml(board.key);
+    html += '<div class="fund-summary-row' + (rates ? ' has-rates' : '') + '" data-fund-board="' + board.key + '">'
       + '<b class="fund-index-label">' + board.title + '</b>'
-      + '<span class="fund-picks">' + picks(board.picks, board.key === 'sudden') + '</span></div>';
+      + '<span class="fund-picks">' + picks(board.picks, board.key === 'sudden') + '</span>' + rates + '</div>';
   });
   return html + '</div>';
 }
@@ -3708,6 +3782,7 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
   animateFundBars(box, false);
   box.fundArgs = [data, boardId, metaId, detailId];
   bindFundIndexControls(box, data, boardId, metaId, detailId, hist);
+  loadFundRates();
   const barsToggle = box.querySelector('[data-fund-bars-toggle]');
   if (barsToggle) barsToggle.onclick = () => {
     const key = hist ? 'hist' : 'live';
@@ -8122,6 +8197,7 @@ class AppState:
         self._finalized_days: set[int] = set()
         self.fund_frames: FundFrames | None = None
         self.responses = ResponseCache()
+        self.index_rates = ResponseCache(size=1)
         self._last_scenes: dict[int, tuple[Any, int | None]] = {}
         self._finalize_started = False
         self.last_retention: dict[str, Any] = self.run_retention()
@@ -8656,6 +8732,13 @@ class AppState:
         )
         return self.responses.get(("returns", tuple(sorted(query.items()))), stamp, build)
 
+    def index_rates_body(self) -> bytes:
+        # Only stored results and checkpoint returns matter; new snapshots keep the cache.
+        stamp = (dir_stamp(self.results.directory), dir_stamp(self.checkpoint_returns.directory))
+        return self.index_rates.get(
+            "index-rates", stamp, lambda: build_index_rates(self.results, self.checkpoint_returns),
+        )
+
     def stop_poller(self) -> None:
         self._stop.set()
         if self.fund_frames is not None:
@@ -9125,6 +9208,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 return
             if path == "/api/history":
                 self._send_gzip(state.history_body())
+                return
+            if path == "/api/index-rates":
+                self._send_gzip(state.index_rates_body())
                 return
             if path == "/api/hypothetical-returns":
                 pool = (qs.get("pool") or ["WIN"])[0]
