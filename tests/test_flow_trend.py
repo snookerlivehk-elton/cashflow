@@ -21,7 +21,9 @@ EXPECTED = json.loads((FIX / "flow-trend-expected.json").read_text())
 END = FRAMES[-1]["t"]
 
 
-def test_matches_prototype():
+def test_matches_prototype(monkeypatch):
+    # The prototype weighted 獨贏 and 位置 60/40.
+    monkeypatch.setattr("cashflow.flow_trend.WEIGHTS", (("win", 0.6), ("pla", 0.4)))
     got = FlowTrend(FRAMES, END).build()
     assert (got["start"], got["end"]) == (EXPECTED["start"], EXPECTED["end"])
     assert len(got["rows"]) == len(EXPECTED["rows"])
@@ -150,6 +152,23 @@ def test_place_led_mark():
         f["pla"]["3"] = 3.0 - i * 0.03
     got = FlowTrend(frames, frames[-1]["t"] + 600, live=True, scaled=True).build()
     assert [r["horse"] for r in got["rows"] if r["by_place"]] == ["3"]
+
+
+def test_win_and_place_weigh_the_same():
+    import math
+
+    frames = _flat(0.8)
+    for i, f in enumerate(frames):
+        f["pla"]["3"] = 3.0 - i * 0.03
+    model = FlowTrend(frames, frames[-1]["t"] + 600, live=True, scaled=True)
+    (w0, p0), (w1, p1) = model._share(0), model._share(39)
+    rows = model.score(0, 39)
+    for h, r in rows.items():
+        up_w, up_p = math.log(w1[h] / w0[h]), math.log(p1[h] / p0[h])
+        assert r["gain"] == pytest.approx((up_w + up_p) / 2)
+        assert r["share0"] == pytest.approx((w0[h] + p0[h]) / 2)
+        assert r["share1"] == pytest.approx((w1[h] + p1[h]) / 2)
+        assert r["by_place"] == (r["trend"] >= 5 and up_p > up_w)
 
 
 def test_top_picks_order():
