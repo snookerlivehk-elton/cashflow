@@ -71,7 +71,8 @@ def test_index_frames_endpoint(tmp_path):
 def test_live_rank_tab_folded_into_interval():
     assert 'id="rankPointsPanel"' not in PAGE_HTML
     assert "{ id: 'rank', title: '累計名次指數' }" not in PAGE_HTML
-    assert 'id="histRankPointsPanel"' in PAGE_HTML
+    assert 'id="histRankPointsPanel"' not in PAGE_HTML
+    assert 'id="histIntervalTopPanel"' in PAGE_HTML
 
 
 HEAD = BROWSER[: BROWSER.index("  await send('Page.navigate'")]

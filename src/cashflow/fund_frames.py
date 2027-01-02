@@ -52,7 +52,8 @@ LIVE_DUTY = 0.3
 
 _FILE_RE = re.compile(r"^(?P<date_id>\d+)_scene(?P<scene>\d+)\.(?P<key>[0-9a-f-]+)\.json\.gz$")
 # Modules that cannot change what a frame shows.
-_UNRELATED = {"web.py", "changelog.py", "cli.py", "api.py", "ops.py", "client.py"}
+_UNRELATED = {"web.py", "changelog.py", "cli.py", "api.py", "ops.py", "client.py",
+              "stake_calc.py", "stake_calc_ui.py"}
 
 CELL_KEYS = ("combined_ref", "combined", "win", "pla", "qin", "qpl")
 POOL_KEYS = ("WIN", "PLA", "QIN", "QPL")

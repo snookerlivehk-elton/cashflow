@@ -10,9 +10,9 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "173f0dc"
+LIVE_VERSION = "4a64185"
 CURRENT_VERSION = LIVE_VERSION
-CURRENT_DATE = "2027-01-02"
+CURRENT_DATE = "2027-01-03"
 SCORING_VERSION_NOTE = (
     "線上計分版本 scoring_version 為 6，區間流入改用滾動時間窗和頭尾相減，孖寶不併入獨贏。"
     "572–576 已存的檢查點和模擬投注仍是計分版本 4，標為舊版計分，沒有重建。"
@@ -26,6 +26,29 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-03",
+        "version": "4a64185",
+        "pr": 107,
+        "title": "臨場頁新增 J18 - 智識算",
+        "summary": "選膽、選腳並輸入本金，按連贏和位置Q 賠率把本金分到各組合，令預計派彩盡量一致。按下計算時鎖定賠率，可重新計算。非賽馬日用最近一場有組合賠率的資料試算，新賽日開始後自動改用當日賠率。只作模擬計算，計分不變。",
+        "features": [
+            "J18 - 智識算等派彩注碼計算機",
+            "新增 /api/stake-calc",
+        ],
+    },
+    {
+        "date": "2027-01-03",
+        "version": "8e6c93f",
+        "pr": 106,
+        "title": "資金表取代總覽，臨場和歷史分頁統一",
+        "summary": "臨場頁預設打開資金表，移除總覽分頁。異動列搬到資金表上方，內容和點擊跳到該馬的行為不變。休市時的「查看最近已存賽日」和複製 API 地址也一併搬過去。臨場和歷史頁共用同一套分頁，刪除累積流入曲線、檢查點區間資金／排名、綜合指數和區間排名曲線分頁，並隱藏落飛、位置追趕、累計資金參考、突發流入和即時流入異常分頁。歷史頁加入相同的區間資金指數頁和異動列，保留賽日選擇和賽果，另保留模擬投注回報分頁，暫時隱藏資金陰陽燭。已壓縮賽日也可查看資金表和區間資金指數。資金表指數卡、計分和對外 API 不變。",
+        "features": [
+            "資金表成為預設首頁並保留異動列",
+            "臨場和歷史共用分頁",
+            "已壓縮賽日可看資金表",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "173f0dc",
