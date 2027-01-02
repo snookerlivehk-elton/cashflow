@@ -34,21 +34,21 @@ FORBIDDEN = (
 
 def test_changelog_lists_current_main_and_real_commits():
     payload = changelog_payload()
-    assert payload["current_version"] == "4e61b7d"
-    assert payload["live_version"] == "4e61b7d"
-    assert payload["main_version"] == "4e61b7d"
-    assert CURRENT_VERSION == "4e61b7d"
-    assert LIVE_VERSION == "4e61b7d"
-    assert payload["current"]["pr"] == 104
+    assert payload["current_version"] == "173f0dc"
+    assert payload["live_version"] == "173f0dc"
+    assert payload["main_version"] == "173f0dc"
+    assert CURRENT_VERSION == "173f0dc"
+    assert LIVE_VERSION == "173f0dc"
+    assert payload["current"]["pr"] == 105
     assert payload["current_date"] == "2027-01-02"
     versions = [item["version"] for item in RELEASES]
-    assert versions[0] == "4e61b7d"
-    assert versions[41] == "0103a32"
-    assert versions[42] == "5f8668b"
-    assert versions[43] == "e2573c8"
-    assert versions[44] == "4c63276"
-    assert versions[45] == "22ff6b9"
-    assert versions[46] == "c5df581"
+    assert versions[0] == "173f0dc"
+    assert versions[42] == "0103a32"
+    assert versions[43] == "5f8668b"
+    assert versions[44] == "e2573c8"
+    assert versions[45] == "4c63276"
+    assert versions[46] == "22ff6b9"
+    assert versions[47] == "c5df581"
     assert "ce33695" in versions
     assert len(versions) == len(set(versions))
     repo = Path(__file__).resolve().parents[1]
@@ -61,7 +61,7 @@ def test_changelog_lists_current_main_and_real_commits():
             cwd=repo,
         )
         merged = subprocess.check_output(
-            ["git", "merge-base", "--is-ancestor", item["version"], "4e61b7d"],
+            ["git", "merge-base", "--is-ancestor", item["version"], "173f0dc"],
             cwd=repo,
         )
         assert merged == b""
@@ -104,9 +104,9 @@ def test_unreleased_work_is_not_marked_live():
     assert 55 not in open_prs
     assert 56 not in open_prs
     assert 57 not in open_prs
-    assert {15, 13, 17, 21, 23, 24, 59, 65, 82, 105} <= open_prs
+    assert {15, 13, 17, 21, 23, 24, 59, 65, 82} <= open_prs
     assert set(range(58, 90)) - {59, 65, 82} <= live_prs
-    assert {94, 95, 97, 98, 100, 101, 102, 103, 104} <= live_prs
+    assert {94, 95, 97, 98, 100, 101, 102, 103, 104, 105} <= live_prs
     for item in payload["unreleased"]:
         assert item["status"] == "未上線"
         assert item["pr"] not in {row.get("pr") for row in payload["releases"]}
@@ -143,8 +143,9 @@ def test_versions_page_and_api(tmp_path):
         assert ">版本<" in page
         assert 'id="view-versions"' in page
         assert "changelogCurrent" in page
-        assert "4e61b7d" in page
+        assert "173f0dc" in page
         assert "0103a32" in page
+        assert "2027-01-02 · 173f0dc · PR 105 · 已上線" in page
         assert "2027-01-02 · 4e61b7d · PR 104 · 已上線" in page
         assert "2027-01-02 · 6a9b331 · PR 103 · 已上線" in page
         assert "2027-01-02 · 8c5cc4c · PR 102 · 已上線" in page
@@ -169,7 +170,7 @@ def test_versions_page_and_api(tmp_path):
         assert "PR 53" in page
         assert "PR 52" in page
         assert "目前線上版本" in page
-        assert "目前線上版本是 4e61b7d" in page
+        assert "目前線上版本是 173f0dc" in page
         assert "2026-12-30 · 0103a32 · PR 57 · 已上線" in page
         assert "2026-12-30 · 5f8668b · PR 56 · 已上線" in page
         assert "2026-12-30 · e2573c8 · PR 55 · 已上線" in page
@@ -192,9 +193,9 @@ def test_versions_page_and_api(tmp_path):
         res = conn.getresponse()
         payload = json.loads(res.read())
         assert res.status == 200
-        assert payload["current_version"] == "4e61b7d"
-        assert payload["releases"][0]["version"] == "4e61b7d"
-        assert payload["main_version"] == "4e61b7d"
+        assert payload["current_version"] == "173f0dc"
+        assert payload["releases"][0]["version"] == "173f0dc"
+        assert payload["main_version"] == "173f0dc"
         assert payload["merged_not_deployed"] == []
         assert any(item["pr"] == 52 for item in payload["releases"])
         assert any(item["pr"] == 53 for item in payload["releases"])
