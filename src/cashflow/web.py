@@ -2535,10 +2535,8 @@ function effectiveIntervalSec() {
   if (life === 'SEALED' || life === 'CLOSED') return 0;
   if (mode === 'auto') {
     const st = (state.scenesStatus || []).find((s) => Number(s.scene_num) === Number(state.scene));
-    if (Number(state.suggestedSec) === 3.05) return 3.05;
-    if (st && st.minutes_to_post != null && Number(st.minutes_to_post) <= 1) return 3.05;
     if (st && st.minutes_to_post != null && Number(st.minutes_to_post) <= 3) {
-      return 2;
+      return Number(st.minutes_to_post) <= 1 || Number(state.suggestedSec) === 3.05 ? 3.05 : 5;
     }
     const s = Number(state.suggestedSec);
     return (s > 0) ? s : 0;
@@ -9992,7 +9990,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             # If already sealed/finished from store, skip live hammer — soft success
             live_date = live_meeting_date_id(state)
             existing = state.store.load_scene(scene, date_id=live_date)
-            if existing and resolve_seal(existing).sealed:
+            if existing and (resolve_seal(existing).sealed or state.poller.refresh_too_soon(scene)):
                 payload = _leaderboard_for(state, scene=scene, window=window)
                 payload["refreshed"] = None
                 payload["skipped_live"] = True
@@ -10055,7 +10053,7 @@ def build_state_from_env() -> AppState:
         window=float(os.environ.get("WINDOW_SECONDS", "0")),
         base_url=os.environ.get("BASE_URL", "https://api.j18.hk"),
         enable_poller=_env_bool("ENABLE_POLLER", False),
-        min_interval=float(os.environ.get("MIN_INTERVAL", "2")),
+        min_interval=float(os.environ.get("MIN_INTERVAL", "3.05")),
         min_delta_i=float(os.environ.get("MIN_DELTA_I", "100")),
         min_delta_p=float(os.environ.get("MIN_DELTA_P", "100")),
         default_refresh_mode=refresh_mode,

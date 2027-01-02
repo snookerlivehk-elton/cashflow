@@ -130,7 +130,7 @@ Suggested env vars:
 | `WINDOW_SECONDS` | `0` | Ignored; live ranking picks the rolling window by time to post |
 | `ENABLE_POLLER` | `0` | `1` = background lifecycle poller thread |
 | `REFRESH_MODE` | `auto` | UI default: `auto` \| `5` \| `8` \| `10` \| `20` \| `30` \| `off` |
-| `MIN_INTERVAL` | `2` | Per-scene snapshot floor in seconds; timely/rank/odds for the same frame may run together |
+| `MIN_INTERVAL` | `3.05` | Per-scene snapshot floor in seconds; timely/rank/odds for the same frame may run together |
 | `BASE_URL` | `https://api.j18.hk` | j18 API base |
 | `MIN_DELTA_I` | `100` | Min \|ΔI\| to list (trial-friendly) |
 | `MIN_DELTA_P` | `100` | Flag small Δ pool |
@@ -167,7 +167,7 @@ ssh -i ~/.ssh/<your-aliyun-key> -p "${ALIYUN_PORT:-22}" "${ALIYUN_USER}@${ALIYUN
 
 ### Live poller → JSONL snapshots
 
-Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. From 30 minutes before post the late scene tightens toward a 2-second floor. The floor applies to one scene snapshot: timely, rank, and odds for the same frame may run together, and the next snapshot of that scene waits at least 2 seconds. Scenes are not all polled every 2 seconds. While any scene is on the late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). Only the scenes that exist for the meeting are polled, using `timely.scene_count`, or the helper schedule and `rank.racing_status` when that is absent. If helper parse fails, the poller uses the `rank` post time or `timely` first/last post times, then `time_bar` / lifecycle; an open scene with no T-30 flag stays on the 2-minute interval.
+Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. From 30 minutes before post the late scene tightens toward a 3.05-second floor. The floor applies to one scene snapshot: timely, rank, and odds for the same frame may run together, and the next snapshot of that scene waits at least 3.05 seconds. Scenes are not all polled every 3.05 seconds. While any scene is on the late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). Only the scenes that exist for the meeting are polled, using `timely.scene_count`, or the helper schedule and `rank.racing_status` when that is absent. If helper parse fails, the poller uses the `rank` post time or `timely` first/last post times, then `time_bar` / lifecycle; an open scene with no T-30 flag stays on the 2-minute interval.
 
 | Condition | Cadence |
 | --- | --- |
@@ -177,8 +177,7 @@ Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list
 | **120 ≥ m > 30** | **2 min** (every due scene) |
 | **30 ≥ m > 15** | **15 s** |
 | **15 ≥ m > 5** | **10 s** |
-| **5 ≥ m > 3** | **5 s** |
-| **3 ≥ m > 1** | **2 s** |
+| **5 ≥ m > 1** | **5 s** |
 | **1 ≥ m** until 封盤, including a delayed start | **3.05 s** |
 | SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (封盤 = WIN and PLA pools unchanged for 90 s after at_post; the anchor is the last pool change, ignoring trailing adjustments under 0.5% of the final WIN+PLA pool) |
 
@@ -367,4 +366,4 @@ railway.toml
 - Attributes **WIN and PLA** (`pool.WIN` / `pool.PLA` + odds); do not use `raceTotal*` as WIN delta.
 - Late rank = ΔWIN + ΔPLA + Δ連贏 + Δ位置Q when combo odds are stored; every pool at full weight. `PLA_SCORE_WEIGHT` stays 1.0.
 - Unit tests never call the live API.
-- Informal j18 endpoints; throttle ≥2s globally; single process.
+- Informal j18 endpoints; throttle ≥3.05s per scene; single process.

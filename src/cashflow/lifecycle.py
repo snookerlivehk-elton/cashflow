@@ -47,7 +47,7 @@ CADENCE_SEC: dict[Lifecycle, tuple[float, float]] = {
     Lifecycle.OPEN: (15.0, 30.0),
     Lifecycle.LATE: (5.0, 10.0),
     Lifecycle.NEAR: (5.0, 10.0),
-    Lifecycle.AT_POST: (2.0, 5.0),
+    Lifecycle.AT_POST: (3.05, 5.0),
     Lifecycle.SEALED: (20.0, 45.0),  # confirmation only; no attribution
     Lifecycle.CLOSED: (20.0, 45.0),
     Lifecycle.SKIP: (30.0, 60.0),
@@ -170,8 +170,8 @@ def estimate_minutes_from_time_bar(time_bar: dict[str, int] | None) -> float | N
     return float(min(active))
 
 
-# From T-1 until 封盤, including a delayed start. J18 refreshes every 3 s.
-FINAL_CADENCE_FROM_MIN = 1.0
+# Fastest polling, used from T-1 until 封盤 including a delayed start.
+# J18 refreshes every 3 s, so nothing is fetched faster than this.
 FINAL_CADENCE_SEC = 3.05
 
 
@@ -210,10 +210,8 @@ def cadence_for_minutes_to_post(
         return 15.0
     if m > 5:
         return 10.0
-    if m > 3:
+    if m > 1:
         return 5.0
-    if m > FINAL_CADENCE_FROM_MIN:
-        return 2.0
     return FINAL_CADENCE_SEC  # 1 >= m until 封盤 (incl. past post)
 
 
@@ -222,7 +220,7 @@ UI_REFRESH_SEC: dict[Lifecycle, float] = {
     Lifecycle.OPEN: 20.0,
     Lifecycle.LATE: 8.0,
     Lifecycle.NEAR: 8.0,
-    Lifecycle.AT_POST: 2.0,
+    Lifecycle.AT_POST: 3.05,
     Lifecycle.SEALED: 0.0,  # stop / do not hammer
     Lifecycle.CLOSED: 0.0,
     Lifecycle.SKIP: 30.0,
@@ -261,8 +259,8 @@ def ui_refresh_seconds(
     if m is not None:
         # Same table as poller (UI uses the interval directly)
         cadence = cadence_for_minutes_to_post(m, lifecycle=life)
-        # The board follows the poller, down to its 2s floor.
-        return max(2.0, cadence) if cadence > 0 else cadence
+        # The board follows the poller, down to its floor.
+        return max(FINAL_CADENCE_SEC, cadence) if cadence > 0 else cadence
 
     if life is None:
         return UI_REFRESH_SEC[Lifecycle.OPEN]

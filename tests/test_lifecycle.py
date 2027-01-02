@@ -125,8 +125,8 @@ def test_minutes_to_post_cadence_buckets():
     assert cadence_for_minutes_to_post(5) == 5
     assert cadence_for_minutes_to_post(4) == 5
     assert cadence_for_minutes_to_post(3.1) == 5
-    assert cadence_for_minutes_to_post(3) == 2
-    assert cadence_for_minutes_to_post(1.01) == 2
+    assert cadence_for_minutes_to_post(3) == 5
+    assert cadence_for_minutes_to_post(1.01) == 5
     assert cadence_for_minutes_to_post(1) == 3.05
     assert cadence_for_minutes_to_post(0) == 3.05
     assert cadence_for_minutes_to_post(-2) == 3.05
@@ -147,7 +147,7 @@ def test_estimate_minutes_from_time_bar():
     # time_bar fallback when minutes unknown
     assert cadence_for_minutes_to_post(None, time_bar={"15": 1, "10": 0}) == 10
     assert cadence_for_minutes_to_post(None, time_bar={"30": 1}) == 15
-    assert cadence_for_minutes_to_post(None, time_bar={"3": 1}) == 2
+    assert cadence_for_minutes_to_post(None, time_bar={"3": 1}) == 5
 
 
 def test_ui_refresh_defaults():
@@ -156,8 +156,8 @@ def test_ui_refresh_defaults():
     assert ui_refresh_seconds(Lifecycle.OPEN) == 20
     assert ui_refresh_seconds(Lifecycle.LATE) == 8
     assert ui_refresh_seconds(Lifecycle.NEAR) == 8
-    assert ui_refresh_seconds(Lifecycle.AT_POST) == 2
-    assert ui_refresh_seconds(Lifecycle.OPEN, minutes_to_post=2) == 2
+    assert ui_refresh_seconds(Lifecycle.AT_POST) == 3.05
+    assert ui_refresh_seconds(Lifecycle.OPEN, minutes_to_post=2) == 5
     assert ui_refresh_seconds(Lifecycle.SEALED) == 0
     assert ui_refresh_seconds(Lifecycle.CLOSED) == 0
     assert ui_refresh_seconds(Lifecycle.OPEN, meeting_active=False) == 0
