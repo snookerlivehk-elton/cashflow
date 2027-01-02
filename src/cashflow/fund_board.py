@@ -787,13 +787,9 @@ def build_fund_horse(
     if grid.start is None:
         out["empty_reason"] = BASELINE_PENDING_ZH
         return out
-    if at:
-        wanted = {item["fetched_at"] for item in minutes if item["fetched_at"] <= (board.get("as_of") or at)}
-        wanted.add(board.get("as_of") or at)
-        frames = [snap for snap in snaps[: grid.end + 1] if snap.fetched_at in wanted]
-        out["hint_zh"] = "回放列出該馬每分鐘快照的累計分類分數、原始估算金額和賠率。不重算區間。"
-    else:
-        frames = _interval_frames(snaps, grid)
+    # Same frames live and in replay: from the baseline, so opening-market
+    # frames with 999 odds stay out, through the selected frame.
+    frames = _interval_frames(snaps, grid)
     intervals = []
     for snap in frames:
         hold = _holdings(snap)

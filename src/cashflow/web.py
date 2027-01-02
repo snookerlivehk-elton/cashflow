@@ -3960,15 +3960,18 @@ async function openFundHorse(horse, board, detailId) {
     }
     const combos = !!data.has_combos;
     let html = '<h3>馬 ' + horse + (data.name ? ' ' + data.name : '') + ' 分類分數和賠率</h3>';
-    html += '<p class="hint">'
-      + '檔位 ' + (data.draw || '') + ' · 騎師 ' + (data.jockey || '') + ' · 練馬師 ' + (data.trainer || '')
-      + '。分數／原始估算金額（萬）。原始金額只放在此詳細介面。</p>';
+    const card = [['檔位', data.draw], ['騎師', data.jockey], ['練馬師', data.trainer]]
+      .filter((item) => item[1]).map((item) => item[0] + ' ' + item[1]).join(' · ');
+    html += '<p class="hint">' + (card ? card + '。' : '')
+      + '最新在上。分數／原始估算金額（萬）。原始金額只放在此詳細介面。</p>';
     html += '<div class="fund-wrap"><table><thead><tr><th>時間</th><th>獨贏賠率</th><th>位置賠率</th>'
       + '<th>熱錢</th><th>獨贏</th><th>位置</th>';
     if (combos) html += '<th>連贏</th><th>位置Q</th>';
     html += '</tr></thead><tbody>';
-    rows.forEach((row) => {
-      html += '<tr><td>' + shortTime(row.fetched_at) + '</td><td>' + fmtFundOdds(row.odds_win)
+    const day = String(rows[rows.length - 1].fetched_at).slice(0, 10);
+    rows.slice().reverse().forEach((row) => {
+      const on = String(row.fetched_at).slice(0, 10);
+      html += '<tr><td>' + (on === day ? '' : on.slice(5) + '<br>') + shortTime(row.fetched_at) + '</td><td>' + fmtFundOdds(row.odds_win)
         + '</td><td>' + fmtFundOdds(row.odds_pla) + '</td><td>' + fundDetailScore(row.combined)
         + '</td><td>' + fundDetailScore(row.win) + '</td><td>' + fundDetailScore(row.pla) + '</td>';
       if (combos) html += '<td>' + fundDetailScore(row.qin) + '</td><td>' + fundDetailScore(row.qpl) + '</td>';

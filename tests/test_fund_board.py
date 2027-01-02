@@ -551,3 +551,29 @@ def test_replay_detail_ends_on_selected_frame():
     extra = replace(snaps[10], fetched_at=(parse_fetched_at(snaps[10].fetched_at) + timedelta(seconds=30)).isoformat())
     detail = build_fund_horse(snaps[:11] + [extra] + snaps[11:], "1", at=snaps[10].fetched_at)
     assert detail["intervals"][-1]["fetched_at"] == snaps[10].fetched_at
+
+
+def test_replay_detail_starts_at_baseline_like_sealed():
+    snaps = _dense_series(minutes_before=40, count=60, step_sec=30)
+    first = parse_fetched_at(snaps[0].fetched_at)
+    early = [replace(snaps[0], fetched_at=(first - timedelta(days=1, minutes=-i)).isoformat(),
+                     win={"1": 999.0, "2": 5.0, "3": 8.0}, pool={"WIN": 5000.0, "PLA": 5000.0}) for i in range(3)]
+    series = seal_tail(early + snaps)
+    sealed = [r["fetched_at"] for r in build_fund_horse(series, "1")["intervals"]]
+    at = snaps[45].fetched_at
+    board = build_fund_board(series, at=at, with_timeline=False)
+    rows = build_fund_horse(series, "1", at=at)["intervals"]
+    times = [r["fetched_at"] for r in rows]
+    assert times[0] == board["baseline_at"] == sealed[0] and times[-1] == at
+    assert times[:-1] == sealed[: len(times) - 1]
+    row = next(r for r in board["rows"] if r["horse"] == "1")
+    assert (rows[-1]["odds_win"], rows[-1]["odds_pla"]) == (row["odds_win"], row["odds_pla"])
+    for key in ("win", "pla", "combined"):
+        assert rows[-1][key]["money"] == row[key]["money"]
+
+
+def test_draw_falls_back_to_result_form():
+    from cashflow.horse_cards import horse_card
+
+    assert horse_card("1", form={"draw": "10"}, rank=None)["draw"] == "10"
+    assert horse_card("1", form={"draw": "10"}, rank={"draw": "4"})["draw"] == "4"
