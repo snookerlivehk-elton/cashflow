@@ -358,7 +358,7 @@ def test_rank_points_http_and_ui_copy(tmp_path):
         live_html = html[html.find('id="view-live"') : html.find('id="view-history"')]
         hist_html = html[html.find('id="view-history"') : html.find('id="view-ops"')]
         assert "累計名次指數" in live_html
-        assert "歷史累計名次指數" in hist_html
+        assert 'id="histIntervalTopPanel"' in hist_html
 
         conn.request("GET", "/api/rank-points?scene=5")
         payload = json.loads(conn.getresponse().read())

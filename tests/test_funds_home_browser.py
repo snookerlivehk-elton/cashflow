@@ -2,7 +2,7 @@ import json
 import shutil
 import subprocess
 
-from test_fund_frames import BROWSER
+from test_fund_frames import BROWSER, _get
 from test_fund_replay_browser import _serve
 
 HEAD = BROWSER[: BROWSER.index("  await send('Page.navigate'")]
@@ -37,8 +37,21 @@ BODY = r"""
       $('liveApiCopy').open = true;
       document.querySelector('[data-copy-live-board="rank"]').click();
       await new Promise((r) => setTimeout(r, 50));
+      const gone = ['rankCurvePanel', 'checkpointPanel', 'curvePanel', 'consensusPanel'].every((id) => !$(id));
+      const kept = ['indexShortenPanel', 'indexGapPanel', 'cumRefPanel', 'countPanel', 'liveAnomalyPanel'].every((id) => $(id) && $(id).hidden);
+      const only = Array.from(new Set(tabs)).join() === 'money,interval';
+      const safe = ['shorten', 'curve', 'consensus'].every((id) => {
+        setSectionTab('live', 'interval'); setSectionTab('live', id);
+        const a = !$('moneyListPanel').hidden;
+        state.sectionTab.live = id; applySectionTabs('live');
+        return a && state.sectionTab.live === 'money' && !$('moneyListPanel').hidden;
+      });
+      HIDDEN_RACE_TABS.splice(HIDDEN_RACE_TABS.indexOf('shorten'), 1);
+      setSectionTab('live', 'shorten');
+      const restored = !$('indexShortenPanel').hidden && !!$('indexShortenBoard').textContent;
+      const hist = JSON.stringify(sectionTabsFor('history')) === JSON.stringify(sectionTabsFor('live'));
       setSectionTab('live', 'interval'); setSectionTab('live', 'overview');
-      return [home, list, jump, empty, copied.endsWith('/api/v1/live-picks?board=rank&scene=6'), !$('moneyListPanel').hidden];
+      return [home, list, jump, empty, copied.endsWith('/api/v1/live-picks?board=rank&scene=6'), !$('moneyListPanel').hidden, gone, kept, only, safe, restored, hist];
     })()`));
   }
   console.log(JSON.stringify(out));
@@ -59,6 +72,60 @@ def test_funds_home(tmp_path):
         proc = subprocess.run(["node", str(script), chrome, str(port), str(tmp_path / "c")],
                               capture_output=True, text=True, timeout=90)
         assert proc.returncode == 0, proc.stderr
-        assert json.loads(proc.stdout) == [[True] * 6] * 2
+        assert json.loads(proc.stdout) == [[True] * 12] * 2
+    finally:
+        httpd.shutdown()
+
+
+HIST = r"""
+  await send('Page.addScriptToEvaluateOnNewDocument', {source: `window.calls = []; const f0 = window.fetch; window.fetch = (...a) => { calls.push(String(a[0])); return f0(...a); };`});
+  await send('Page.enable');
+  await send('Page.navigate', {url: 'http://127.0.0.1:' + port + '/?page=history'});
+  for (let i = 0; i < 100; i++) {
+    await sleep(200);
+    if (await run(`typeof histIndexFrames !== 'undefined' && !!histIndexFrames.rank && !!histIndexFrames.board && !!state.histAnomalies && !!document.querySelector('#histMoneyListBoard table.funds')`)) break;
+  }
+  console.log(JSON.stringify(await run(`(async () => {
+    const $ = (id) => document.getElementById(id);
+    const names = (id) => Array.from(document.querySelectorAll('#' + id + ' > [data-section]')).map((b) => b.textContent).join();
+    const r = {tabs: names('histSectionTabs') === names('liveSectionTabs') && names('histSectionTabs') === '資金表（展示）,區間資金指數'
+      && !$('histMoneyListPanel').hidden && !$('histRaceChrome').hidden && !!$('dayNav').children.length};
+    state.histAnomalies = {events: [{horse: '2', t: '2026-12-16T19:59:00+08:00', amount: 500000}]};
+    renderHistMoves();
+    document.querySelector('#histMoveList button').click();
+    r.jump = document.querySelector('#histMoneyListBoard tr.ml-focus').dataset.horse === '2';
+    state.histFinish = {byHorse: {'1': '1', '2': '2', '3': '3'}, withdrawn: new Set()};
+    setSectionTab('history', 'interval');
+    paintLiveInterval(histIndexFrames); renderIntervalCum(histIndexFrames);
+    r.interval = $('histBoard').textContent.includes('賽果') && $('histIntervalCumBoard').textContent.includes('賽果')
+      && $('histIntervalCumTop6').textContent.includes('合併排名指數');
+    for (let i = 0; i < 50 && !histIndexFrames.latest; i++) await new Promise((f) => setTimeout(f, 100));
+    document.querySelector('#histIndexTimeline [data-fund-node="T-15"]').click();
+    for (let i = 0; i < 50 && !histIndexFrames.view; i++) await new Promise((f) => setTimeout(f, 100));
+    r.step = $('histIntervalCumMeta').textContent.includes('T15 節點') && !indexFrames.view;
+    r.quiet = !calls.some((u) => /curves|replay|hypothetical-returns|consensus/.test(u));
+    return r;
+  })()`)));
+  child.kill(); process.exit(0);
+})().catch((e) => { console.error(e); child.kill(); process.exit(1); });
+"""
+
+
+def test_history_matches_live(tmp_path):
+    chrome = shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+    if not chrome or not shutil.which("node"):
+        return
+    (tmp_path / "d").mkdir()
+    httpd, _state, _s, port = _serve(tmp_path / "d")
+    try:
+        url = f"http://127.0.0.1:{port}/api/leaderboard?scene=5"
+        assert json.loads(_get(url + "&date_id=571")[1])["leaderboard"] == json.loads(_get(url)[1])["leaderboard"]
+        assert json.loads(_get(url + "&date_id=999")[1])["leaderboard"] == []
+        script = tmp_path / "b.js"
+        script.write_text(HEAD + HIST, encoding="utf-8")
+        proc = subprocess.run(["node", str(script), chrome, str(port), str(tmp_path / "c")],
+                              capture_output=True, text=True, timeout=90)
+        assert proc.returncode == 0, proc.stderr
+        assert json.loads(proc.stdout) == dict.fromkeys(["tabs", "jump", "interval", "step", "quiet"], True)
     finally:
         httpd.shutdown()

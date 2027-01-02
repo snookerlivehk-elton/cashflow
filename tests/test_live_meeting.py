@@ -501,31 +501,21 @@ state.scene = 3;
 state.cfg = { scenes: [3] };
 state.secondaryAt = Date.now();
 await load(false);
-const firstMeta = document.getElementById('cpMeta').textContent;
-const firstBoard = document.getElementById('cpBoard').innerHTML;
+const firstMeta = document.getElementById('cumCpMeta').textContent;
 if (!firstMeta.includes('19:22:31')) {
   console.error('first sample time missing', firstMeta);
-  process.exit(1);
-}
-if (!firstBoard.includes('8.72') || firstBoard.includes('8.720997271540986')) {
-  console.error('first odds not formatted', firstBoard);
   process.exit(1);
 }
 state.loadSeq += 1;
 await load(false, { light: true });
 await new Promise((resolve) => setTimeout(resolve, 20));
-const nextMeta = document.getElementById('cpMeta').textContent;
-const nextBoard = document.getElementById('cpBoard').innerHTML;
+const nextMeta = document.getElementById('cumCpMeta').textContent;
 if (!nextMeta.includes('19:25:54')) {
   console.error('refreshed sample time missing', nextMeta);
   process.exit(1);
 }
 if (nextMeta.includes('19:22:31')) {
   console.error('stale provisional node kept', nextMeta);
-  process.exit(1);
-}
-if (!nextBoard.includes('3.06') || nextBoard.includes('3.0643814599483203')) {
-  console.error('refreshed odds not formatted', nextBoard);
   process.exit(1);
 }
 console.log('ok');
@@ -546,5 +536,5 @@ console.log('ok');
         )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "ok" in proc.stdout
-    assert "/api/checkpoints?scene=' + encodeURIComponent(scene)\n      + '&date_id='" in PAGE_HTML
+    assert "get('checkpoints'" in PAGE_HTML
     assert "密封" not in PAGE_HTML
