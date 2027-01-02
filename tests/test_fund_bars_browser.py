@@ -60,6 +60,9 @@ BODY = r"""
       r.bars = ok() && !!add && add.getBoundingClientRect().bottom <= add.previousElementSibling.getBoundingClientRect().top + 0.5;
       const chart = box.querySelector('.fund-bars');
       r.fits = chart.scrollWidth <= chart.clientWidth;
+      r.styled = getComputedStyle(chart).backgroundColor === 'rgb(251, 252, 251)'
+        && box.querySelectorAll('.fund-bars-axis .fund-bar-track span').length === 9
+        && fundAxisTop(19) === 20 && fundAxisTop(0) === 8;
       r.pools = true;
       for (const [pool, title] of [['WIN', '獨贏'], ['PLA', '位置'], ['QIN', '連贏'], ['QPL', 'QP'], ['', '總']]) {
         tap('[data-pool="' + pool + '"]');
@@ -120,7 +123,7 @@ def test_fund_bars(tmp_path):
         assert len(out) == 3
         for query, got in out.items():
             want = dict.fromkeys(
-                ["removed", "moving", "bars", "fits", "pools", "follows", "back", "detail", "closed"], True)
+                ["removed", "styled", "moving", "bars", "fits", "pools", "follows", "back", "detail", "closed"], True)
             assert got == {**want, "edge": "-2.0,—0", "lean": "2,1|3.0,30|60,40|-30,+30|0.7,4.0|T10 → T5 流入"}, query
     finally:
         httpd.shutdown()

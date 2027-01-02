@@ -675,37 +675,42 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-now { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.3; font-variant-numeric: tabular-nums; }
   .fund-now strong { color: var(--text); font-size: 1.05rem; }
   .fund-now span, .fund-replay-note { font-size: 0.74rem; }
-  .fund-bars { max-width: 52rem; margin: 0 0 0.8rem; padding: 0.5rem 0.35rem; background: #141b23; border: 1px solid var(--line); border-radius: 8px; }
-  .fund-bars-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; padding: 0 0.2rem; font-size: 0.9rem; }
-  .fund-bars-head span { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
-  .fund-bars-head button { margin: 0 0 0 auto; padding: 0.3rem 0.6rem; background: none; border: 1px solid #3a4858; border-radius: 6px; color: var(--text); font: inherit; font-size: 0.78rem; cursor: pointer; }
-  .fund-bars-grid { display: flex; gap: 2px; margin-top: 0.5rem; }
-  .fund-bars-axis { flex: 0 0 2.4rem; display: flex; flex-direction: column; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .fund-bars-axis .fund-row, .fund-bars-axis .fund-bar-no { color: var(--muted); font-weight: 400; font-size: 0.72rem; background: none; }
-  .fund-bars-plot { flex: 1 1 0; min-width: 0; display: flex; gap: 2px; }
-  .fund-row { display: block; width: 100%; height: 1.15rem; line-height: 1.15rem; text-align: center; font-size: 0.72rem; white-space: nowrap; overflow: hidden; color: var(--text); }
-  .fund-row-odds { background: rgba(255, 255, 255, 0.05); }
-  .fund-row-seg { margin-top: 0.3rem; border-top: 1px solid #3a4858; height: 1.25rem; line-height: 1.2rem; }
-  .fund-lean { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 44px; margin: 2px 0; font-size: 0.72rem; background: linear-gradient(#56657a, #56657a) center / 100% 1px no-repeat; }
-  .fund-bars-axis .fund-lean { background: none; }
+  .fund-bars { max-width: 56rem; margin: 0 0 0.8rem; padding: 1rem 1.2rem; background: #fbfcfb; color: #1a1a1a; border-radius: 8px; font-variant-numeric: tabular-nums; }
+  .fund-bars-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.8rem; }
+  .fund-bars-head b { font-size: 1.3rem; font-weight: 800; line-height: 1.3; }
+  .fund-bars-head span { color: #666; font-size: 0.85rem; }
+  .fund-bars-head button { order: 1; margin: 0 0 0 auto; padding: 0.25rem 0.7rem; background: #fff; border: 1px solid #c49a5c; border-radius: 6px; color: #444; font: inherit; font-size: 0.8rem; cursor: pointer; }
+  .fund-bars-grid { display: flex; margin-top: 1.6rem; }
+  .fund-bars-axis { flex: 0 0 3.2rem; display: flex; flex-direction: column; color: #555; }
+  .fund-bars-plot { flex: 1 1 0; min-width: 0; display: flex; }
+  .fund-row { display: block; width: 100%; height: 1.55rem; line-height: 1.55rem; text-align: center; font-size: 0.92rem; white-space: nowrap; overflow: hidden; color: #1a1a1a; }
+  .fund-bars-axis .fund-row, .fund-bars-axis .fund-bar-no { text-align: right; padding-right: 8px; color: #555; font-weight: 400; font-size: 0.82rem; }
+  .fund-row-seg { margin-top: 0.35rem; border-top: 1px solid #dfe3e0; height: 1.7rem; line-height: 1.75rem; }
+  .fund-lean { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 52px; margin: 3px 0; font-size: 0.82rem; background: linear-gradient(#b9bfbb, #b9bfbb) center / 100% 1px no-repeat; }
+  .fund-bars-axis .fund-lean { background: none; justify-content: flex-end; padding-right: 8px; }
   .fund-lean i { position: absolute; left: 22%; right: 22%; }
-  .fund-lean i.up { bottom: 50%; background: #7d8a99; }
-  .fund-lean i.dn { top: 50%; background: #56657a; }
-  .fund-lean i.high, .fund-swatch.fund-lean-key.high { background: #3cc2a8; }
-  .fund-lean i.hot, .fund-lean-key { background: #e86fb0; }
-  .fund-row-lean.high, .fund-row-times.high { color: #5fd8c0; }
-  .fund-row-lean.hot, .fund-row-times.hot { color: #ff9fd2; font-weight: 700; }
-  .fund-row-lean.low, .fund-row-times.low { color: var(--muted); }
+  .fund-lean i.up { bottom: 50%; background: #c9cdca; }
+  .fund-lean i.dn { top: 50%; background: #c9cdca; }
+  .fund-lean i.high, .fund-swatch.fund-lean-key.high { background: #8fb3d9; border: 1px solid #4f7fae; }
+  .fund-lean i.hot, .fund-lean-key { background: #2f5f93; border: 1px solid #234a73; }
+  .fund-row-lean.high, .fund-row-times.high { color: #3d6f9f; }
+  .fund-row-lean.hot, .fund-row-times.hot { color: #1f4a7a; font-weight: 800; }
+  .fund-row-lean.low, .fund-row-times.low { color: #777; }
   .fund-bars-plot.weak .fund-lean i { opacity: 0.45; }
-  .fund-seg-head { display: flex; flex-wrap: wrap; gap: 0.15rem 0.6rem; margin: 0.4rem 0.2rem 0; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .fund-seg-head b, .fund-seg-head strong { color: var(--text); }
-  .fund-bars-head .fund-seg-tag { color: #5fd8c0; }
-  .fund-seg-weak { color: #f0c14a; }
-  .fund-bar-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 0; margin: 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; font-variant-numeric: tabular-nums; }
-  .fund-bar-track { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; width: 100%; height: 160px; margin-top: 1.1rem; border-bottom: 1px solid #3a4858; }
-  .fund-bar-total { font-size: 0.72rem; font-weight: 700; line-height: 1.1rem; white-space: nowrap; letter-spacing: -0.02em; }
-  .fund-bar { display: flex; flex-direction: column-reverse; width: 78%; max-width: 2.4rem; flex: 0 0 auto; height: 0; overflow: hidden; border-radius: 3px 3px 0 0; transition: height var(--bar-time, 380ms) cubic-bezier(0.22, 1, 0.36, 1) var(--bar-delay, 0ms); }
-  .fund-bar i { display: block; flex-basis: 0; flex-shrink: 1; min-height: 0; transition: flex-grow var(--bar-time, 380ms) cubic-bezier(0.22, 1, 0.36, 1) var(--bar-delay, 0ms), border-color 250ms; }
+  .fund-seg-head { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; margin-top: 0.6rem; font-size: 0.85rem; color: #555; }
+  .fund-seg-head b, .fund-seg-head strong { color: #1a1a1a; }
+  .fund-bars-head .fund-seg-tag { color: #2f5f93; }
+  .fund-seg-weak { color: #a8321f; }
+  .fund-bar-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 0; margin: 0; border: 0; border-radius: 0; background: none; color: #1a1a1a; font: inherit; cursor: pointer; }
+  .fund-bar-track { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; width: 100%; height: 320px; margin-bottom: 0.4rem; }
+  .fund-bar-col .fund-bar-track { background: linear-gradient(#e9ecea, #e9ecea) center / 1px 100% no-repeat, repeating-linear-gradient(to top, #e9ecea 0 1px, transparent 1px 40px); box-shadow: inset 0 1px #e9ecea; }
+  .fund-bars-axis .fund-bar-track span { position: absolute; right: 8px; transform: translateY(50%); font-size: 0.78rem; line-height: 1; color: #777; }
+  .fund-bar-total { position: absolute; left: 0; right: 0; bottom: 3px; z-index: 1; text-align: center; font-size: 1.1rem; font-weight: 700; line-height: 1.2; white-space: nowrap; color: #1a1a1a; }
+  .fund-bar-total.out { font-size: 0.95rem; margin-bottom: 2px; }
+  .fund-bar { --body: #f3e6cf; --top: #dcc39a; --edge: #c49a5c; display: flex; flex-direction: column-reverse; width: 78%; max-width: 3.4rem; flex: 0 0 auto; height: 0; overflow: hidden; border: 1px solid var(--edge); transition: height var(--bar-time, 400ms) cubic-bezier(0.22, 1, 0.36, 1) var(--bar-delay, 0ms); }
+  .fund-bar.anom { --body: #e3f1d9; --top: #9cc98a; --edge: #6c9a58; }
+  .fund-bar.severe { --body: #f6dcd5; --top: #cf6a55; --edge: #a8321f; }
+  .fund-bar i { display: block; flex-basis: 0; flex-shrink: 1; min-height: 0; transition: flex-grow var(--bar-time, 400ms) cubic-bezier(0.22, 1, 0.36, 1) var(--bar-delay, 0ms); }
   .fund-bars-plot.entering .fund-bar { --bar-time: 650ms; }
   .fund-bars-plot.entering .fund-bar-col:nth-child(2) .fund-bar { --bar-delay: 30ms; }
   .fund-bars-plot.entering .fund-bar-col:nth-child(3) .fund-bar { --bar-delay: 60ms; }
@@ -722,34 +727,49 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-bars-plot.entering .fund-bar-col:nth-child(14) .fund-bar { --bar-delay: 390ms; }
   .fund-bar.still, .fund-bar.still i { transition: none; }
   @media (prefers-reduced-motion: reduce) { .fund-bar, .fund-bar i { transition: none; } }
-  .fund-bar-base { background: #4a90d9; }
-  .fund-bar-add { border: 2px solid #f0c14a; background: transparent; }
-  .fund-bar .fund-bar-add { min-height: 6px; flex-shrink: 0; border-radius: 3px 3px 0 0; }
+  .fund-bar-base { background: var(--body, #f3e6cf); }
+  .fund-bar-add { background: var(--top, #dcc39a); border-bottom: 1px solid var(--edge, #c49a5c); }
+  .fund-bar .fund-bar-add { min-height: 6px; flex-shrink: 0; }
   .fund-bar .fund-bar-add.none { min-height: 0; border-width: 0; }
-  .fund-bar-add.anom { border-color: #3cc24c; background: rgba(60, 194, 76, 0.18); }
-  .fund-bar-add.severe { border-color: #e8893a; border-width: 3px; background: rgba(232, 137, 58, 0.25); }
-  .fund-bar-no { font-size: 0.85rem; font-weight: 700; color: #8fc1f5; background: rgba(143, 193, 245, 0.1); }
-  .fund-bar-col em { font-style: normal; font-size: 0.68rem; color: var(--muted); white-space: nowrap; letter-spacing: -0.03em; }
-  .fund-bar-col em.up { color: #f0c14a; }
-  .fund-bar-name { color: var(--muted); }
-  .fund-bars-key { margin: 0.5rem 0.2rem 0; gap: 0.3rem 0.8rem; }
-  .fund-bars-note { margin: 0.25rem 0.2rem 0; font-size: 0.72rem; color: var(--muted); }
-  .fund-bars-detail { max-width: 52rem; max-height: 22rem; overflow: auto; margin: 0 0 0.8rem; }
+  .fund-bar-no { font-size: 1.1rem; font-weight: 700; }
+  .fund-row-chg { height: 1.4rem; line-height: 1.4rem; }
+  .fund-bar-col em { font-style: normal; font-size: 0.85rem; color: #777; white-space: nowrap; }
+  .fund-bar-col em.up { color: #8a5a1c; font-weight: 600; }
+  .fund-bar-name { font-size: 0.74rem; color: #777; }
+  .fund-bars .fund-bars-key { align-items: center; margin: 0.7rem 0 0; gap: 0.4rem 1.4rem; font-size: 0.82rem; color: #444; }
+  .fund-bars-key span { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .fund-bars-key .fund-swatch { width: 1.2rem; height: 0.95rem; margin: 0; border: 1px solid #c49a5c; }
+  .fund-bars-key .fund-bar-add.anom { background: #9cc98a; border-color: #6c9a58; }
+  .fund-bars-key .fund-bar-add.severe { background: #cf6a55; border-color: #a8321f; }
+  .fund-bars-key .fund-lean-key { border-color: #234a73; }
+  .fund-bars-key .fund-lean-key.high { border-color: #4f7fae; }
+  .fund-bars-note { margin: 0.5rem 0 0; font-size: 0.76rem; color: #777; }
+  .fund-bars-detail { max-width: 56rem; max-height: 22rem; overflow: auto; margin: 0 0 0.8rem; }
   @media (max-width: 640px) {
-    .fund-bars { padding: 0.45rem 0.1rem; }
-    .fund-bars-plot, .fund-bars-grid { gap: 1px; }
-    .fund-bars-axis { flex-basis: 1.35rem; }
-    .fund-row { font-size: 0.6rem; height: 1.05rem; line-height: 1.05rem; letter-spacing: -0.04em; }
-    .fund-bars-axis .fund-row, .fund-bars-axis .fund-bar-no, .fund-lean { font-size: 0.58rem; }
-    .fund-bar-no { font-size: 0.78rem; }
-    .fund-row-seg { height: 1.15rem; line-height: 1.1rem; }
-    .fund-lean { height: 36px; }
-    .fund-lean i { left: 18%; right: 18%; }
-    .fund-bar-track { height: 140px; }
-    .fund-bar { width: 82%; }
-    .fund-bar-total { font-size: 0.64rem; }
-    .fund-bar-col em { font-size: 0.58rem; }
+    .fund-bars { padding: 0.7rem 0.25rem; }
+    .fund-bars-head, .fund-seg-head, .fund-bars .fund-bars-key, .fund-bars-note { padding: 0 0.3rem; }
+    .fund-bars-head b { flex: 1 1 60%; font-size: 1rem; }
+    .fund-bars-head span { order: 2; font-size: 0.72rem; }
+    .fund-bars-grid { margin-top: 1.3rem; }
+    .fund-bars-axis { flex-basis: 1.6rem; }
+    .fund-bars-axis .fund-row, .fund-bars-axis .fund-bar-no, .fund-bars-axis .fund-lean { padding-right: 2px; font-size: 0.62rem; letter-spacing: -0.05em; }
+    .fund-row { font-size: 0.68rem; height: 1.25rem; line-height: 1.25rem; letter-spacing: -0.05em; }
+    .fund-bar-no { font-size: 0.82rem; }
+    .fund-row-chg { height: 1.15rem; line-height: 1.15rem; }
+    .fund-row-seg { height: 1.35rem; line-height: 1.35rem; }
+    .fund-lean { height: 40px; }
+    .fund-lean i { left: 16%; right: 16%; }
+    .fund-seg-head { font-size: 0.74rem; }
+    .fund-bar-track { height: 240px; }
+    .fund-bar-col .fund-bar-track { background-image: linear-gradient(#e9ecea, #e9ecea), repeating-linear-gradient(to top, #e9ecea 0 1px, transparent 1px 30px); }
+    .fund-bars-axis .fund-bar-track span { right: 3px; font-size: 0.6rem; }
+    .fund-bar { width: 86%; }
+    .fund-bar-total, .fund-bar-total.out { font-size: 0.66rem; letter-spacing: -0.07em; }
+    .fund-bar-col em { font-size: 0.62rem; letter-spacing: -0.07em; }
     .fund-bar-name { display: none; }
+    .fund-bars .fund-bars-key { gap: 0.3rem 0.8rem; font-size: 0.7rem; }
+    .fund-bars-key .fund-swatch { width: 0.9rem; height: 0.75rem; }
+    .fund-bars-note { font-size: 0.68rem; }
   }
   .fund-detail { margin-top: 0.85rem; }
   .fund-detail table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
@@ -3666,7 +3686,15 @@ function fundSegmentHead(seg, sum) {
   }
   return html + '</div>';
 }
-// Vertical stacked bars: solid 熱錢 at the comparison frame below, hollow gain since then on top.
+// Eight even steps that cover the tallest bar.
+function fundAxisTop(max) {
+  if (max <= 0) return 8;
+  const raw = max / 8;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((m) => m * mag).find((s) => s >= raw - 1e-9);
+  return step * 8;
+}
+// Vertical stacked bars: light 熱錢 at the comparison frame below, darker gain since then on top.
 function fundBarsHtml(data, rows, hist, pool) {
   const closed = !!(state.fundBarsClosed && state.fundBarsClosed[hist ? 'hist' : 'live']);
   const span = data.lookback === 30 ? '近 30 秒' : '近 3 分鐘';
@@ -3684,11 +3712,13 @@ function fundBarsHtml(data, rows, hist, pool) {
     const why = pool === 'QIN' || pool === 'QPL' ? '此刻沒有' + label + '組合賠率，無法拆分每匹馬金額' : '此刻沒有' + label + '資金資料';
     return html + '<div class="fund-bars-note">' + why + '</div></div>';
   }
-  const max = Math.max(0, ...list.map((row) => row.combined.score));
+  const max = fundAxisTop(Math.max(0, ...list.map((row) => row.combined.score)));
+  let ticks = '';
+  for (let i = 0; i <= 8; i++) ticks += '<span style="bottom:' + i * 12.5 + '%">' + Number((max * i / 8).toPrecision(6)) + '</span>';
   const seg = data.segment || null;
   const sum = fundSegment(list, seg);
   const row = (cls, text) => '<span class="fund-row ' + cls + '">' + text + '</span>';
-  html += '<div class="fund-bars-grid"><div class="fund-bars-axis" aria-hidden="true"><span class="fund-bar-track"></span>'
+  html += '<div class="fund-bars-grid"><div class="fund-bars-axis" aria-hidden="true"><span class="fund-bar-track">' + ticks + '</span>'
     + row('fund-row-chg', '增減') + row('fund-bar-no', '馬號') + row('fund-row-odds', '獨贏') + row('fund-bar-name', '馬名')
     + (sum ? row('fund-row-seg', '流入') + row('', '佔比') + '<span class="fund-lean"><span>傾向</span></span>'
       + row('', '超額') + row('', '倍數') : '')
@@ -3716,10 +3746,12 @@ function fundBarsHtml(data, rows, hist, pool) {
         + row('fund-row-times' + cls, s.times == null ? '—' : s.times < 9.95 ? s.times.toFixed(1) : String(Math.round(s.times)));
       tip = '｜原佔 ' + fundPctText(s.base) + '%，這段流入佔 ' + fundPctText(s.share) + '%';
     }
+    const tall = (now / max * 100).toFixed(2);
+    const numTag = tall >= 10 ? '<span class="fund-bar-total">' : '<span class="fund-bar-total out" style="bottom:' + tall + '%">';
     html += '<button type="button" class="fund-bar-col" data-fund-horse="' + r.horse + '" title="' + r.horse + ' ' + name + tip + '"'
-      + ' data-h="' + (max > 0 ? (now / max * 100).toFixed(2) : '0') + '" data-a="' + (added ? (added / now * 100).toFixed(2) : '0') + '">'
-      + '<span class="fund-bar-track"><span class="fund-bar-total">' + total + '</span>'
-      + '<span class="fund-bar"><i class="fund-bar-base"></i>'
+      + ' data-h="' + tall + '" data-a="' + (added ? (added / now * 100).toFixed(2) : '0') + '">'
+      + '<span class="fund-bar-track">' + numTag + total + '</span>'
+      + '<span class="fund-bar' + (added ? mark : '') + '"><i class="fund-bar-base"></i>'
       + '<i class="fund-bar-add' + (added ? mark : ' none') + '"></i>'
       + '</span></span>' + row('fund-row-chg', change) + row('fund-bar-no', r.horse)
       + row('fund-row-odds', fmtFundOddsShort(r.odds)) + row('fund-bar-name', name) + extra + '</button>';
@@ -3731,7 +3763,7 @@ function fundBarsHtml(data, rows, hist, pool) {
     + '<span><i class="fund-swatch fund-bar-add anom"></i>異常</span>'
     + '<span><i class="fund-swatch fund-bar-add severe"></i>非常異常</span>'
     + (sum ? '<span><i class="fund-swatch fund-lean-key high"></i>比原佔比多收</span><span><i class="fund-swatch fund-lean-key"></i>達原佔比 1.5 倍</span>' : '') + '</div>'
-    + '<div class="fund-bars-note">按當時獨贏賠率由熱到冷排列。柱頂為' + what + '，1萬＝0.1分。'
+    + '<div class="fund-bars-note">按當時獨贏賠率由熱到冷排列。棒內數字為' + what + '，1萬＝0.1分。'
     + (sum ? '流入為這段新增熱錢，佔比為佔全段流入 %，超額＝流入佔比減原佔比（百分點），倍數＝流入佔比÷原佔比。' : '')
     + '點馬號看詳細。</div></div>';
 }
