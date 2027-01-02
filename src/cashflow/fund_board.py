@@ -925,10 +925,12 @@ def attach_fund_display(
     scene: int,
     date_id: int | None,
     at: str | None = None,
+    places: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Attach read-only summary, burst counts and finish places. Does not rescore."""
     scoped = snapshots_through(snapshots, at) if at else list(snapshots)
-    places = _finish_places(store_path, date_id, scene)
+    if places is None:
+        places = _finish_places(store_path, date_id, scene)
     counts: dict[str, int] = {}
     if scoped:
         anomalies = cached_anomaly_boards(scoped, date_id=date_id)

@@ -78,6 +78,7 @@ from .poller import Poller, PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .combo_store import ComboStore, default_combo_dir
 from .form_store import default_form_dir
+from .fund_frames import FundFrames
 from .fund_board import attach_fund_display, build_fund_board, build_fund_horse, minute_snapshots
 from .parse import parse_helper_title
 from .money_list import build_money_list
@@ -3103,8 +3104,128 @@ function fundTimelineHtml(data, hist) {
   html += '</div><div class="fund-replay-note">'
     + (live && !at ? '臨場即時更新 · ' : '')
     + (tl.anchor === 'scheduled' ? '封盤前節點按表定開跑時間 · ' : '')
-    + '只顯示該刻已累計的投注額和分數，不重算區間</div></div>';
+    + '顯示該時刻的累計投注額和分數</div></div>';
   return html;
+}
+const FUND_FRAME_CELLS = ['combined_ref', 'combined', 'win', 'pla', 'qin', 'qpl'];
+const fundFramesState = { live: { key: '', doc: null, tries: 0, timer: 0 }, hist: { key: '', doc: null, tries: 0, timer: 0 } };
+function fundFramesKey(data) {
+  return data && data.date_id != null && data.scene_num != null ? data.date_id + ':' + data.scene_num : '';
+}
+function fundFramesMatch(doc, data) {
+  const a = doc && doc.timeline && doc.timeline.frames;
+  const b = data && data.timeline && data.timeline.frames;
+  return !!(data && data.sealed && a && b && a.length === b.length && a.length === doc.frames.length
+    && a[0] === b[0] && a[a.length - 1] === b[b.length - 1]
+    && doc.timeline.anchor_at === data.timeline.anchor_at);
+}
+function fundFramesFor(data, hist) {
+  const st = fundFramesState[hist ? 'hist' : 'live'];
+  return st.doc && st.key === fundFramesKey(data) && fundFramesMatch(st.doc, data) ? st.doc : null;
+}
+async function preloadFundFrames(data, hist) {
+  const st = fundFramesState[hist ? 'hist' : 'live'];
+  const key = data && data.sealed && data.timeline && (data.timeline.frames || []).length > 1 ? fundFramesKey(data) : '';
+  const sig = key ? key + '@' + data.timeline.frames.length + '@' + data.timeline.anchor_at : '';
+  if (st.sig === sig && (data.replay || st.loading || Date.now() - st.at < 30000)) return;
+  clearTimeout(st.timer);
+  if (st.sig !== sig) st.doc = null;
+  st.key = key; st.sig = sig; st.tries = 0; st.at = Date.now();
+  st.token = (st.token || 0) + 1;
+  st.loading = false;
+  if (key) await fetchFundFrames(st, st.token, data);
+}
+async function fetchFundFrames(st, sig, data) {
+  st.loading = true;
+  let doc = null;
+  try {
+    const res = await fetch('/api/fund-frames?scene=' + encodeURIComponent(data.scene_num)
+      + '&date_id=' + encodeURIComponent(data.date_id));
+    if (res.ok) doc = await res.json();
+  } catch (e) { doc = null; }
+  if (st.token !== sig) return;
+  st.loading = false;
+  if (doc && doc.ready) {
+    st.doc = fundFramesMatch(doc, data) ? doc : null;
+    return;
+  }
+  if (doc) st.doc = null;
+  if (doc && !doc.pending) return;
+  if (++st.tries > 20) return;
+  st.timer = setTimeout(() => { if (st.token === sig) fetchFundFrames(st, sig, data); }, 15000);
+}
+function unpackFundFrame(doc, idx) {
+  const f = doc.frames[idx];
+  const replay = idx < doc.frames.length - 1;
+  const places = doc.places || {};
+  const names = doc.names || {};
+  const rows = f[9].map((r) => {
+    const row = {
+      horse: r[0], name: names[r[0]], odds_win: r[1], odds_pla: r[2], odds_win_ref: r[3],
+      odds_win_ref_move: r[4], win_move: r[5], pla_move: r[6],
+    };
+    FUND_FRAME_CELLS.forEach((k, i) => {
+      const c = r[7 + i];
+      row[k] = c ? { score: c[0], score_text: c[1], mark: c[2] } : null;
+    });
+    return row;
+  });
+  const boards = doc.boards.map((b, i) => ({
+    key: b[0], title: b[1],
+    picks: f[10][i].map((p) => ({ horse: p[0], event_count: p[1], finish_place: places[p[0]] == null ? null : places[p[0]] })),
+  }));
+  return {
+    date_id: doc.date_id, scene_num: doc.scene_num, sealed: true, score_rule_zh: '1萬＝0.1分',
+    timeline: doc.timeline, as_of: f[0], replay: replay, replay_at: f[1], ref_at: f[2], ref_rule_zh: f[3],
+    threshold: f[4], window: f[5], has_combos: f[6], empty_reason: f[7],
+    pools: { WIN: f[8][0], PLA: f[8][1], QIN: f[8][2], QPL: f[8][3] },
+    rows: rows,
+    index_summary: { boards: boards, has_results: Object.keys(places).length > 0 },
+  };
+}
+// Bring ``from`` in line with ``to``, touching only what changed.
+function patchFundNode(from, to) {
+  if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) {
+    from.replaceWith(to);
+    return;
+  }
+  if (from.nodeType !== 1) {
+    if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
+    return;
+  }
+  if (from.isEqualNode(to)) return;
+  for (const attr of Array.from(from.attributes)) {
+    if (attr.name === 'style' && from.nodeName === 'TABLE') continue;
+    if (!to.hasAttribute(attr.name)) from.removeAttribute(attr.name);
+  }
+  for (const attr of Array.from(to.attributes)) {
+    if (from.getAttribute(attr.name) !== attr.value) from.setAttribute(attr.name, attr.value);
+  }
+  patchFundChildren(from, to);
+}
+function patchFundChildren(from, to) {
+  const next = Array.from(to.childNodes);
+  if (from.nodeName === 'TBODY') {
+    const byHorse = new Map();
+    Array.from(from.children).forEach((tr) => byHorse.set(tr.getAttribute('data-horse'), tr));
+    next.forEach((tr, i) => {
+      const old = byHorse.get(tr.getAttribute('data-horse'));
+      const here = from.children[i] || null;
+      if (old && old !== here) from.insertBefore(old, here);
+      else if (!old) from.insertBefore(tr.cloneNode(true), here);
+    });
+  }
+  next.forEach((node, i) => {
+    const old = from.childNodes[i];
+    if (old) patchFundNode(old, node); else from.appendChild(node);
+  });
+  while (from.childNodes.length > next.length) from.removeChild(from.lastChild);
+}
+function patchFundHtml(el, html, outer) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  if (outer) patchFundNode(el, tpl.content.firstChild);
+  else patchFundChildren(el, tpl.content);
 }
 function bindFundTimeline(box, data, hist) {
   const bar = box.querySelector('[data-fund-replay]');
@@ -3119,7 +3240,7 @@ function bindFundTimeline(box, data, hist) {
     const focused = old.contains(document.activeElement) ? document.activeElement : null;
     const attr = focused && ['data-fund-step', 'data-fund-node'].find((a) => focused.hasAttribute(a));
     const sel = attr ? '[' + attr + '="' + focused.getAttribute(attr) + '"]' : null;
-    old.outerHTML = fundTimelineHtml(data, hist);
+    patchFundHtml(old, fundTimelineHtml(data, hist), true);
     bindFundTimeline(box, data, hist);
     const again = sel && box.querySelector(sel);
     if (again && !again.disabled) again.focus({ preventScroll: true });
@@ -3129,6 +3250,20 @@ function bindFundTimeline(box, data, hist) {
     nav.node = node || null;
     if (hist) state.histFundReplayAt = at; else state.fundReplayAt = at;
     if (nav.busy) { nav.again = true; repaint(); return; }
+    const doc = fundFramesFor(data, hist);
+    if (doc) {
+      const frame = unpackFundFrame(doc, idx);
+      if (hist) {
+        if (!histMoneyListCurrent(state.histSceneSeq, state.histDateId, state.histScene)
+            || Number(doc.scene_num) !== Number(state.histScene) || Number(doc.date_id) !== Number(state.histDateId)) return;
+        renderFundBoard(frame, 'histMoneyListBoard', 'histMoneyListMeta', 'histFundHorseDetail', true);
+      } else {
+        if (Number(doc.scene_num) !== Number(state.scene)) return;
+        state.liveFundBoard = frame;
+        renderFundBoard(frame, 'moneyListBoard', 'moneyListMeta', 'fundHorseDetail', true);
+      }
+      return;
+    }
     nav.busy = true;
     repaint();
     try {
@@ -3141,7 +3276,7 @@ function bindFundTimeline(box, data, hist) {
       nav.busy = false;
       const now = box.querySelector('[data-fund-replay]');
       if (now && nav.data) {
-        now.outerHTML = fundTimelineHtml(nav.data, hist);
+        patchFundHtml(now, fundTimelineHtml(nav.data, hist), true);
         bindFundTimeline(box, nav.data, hist);
       }
     }
@@ -3161,7 +3296,7 @@ function bindFundTimeline(box, data, hist) {
   const back = bar.querySelector('[data-fund-live]');
   if (back) back.onclick = () => go(frames.length - 1, null);
 }
-function renderFundBoard(data, boardId, metaId, detailId) {
+function renderFundBoard(data, boardId, metaId, detailId, patch) {
   const box = $(boardId || 'moneyListBoard');
   const meta = $(metaId || 'moneyListMeta');
   const detail = $(detailId || 'fundHorseDetail');
@@ -3189,6 +3324,7 @@ function renderFundBoard(data, boardId, metaId, detailId) {
     box.innerHTML = (keepNav ? fundTimelineHtml(data, hist) : '')
       + '<p class="empty">' + ((data && data.empty_reason) || '尚無資金資料') + '</p>';
     if (keepNav) bindFundTimeline(box, data, hist);
+    box.fundShape = '';
     return;
   }
   const combos = !!data.has_combos;
@@ -3244,8 +3380,14 @@ function renderFundBoard(data, boardId, metaId, detailId) {
     + '<span>深紅粗體數字：突發</span>'
     + "<span>賠率3'、熱錢3'：對照幀當時的賠率和熱錢</span>"
     + '<span>孖寶上、孖寶下：未有每個節點組合賠率，不顯示、不估算</span></div>';
-  box.innerHTML = html;
-  fitFundNameColumn(box.querySelector('table.funds'));
+  const shape = fundFramesKey(data) + '|' + combos + '|' + rows.map((row) => row.horse + '=' + (row.name || '')).join(',');
+  if (patch && box.fundShape === shape && box.querySelector('table.funds')) {
+    patchFundHtml(box, html, false);
+  } else {
+    box.innerHTML = html;
+    fitFundNameColumn(box.querySelector('table.funds'));
+  }
+  box.fundShape = shape;
   bindFundIndexControls(box, data, boardId, metaId, detailId, hist);
   box.querySelectorAll('[data-fund-horse]').forEach((btn) => {
     btn.onclick = () => openFundHorse(btn.getAttribute('data-fund-horse'), data, detailId);
@@ -3328,6 +3470,7 @@ async function loadMoneyList(seq, scene) {
     state.liveMoneyList = money;
     state.liveFundBoard = data;
     renderFundBoard(data, 'moneyListBoard', 'moneyListMeta', 'fundHorseDetail');
+    preloadFundFrames(data, false);
     paintPoolStrip('livePoolStrip', money);
     renderLiveOverview();
   } catch (e) {
@@ -3358,6 +3501,7 @@ async function loadHistMoneyList(seq, dateId, scene) {
     if (!boardRes.ok) throw new Error(data.error || boardRes.statusText);
     state.histMoneyList = money;
     renderFundBoard(data, 'histMoneyListBoard', 'histMoneyListMeta', 'histFundHorseDetail');
+    preloadFundFrames(data, true);
     paintPoolStrip('histPoolStrip', money);
   } catch (e) {
     if (!histMoneyListCurrent(seq, dateId, scene)) return;
@@ -7289,6 +7433,7 @@ class AppState:
         self._stop = threading.Event()
         self.finalize_thread: threading.Thread | None = None
         self._finalized_days: set[int] = set()
+        self.fund_frames: FundFrames | None = None
         self._finalize_started = False
         self.last_retention: dict[str, Any] = self.run_retention()
         persist_sealed_display(
@@ -7718,8 +7863,23 @@ class AppState:
                 log.exception("background finalize failed")
                 self.ops.record("finalize_fail", str(exc))
 
+    def start_fund_frames(self) -> None:
+        """Precompute sealed races' funds-table frames in the background."""
+        if self.fund_frames is not None:
+            return
+
+        def live_meeting() -> tuple[bool, int | None]:
+            if not self.poller_running or not self.poller.meeting_active:
+                return False, None
+            return True, live_meeting_date_id(self)
+
+        self.fund_frames = FundFrames(self.store, live_meeting=live_meeting)
+        self.fund_frames.start()
+
     def stop_poller(self) -> None:
         self._stop.set()
+        if self.fund_frames is not None:
+            self.fund_frames.stop()
 
 
 def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
@@ -8061,6 +8221,35 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     at=str(at) if at else None,
                 ))
                 return
+            if path == "/api/fund-frames":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                body = None
+                if state.fund_frames is not None:
+                    try:
+                        body = state.fund_frames.get(scene, request_date_id(state, date_id))
+                    except Exception:  # noqa: BLE001
+                        log.exception("fund frames lookup failed")
+                if body is None:
+                    self._json(200, {"ready": False, "pending": state.fund_frames is not None})
+                    return
+                if "gzip" not in (self.headers.get("Accept-Encoding") or ""):
+                    import gzip
+
+                    self._send(200, gzip.decompress(body), "application/json; charset=utf-8")
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path == "/api/fund-horse":
                 try:
                     scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -8324,6 +8513,8 @@ def serve(
         port = int(os.environ.get("PORT", "8080"))
     app = state or build_state_from_env()
     Path(app.store.path).parent.mkdir(parents=True, exist_ok=True)
+    if _env_bool("FUND_FRAMES", True):
+        app.start_fund_frames()
     handler = make_handler(app)
     httpd = ThreadingHTTPServer((host, port), handler)
     log.info(
