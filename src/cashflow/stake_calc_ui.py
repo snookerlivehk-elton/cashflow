@@ -44,7 +44,7 @@ CSS = r"""
 HTML = r"""    <section class="panel" id="calcPanel" data-section-tab="calc" hidden>
       <h2>J18 - 智識算</h2>
       <p class="calc-note">模擬計算，並非真實投注</p>
-      <p class="hint">按連贏、位置Q 賠率把本金分到各組合，令每個組合的預計派彩盡量一致。每注以 $10 為單位，總額不超過本金。兩者同買時本金平分。</p>
+      <p class="hint help">顯示 J18 智識算的模擬注碼，不是排名，也不寫入正式指數。時間窗用目前這場最新記錄的連贏和位置Q 賠率，直至<strong>封盤</strong>；封盤後改用封盤前最後記錄的賠率試算。切換上方場次時，智識算跟著同一場。規則：按所選組合的賠率把本金分到各注，令每個組合的預計派彩盡量一致。每注以 $10 為單位，總額不超過本金。連贏和位置Q 同買時本金平分。點一下選腳，再點一下設為膽，第三下取消；不設膽即互串。</p>
       <div id="calcBody"><p class="empty">載入中…</p></div>
     </section>
 """

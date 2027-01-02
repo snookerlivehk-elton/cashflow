@@ -25,9 +25,15 @@ from .api import (
     wrap_curves,
     wrap_history,
     wrap_anomalies,
+    wrap_candles,
+    wrap_fund,
     wrap_leaderboard,
     wrap_ops,
     wrap_replay,
+    wrap_consensus,
+    wrap_index_boards,
+    wrap_money_list,
+    wrap_rank_points,
 )
 from .index_cache import cached, cached_anomaly_boards, cached_index_boards, cached_rank_points
 from .pool_index import cached_pool_index
@@ -279,6 +285,18 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .panel h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.3rem; }
   .panel .hint { color: var(--muted); font-size: 0.78rem; margin: 0 0 0.7rem; }
+  .board-help {
+    margin: 0 0 0.75rem; padding: 0.7rem 0.85rem;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.55);
+  }
+  .board-help h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.35rem; }
+  .board-help p {
+    margin: 0.28rem 0 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5;
+  }
+  .board-help strong { color: var(--text); font-weight: 600; }
+  .panel .hint.help { line-height: 1.5; font-size: 0.8rem; }
+  .panel .hint.help strong { color: var(--text); font-weight: 600; }
   .curve-tools {
     display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center;
     margin-bottom: 0.55rem;
@@ -1246,8 +1264,10 @@ PAGE_HTML = """<!DOCTYPE html>
     <nav class="section-tabs" id="liveSectionTabs" aria-label="臨場分頁"></nav>
     <section class="panel" id="moneyListPanel" data-section-tab="money">
       <h2>資金表（展示）</h2>
-      <p class="hint">展示用單場資金表，每匹馬一行，並顯示馬名。沒有資料就留空。分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。連贏、位置Q 沒有組合賠率時這兩類不加。孖寶上、孖寶下欄留空，未有每個節點組合賠率前不顯示、不估算。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起對照不晚於 30 秒前的最後一幀。臨場和歷史時間軸用同一套快照時間。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：落飛用上三角，回飛用下三角，持平用「-」。位置不顯示位置賠率3'。熱錢和各資金類別以這一段對照判斷。持平或下降不標。3 分鐘窗升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。30 秒窗升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。金額門檻沿用現行各時段絕對門檻。達到時數字用深紅粗體，並以綠色標異常、棕色標非常異常。對照間隔超過 12 分鐘不標。正式突發流入指數和突發次數仍用現行絕對金額。對照欄那一幀在它自己的時刻已有警示時，賠率3' 和熱錢3' 保留那一刻的警示。落飛指數、位置追趕指數只在上方指數區。突發流入指數前 6 補上突發次數。表上方可多選綜合指數、落飛指數及其他指數，每個選中的指數各列一排前 6，不計入分類分數。預設按熱錢由高至低，可點欄名改排。未開跑場次即時更新。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤，左右箭頭每次移動一幀有變化的快照，只顯示該刻已累計的投注額和分數。封盤後節點由封盤時間倒數，封盤前由表定開跑時間倒數，未到達的節點不能按。對照欄和標記跟著該時刻更新。臨場和回放在同一時刻的累計數字相同。點馬號可看該馬分類分數和賠率。此表不進入正式綜合指數，也不改突發正式計分。</p>
+      <p class="hint help">顯示每匹馬的<strong>資金趨向指數</strong>，只作展示，不計入綜合指數。棒身是目前獨贏和位置的基礎資金份額，獨贏權重 0.6、位置權重 0.4；棒頂是持續超額流入。時間窗：臨場和回放都從表定開跑時間倒數。表定開跑前 30 分鐘之前只顯示基礎分；其後趨向由表定開跑前 30 分鐘起計。只有已<strong>封盤</strong>而又沒有表定開跑時間的場次，才改由封盤時間倒數。有馬退出或變動時，趨向改由變動後起計。已過表定開跑而尚未封盤時，圓圈改由目前這一幀往回算。規則：分數＝基礎分＋趨向分，最高 100。趨向分的尺度隨節點調整。趨向分 20 以上標綠色。T10 前 6 取表定開跑前 10 分鐘當時的名單：先列趨向分 5 以上、按趨向分再按總分，不足 6 匹再按總分補上。連贏或位置Q 份額比起點升 25% 以上，標 Q 或 QP。白圈是表定開跑前 5 分鐘起指數升 5 分以上，紅圈是 2 分鐘起升 5 分以上；同時符合時只顯示紅圈。柱子按當時獨贏賠率由熱到冷排列，不是按分數排名。點柱子可看該馬資金表詳情。</p>
+      <p class="hint help">顯示每匹馬一行的<strong>資金表</strong>，包括馬名，只作展示，不進入正式綜合指數，也不改突發正式計分。時間窗是目前累計投注額，直至<strong>封盤</strong>。未開跑場次即時更新。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤；封盤後節點由封盤時間倒數，封盤前由表定開跑時間倒數，未到達的節點不能按。左右箭頭每次移動一幀有變化的快照，只顯示該刻已累計的投注額和分數，對照欄和標記跟著該時刻更新。臨場和歷史時間軸用同一套快照時間；臨場和回放在同一時刻的累計數字相同。規則：分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。孖寶上、孖寶下欄留空，未有每個節點組合賠率前不顯示、不估算。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時這兩類不加，也不顯示每匹馬拆分。列表另顯示獨贏賠率3' 和熱錢3'。位置不顯示位置賠率3'。開跑前 5 分鐘以前，對照取不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起，對照取不晚於 30 秒前的最後一幀。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：上三角：落飛，下三角：回飛，「-」：持平。熱錢和各資金類別以這一段對照判斷，持平或下降不標。3 分鐘窗升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。30 秒窗升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。對照間隔超過 12 分鐘不標。達到時數字用深紅粗體，綠色：異常，棕色：非常異常。對照欄那一幀在它自己的時刻已有警示時，賠率3' 和熱錢3' 保留那一刻的警示。正式突發流入指數和突發次數仍用現行絕對金額。突發流入指數前 6 補上突發次數。表上方可多選綜合指數、落飛指數及其他指數，每個選中的指數各列一排前 6，不計入分類分數。指數卡上的六項入圍率是該指數在 T-5 的歷史命中情況，只作對照。預設按熱錢由高至低，可點欄名改排。點馬號可看該馬分類分數和賠率。沒有資料就留空。</p>
       <p class="offday-link" id="offdayHistoryLink" hidden><button type="button" class="action" id="offdayHistoryBtn">查看最近已存賽日</button></p>
+      <p class="hint help">顯示<strong>異動提醒</strong>，不是排名。時間窗由表定開跑前 30 分鐘起，直至<strong>封盤</strong>。規則：列出退出、大筆資金湧入、資金趨向急升、T10 前 6 名、榜外轉綠、轉綠、連贏和位置Q 同步受捧、大熱門易手。金額按彩池和賠率估算。一分鐘最多彈出 4 則，其餘只留在提醒紀錄。點一則會定位到該馬的資金趨向或資金表。只描述資金變化，不計入綜合指數。</p>
 <!--ALERT_HTML-->      <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
       <div class="fund-detail" id="fundHorseDetail" hidden></div>
@@ -1267,19 +1287,19 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="intervalTopPanel" data-section-tab="interval" hidden>
       <h2>區間資金指數</h2>
-      <p class="hint">按最近一段滾動時間窗內的流入排名，每次更新都重算。時間窗長度：T-120 前 20 分鐘，T-120 至 T-30 10 分鐘，T-30 至 T-5 1 分鐘，T-5 起 30 秒。全彩池流入＝獨贏＋位置，有組合賠率時再加連贏和位置Q。孖寶獨立，不計入。缺少組合賠率時仍按獨贏＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後停在封盤前最後一段時間窗。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。時間軸可回看當時的資金棒形圖、區間資金和累計名次，未封盤場次也可回看。棒形圖的新增沿用資金表對照窗：開跑前 5 分鐘以前 3 分鐘，之後 30 秒。柱子按當時獨贏賠率由熱到冷排列，下方另列上一個節點到目前這一幀的流入、佔比和傾向。</p>
+      <p class="hint help">顯示<strong>最近一段滾動時間窗</strong>內每一匹有可用賠率的馬的全彩池流入（獨贏＋位置，有組合賠率時加連贏和位置Q）、ΔWIN、ΔPLA，包括零與負流入。缺少組合賠率時合計仍是獨贏＋位置。孖寶獨立，不計入。時間窗以最新一幀為終點，每次更新都重算：T-120 前 20 分鐘，T-120 至 T-30 10 分鐘，T-30 至 T-5 1 分鐘，T-5 起 30 秒。新快照若池子和賠率都沒變，排序保持上一輪。<strong>封盤</strong>後停在封盤前最後一段時間窗。時間軸可回看當時的資金棒形圖、區間資金和累計名次，未封盤場次也可回看。棒形圖只作展示：柱子按當時獨贏賠率由熱到冷排列，每柱分成 T30 前累計、T30 後累計和本次流入；本次流入沿用資金表對照窗，開跑前 5 分鐘以前 3 分鐘，之後 30 秒，與 T30 重疊的部分只算在本次流入。下方另列上一個節點到目前這一幀的流入、佔比和傾向。排名規則：按該時間窗<strong>全彩池流入</strong>合計由大到小，名次 1 在最上。流入是時間窗兩端相減；彩池增加而某馬差額為負時，該馬計 0，正差額按比例分配彩池增量。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。頁上可改看合併、獨贏、位置、連贏或 QP；各彩池只計該池，只作展示，不計入綜合指數。獨贏只計獨贏池，不含孖寶。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
       <div class="interval-cum" id="intervalCum">
         <h3>累計名次指數<span id="intervalCumTitle"></span></h3>
-        <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按全彩池流入（獨贏＋位置，有組合賠率時加連贏和位置Q）排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。孖寶獨立，不計入。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按獨贏＋位置。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
+        <p class="hint help">顯示各馬<strong>累計名次指數</strong>，參考用，不取代區間資金指數。時間窗由<strong>基準幀</strong>起，到<strong>封盤</strong>為止，按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。只計已結束的格子，封盤時補上最後一格；各彩池和賠率都沒變的格子不計分；缺少組合賠率的格子仍按獨贏＋位置。孖寶獨立，不計入。排名規則：每一格按<strong>全彩池流入</strong>（獨贏＋位置，有組合賠率時加連贏和位置Q）排全場名次，第 1 名 8 分直到第 8 名 1 分，第 9 名及之後 0 分，再把各格分數加總；分數高的在前。金額相同時馬號小的排前，名次不並列。已沒有獨贏賠率的馬不列出。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。各彩池分頁只計該池，算法相同，不計入綜合指數。</p>
         <div class="cp-meta" id="intervalCumMeta"></div>
         <div id="intervalCumBoard"><p class="empty">載入中…</p></div>
       </div>
     </section>
     <section class="panel" id="indexShortenPanel" data-section-tab="shorten" hidden>
       <h2>落飛指數（參考）</h2>
-      <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。比值＝現在獨贏／基準獨贏。只留兩幀獨贏都大於 1 且小於 999 的馬。分數＝1－比值。現在獨贏低於基準（落飛）才得正分，落飛越多分越高。等於基準得 0 分，不入正分榜，可列在表底，不給名次。高於基準（回飛）按幅度扣分，分數為負。中間某一段回飛，只要現在仍低於基準，累計仍算落飛。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。歷史命中率見歷史頁和統計頁的模擬投注。</p>
+      <p class="hint help">顯示各馬相對<strong>基準幀</strong>的落飛分數，參考用，不取代區間資金指數。時間窗由基準幀累計到當下；<strong>封盤</strong>後凍結在封盤節點。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀；未達門檻前暫不計分，到 T-30 仍未達到時改用 T-30 那一幀。排名規則：比值＝現在獨贏／基準獨贏，只留兩幀獨贏都大於 1 且小於 999 的馬；分數＝1－比值。現在獨贏低於基準（落飛）才得正分，落飛越多分越高。等於基準得 0 分，不入正分榜，可列在表底，不給名次。高於基準（回飛）按幅度扣分，分數為負。中間某一段回飛，只要現在仍低於基準，累計仍算落飛。按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。歷史命中率見歷史頁和統計頁的模擬投注。</p>
       <div class="cp-meta" id="indexShortenMeta"></div>
       <div class="index-split">
         <div id="indexShortenBoard"><p class="empty">載入中…</p></div>
@@ -1288,7 +1308,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="indexGapPanel" data-section-tab="gap" hidden>
       <h2>位置追趕指數（參考）</h2>
-      <p class="hint">參考用，不取代區間資金指數。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀。未達門檻前暫不計分；到 T-30 仍未達到時改用 T-30 那一幀。從基準累計到當下，封盤後凍結在封盤節點。兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 或達到 999 的不進占比。累計差距＝位置占比－獨贏占比。分數只在累計差距比基準擴大時給出，等於擴大的幅度。不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。排名按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。封盤後凍結。歷史命中率見歷史頁和統計頁的模擬投注。</p>
+      <p class="hint help">顯示各馬相對<strong>基準幀</strong>的位置占比與獨贏占比差距，參考用，不取代區間資金指數。時間窗由基準幀累計到當下；<strong>封盤</strong>後凍結在封盤節點。基準是獨贏池和位置池都達到 $20 萬、且沒有 999 賠率的第一幀；未達門檻前暫不計分，到 T-30 仍未達到時改用 T-30 那一幀。排名規則：兩幀各自用 1／賠率正規化出獨贏占比和位置占比，賠率小於或等於 1 或達到 999 的不進占比；累計差距＝位置占比－獨贏占比。分數只在累計差距比基準擴大時給出，等於擴大的幅度。不變或縮小都是 0 分，不扣分、不入正分榜，可列在表底，不給名次。按分數由高到低，同分馬號小的在前。前 6 只標正分馬。統計的累計分數等於封盤時相對基準的分數，不加總各次抽幀。正分前 6 次數按固定時間格抽幀計算。0 分馬留在統計表底，不給名次。歷史命中率見歷史頁和統計頁的模擬投注。</p>
       <div class="cp-meta" id="indexGapMeta"></div>
       <div class="index-split">
         <div id="indexGapBoard"><p class="empty">載入中…</p></div>
@@ -1297,19 +1317,19 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="cumRefPanel" data-section-tab="cum" hidden>
       <h2>累計資金參考</h2>
-      <p class="hint">檢查點累計全彩池流入只作參考，不是臨場主排名。有組合賠率時累計包含連贏和位置Q；缺少組合賠率時仍是 ΔWIN＋ΔPLA。</p>
+      <p class="hint help">顯示由晚窗起點累積到所選檢查點的累計全彩池流入（獨贏＋位置，有組合賠率時加連贏和位置Q）。孖寶獨立，不計入。只作參考，不是臨場主排名。時間窗是晚窗起點到所選節點。封盤前按鈕寫最新快照前 N 分鐘，封盤後寫封盤前 N 分鐘；尚未封盤時錨點是目前最後一幀。排名規則：按累計合計由大到小，列出全場有可用賠率的馬。</p>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
       <div id="cumCpBoard"></div>
     </section>
     <section class="panel" id="countPanel" data-section-tab="burst" hidden>
       <h2>突發流入指數（參考）</h2>
-      <p class="hint">參考用。次數按固定時間格內的全彩池流入金額門檻計算。全彩池流入＝獨贏＋位置，有組合賠率時再加連贏和位置Q；孖寶獨立，不計入。缺少組合賠率時仍按獨贏＋位置。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
+      <p class="hint help">參考用。顯示每匹馬的<strong>突發流入指數</strong>、大額流入次數、大額金額，以及最新獨贏／位置賠率。時間窗由<strong>基準幀到現在，直至封盤</strong>，按與累計名次指數相同的固定時間格計算。排名規則：按<strong>突發次數</strong>由多到少，次數相同則大額次數較多者在前；不是累積金額，也不是區間主排名。突發指一個固定時間格內該馬全彩池流入（獨贏＋位置，有組合賠率時加連贏和位置Q）達到該時段的金額門檻。孖寶獨立，不計入。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一格超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。已沒有獨贏賠率的馬不列出。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel" data-section-tab="anomaly" hidden>
       <h2>即時流入異常（參考）</h2>
-      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。按該格合計金額由大至小排列，金額相同時再按馬號。顯示時間、ΔWIN、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏＋位置。這一段不再達標就會下榜。</p>
+      <p class="hint help">參考用。顯示<strong>最新一個固定時間格</strong>剛達到突發金額門檻的馬，並列出時間、ΔWIN、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。時間窗只看最新一個已結束的時間格，直至<strong>封盤</strong>。合計是全彩池流入：獨贏＋位置，有組合賠率時加連贏和位置Q；缺少組合賠率時合計仍是獨贏＋位置。孖寶獨立，不計入。達標條件與突發流入指數相同。排名規則：按該格<strong>合計金額</strong>由大至小，金額相同時再按馬號。最新一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
 <!--CALC_HTML-->  </section>
@@ -1330,6 +1350,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money">
       <h2>資金表（展示）</h2>
+      <p class="hint">資金趨向指數與臨場相同：只作展示，不計入綜合指數。臨場和回放都從表定開跑時間倒數；只有已封盤而又沒有表定開跑時間的場次，才改由封盤時間倒數。趨向由開跑前 30 分鐘起計。柱子按當時獨贏賠率由熱到冷排列。分數＝基礎分＋趨向分，最高 100。T10 前 6 是表定開跑前 10 分鐘的名單。</p>
       <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照 3 分鐘前，開跑前 5 分鐘起對照 30 秒前。落飛用上三角，回飛用下三角，持平用「-」。異常與非常異常按這段對照的升幅和現行絕對金額判斷。持平或下降不標。3 分鐘窗升幅至少 20% 標異常、至少 80% 標非常異常；30 秒窗升幅至少 30% 標異常、至少 80% 標非常異常。正式突發次數不變。切換時間軸時，對照欄和標記跟著該時刻更新。突發流入指數前 6 補上突發次數。表上方可多選指數，每個選中的指數各列一排前 6。預設按熱錢由高至低，可點欄名改排。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤（由封盤時間倒數），左右箭頭每次移動一幀有變化的快照，顯示該刻已累計的投注額和分數。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
       <div class="alert-log" id="histAlerts"></div>
       <div class="cp-meta" id="histMoneyListMeta"></div>
@@ -8499,6 +8520,224 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         ),
                     )
                     return
+                if path == "/api/v1/index-step":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    at = (qs.get("at") or [None])[0]
+                    self._json(
+                        200,
+                        wrap_fund(
+                            index_step_payload(
+                                history_store(state.store, date_id),
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                                at=str(at) if at else None,
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/pool-index":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_fund(
+                            pool_index_payload(
+                                history_store(state.store, date_id),
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
+                        ),
+                    )
+                    return
+                if path in {"/api/v1/fund-frames", "/api/v1/index-frames"}:
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    body = None
+                    if state.fund_frames is not None:
+                        try:
+                            body = state.fund_frames.get(
+                                scene,
+                                request_date_id(state, date_id),
+                                index=path == "/api/v1/index-frames",
+                            )
+                        except Exception:  # noqa: BLE001
+                            log.exception("fund frames lookup failed")
+                    if body is None:
+                        self._json(200, {"api_version": API_VERSION, "ready": False, "pending": state.fund_frames is not None})
+                        return
+                    import gzip
+                    payload = json.loads(gzip.decompress(body))
+                    payload["api_version"] = API_VERSION
+                    self._json(200, payload)
+                    return
+                if path == "/api/v1/flow-trend":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    at = (qs.get("at") or [None])[0]
+                    self._json(
+                        200,
+                        wrap_fund(
+                            flow_trend_payload(
+                                history_store(state.store, date_id),
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                                at=str(at) if at else None,
+                                store_path=str(state.store.path),
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/fund-board":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    at = (qs.get("at") or [None])[0]
+                    self._json(
+                        200,
+                        wrap_fund(
+                            fund_board_payload(
+                                history_store(state.store, date_id),
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                                at=at,
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/fund-horse":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                        horse = str((qs.get("horse") or [""])[0])
+                        if not horse:
+                            raise ValueError("horse")
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/horse/date_id", "api_version": API_VERSION})
+                        return
+                    at = (qs.get("at") or [None])[0]
+                    self._json(
+                        200,
+                        wrap_fund(
+                            fund_horse_payload(
+                                history_store(state.store, date_id),
+                                scene=scene,
+                                horse=horse,
+                                date_id=request_date_id(state, date_id),
+                                at=at,
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/money-list":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_money_list(
+                            money_list_payload(
+                                history_store(state.store, date_id),
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/rank-points":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_rank_points(
+                            rank_points_payload(
+                                history_store(state.store, date_id),
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/index-boards":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_index_boards(
+                            index_boards_payload(
+                                history_store(state.store, date_id),
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/consensus":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_consensus(
+                            consensus_payload(
+                                state,
+                                scene=scene,
+                                date_id=date_id,
+                            )
+                        ),
+                    )
+                    return
+                if path == "/api/v1/candles":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    self._json(
+                        200,
+                        wrap_candles(
+                            candles_payload(
+                                state.candles,
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                            )
+                        ),
+                    )
+                    return
                 if path == "/api/v1/anomalies":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -8510,7 +8749,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         200,
                         wrap_anomalies(
                             anomalies_payload(
-                                state.store,
+                                history_store(state.store, date_id),
                                 scene=scene,
                                 date_id=request_date_id(state, date_id),
                             )
@@ -8564,6 +8803,35 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     )
                     code = 404 if payload.get("error") else 200
                     self._json(code, payload)
+                    return
+                if path == "/api/v1/alerts":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    at = (qs.get("at") or [None])[0]
+                    try:
+                        body = alerts_payload(
+                            history_store(state.store, date_id),
+                            scene=scene,
+                            date_id=request_date_id(state, date_id),
+                            at=str(at) if at else None,
+                            store_path=str(state.store.path),
+                        )
+                    except ValueError:
+                        self._json(400, {"error": "invalid at", "api_version": API_VERSION})
+                        return
+                    self._json(200, wrap_fund(body))
+                    return
+                if path == "/api/v1/stake-calc":
+                    try:
+                        body = stake_calc_payload(state, qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid parameters", "api_version": API_VERSION})
+                        return
+                    self._json(200, wrap_fund(body))
                     return
                 self._json(404, {"error": "not found", "api_version": API_VERSION})
                 return

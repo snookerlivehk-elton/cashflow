@@ -104,11 +104,10 @@ def test_http_endpoints(tmp_path):
         conn.request("GET", "/")
         html = conn.getresponse().read().decode()
         assert "臨場節點資金排名" in html
-        assert "區間排名曲線" in html
-        assert "歷史區間排名曲線" in html
         assert "histIntervalRail" not in html
-        assert "開始賠率" in html
         assert "封盤前 30 分鐘" in html
+        assert "J18 - 智識算" in html
+        assert "模擬計算，並非真實投注" in html
         assert "最新快照前 " in html
         assert "function checkpointButtonLabel(" in html
         assert "data-label=\"'\n      + f.label" in html or "data-label=\"' + f.label" in html
@@ -193,12 +192,58 @@ def test_http_endpoints(tmp_path):
         assert "突發流入指數" in html
         assert "大額金額" in html
         assert "即時流入異常" in html
-        assert "參考用" in html
         assert "累計資金參考" in html
+        assert "J18 - 智識算" in html
         assert 'id="cumBoard"' not in html
         assert 'id="cumCpBoard"' in html
+        assert "參考用" in html
+        assert "最近一段滾動時間窗" in html
+        assert "封盤前最後一段時間窗" in html
+        assert "資金棒形圖" in html
+        assert "六項入圍率" in html
+        assert "時間軸可回看當時的資金棒形圖、區間資金和累計名次" in html
+        assert "柱子按當時獨贏賠率由熱到冷排列" in html
+        assert "T30 前累計、T30 後累計和本次流入" in html
+        assert "上一個節點到目前這一幀的流入、佔比和傾向" in html
+        assert "該區間" in html
+        assert "晚窗起點到所選節點" in html
+        assert "全彩池流入" in html
+        assert "孖寶" in html
+        assert "資金表（展示）" in html
+        assert "1萬＝0.1分" in html
+        assert "觀察指引，不是保證命中" not in html
+        assert "資金陰陽燭" in html
+        assert "異動提醒" in html
+        assert "表定開跑前 30 分鐘" in html
+        assert "T10 前 6" in html
+        assert "不進入正式綜合指數" in html
+        assert "該時間窗<strong>全彩池流入</strong>合計" in html
+        assert "基準幀到現在，直至封盤" in html
+        assert "突發次數" in html
+        assert "最新一個固定時間格" in html
+        assert "金額門檻" in html
+        assert "大額流入" in html
+        assert "按該格<strong>合計金額</strong>由大至小" in html
+        assert "不是累積金額" in html
         assert "累計名次指數" in html
-        assert "歷史累計名次指數" in html
+        assert 'id="histIntervalTopPanel"' in html
+        assert "參考用，不取代區間資金指數" in html
+        assert "第 1 名 8 分" in html
+        assert "按固定時間格計分" in html
+        assert "相對<strong>基準幀</strong>" in html
+        assert "綜合指數" in html
+        assert "前 6 名" in html
+        assert "落飛是獨贏賠率下跌，回飛是獨贏賠率上升" in html
+        money_panel = html.split('id="moneyListPanel"', 1)[1]
+        trend_help = money_panel.split("</p>", 1)[0]
+        assert 'class="hint help"' in trend_help
+        assert "資金趨向指數" in trend_help
+        assert "封盤" in trend_help
+        assert "不計入綜合指數" in trend_help
+        assert "由熱到冷排列" in trend_help
+        money_help = money_panel.split("資金表</strong>", 1)[1].split("</p>", 1)[0]
+        assert "封盤" in money_help
+        assert "1萬＝0.1分" in money_help
         assert "/api/anomalies" in html
         assert "/api/rank-points" in html
         assert "落飛指數" in html
@@ -210,7 +255,7 @@ def test_http_endpoints(tmp_path):
         assert "function placeRateTableHtml(" in html
         assert "頭 2 名逐匹是否取得位置派彩" in html
         assert "頭 3 名逐匹入位" not in html
-        assert "歷史累計名次指數" in html
+        assert 'id="histIntervalTopPanel"' in html
         live_html_chk = html[html.find('id="view-live"') : html.find('id="view-history"')]
         hist_html_chk = html[html.find('id="view-history"') : html.find('id="view-ops"')]
         assert "模擬投注回報" not in live_html_chk
@@ -232,6 +277,10 @@ def test_http_endpoints(tmp_path):
         assert "歷史命中率見" in html
         assert "赔率缩短" not in html
         assert "位置钱追上来" not in html
+        assert "countPanel" in html
+        assert 'id="curvePanel"' not in html
+        assert 'id="checkpointPanel"' not in html
+        assert 'id="consensusPanel"' not in html
 
         conn.request("GET", "/api/anomalies?scene=5")
         anomalies = json.loads(conn.getresponse().read())

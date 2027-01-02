@@ -175,6 +175,129 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert anomalies["api_version"] == "v1"
         assert anomalies["rank_basis"] == "sudden_inflow_event_count"
         assert anomalies["cumulative_amount_ranked"] is False
+        assert isinstance(anomalies["count_board"], list)
+        assert isinstance(anomalies["live_board"], list)
+        assert "封盤" in (anomalies.get("count_hint_zh") or "")
+        assert isinstance(anomalies.get("events"), list)
+        assert "密封" not in (anomalies.get("count_hint_zh") or "")
+        assert "密封" not in (anomalies.get("live_hint_zh") or "")
+
+        conn.request("GET", "/api/v1/candles?scene=5")
+        res = conn.getresponse()
+        candles = json.loads(res.read())
+        assert res.status == 200
+        assert candles["api_version"] == "v1"
+        assert candles["ready"] is False
+        assert "封盤" in (candles.get("message_zh") or "")
+
+        conn.request("GET", "/api/v1/index-step?scene=5")
+        res = conn.getresponse()
+        step = json.loads(res.read())
+        assert res.status == 200
+        assert step["api_version"] == "v1"
+
+        conn.request("GET", "/api/v1/flow-trend?scene=5")
+        res = conn.getresponse()
+        trend = json.loads(res.read())
+        assert res.status == 200
+        assert trend["api_version"] == "v1"
+        assert "trend" in trend
+
+        conn.request("GET", "/api/v1/alerts?scene=5")
+        res = conn.getresponse()
+        alerts = json.loads(res.read())
+        assert res.status == 200
+        assert alerts["api_version"] == "v1"
+
+        conn.request("GET", "/api/v1/stake-calc?scene=5")
+        res = conn.getresponse()
+        calc = json.loads(res.read())
+        assert res.status == 200
+        assert calc["api_version"] == "v1"
+
+        conn.request("GET", "/api/v1/pool-index?scene=5")
+        res = conn.getresponse()
+        pools = json.loads(res.read())
+        assert res.status == 200
+        assert pools["api_version"] == "v1"
+
+        conn.request("GET", "/api/v1/fund-frames?scene=5")
+        res = conn.getresponse()
+        frames = json.loads(res.read())
+        assert res.status == 200
+        assert frames["api_version"] == "v1"
+        assert "ready" in frames
+
+        conn.request("GET", "/api/v1/fund-board?scene=5")
+        res = conn.getresponse()
+        fund = json.loads(res.read())
+        assert res.status == 200
+        assert fund["api_version"] == "v1"
+        assert isinstance(fund.get("rows"), list)
+
+        conn.request("GET", "/api/v1/fund-horse?scene=5&horse=1")
+        res = conn.getresponse()
+        horse = json.loads(res.read())
+        assert res.status == 200
+        assert horse["api_version"] == "v1"
+
+        conn.request("GET", "/api/v1/fund-horse?scene=5")
+        res = conn.getresponse()
+        res.read()
+        assert res.status == 400
+
+        conn.request("GET", "/api/v1/money-list?scene=5")
+        res = conn.getresponse()
+        money = json.loads(res.read())
+        assert res.status == 200
+        assert money["api_version"] == "v1"
+        assert money["scene_num"] == 5
+        assert {row["horse"] for row in money["rows"]} == {"1", "2", "7"}
+        assert all({"win", "pla", "total", "qin", "qpl"} <= set(row) for row in money["rows"])
+        assert isinstance(money["sealed"], bool)
+        assert "has_combos" in money
+        assert "封盤" in money["hint_zh"]
+        assert "合計全彩池流入" in money["hint_zh"]
+        assert all("market_rank" in row for row in money["rows"])
+        conn.request("GET", "/api/v1/money-list?scene=x")
+        res = conn.getresponse()
+        res.read()
+        assert res.status == 400
+
+        conn.request("GET", "/api/v1/rank-points?scene=5")
+        points = json.loads(conn.getresponse().read())
+        assert points["api_version"] == "v1"
+        assert points["rank_basis"] == "interval_rank_points"
+        assert points["is_reference"] is True
+        assert points["replaces_latest_interval_rank"] is False
+        assert isinstance(points["leaderboard"], list)
+        assert points["points_by_rank"]["1"] == 8
+        assert all("late_points" in row for row in points["leaderboard"])
+        assert "封盤" in (points.get("hint_zh") or "")
+        assert "密封" not in (points.get("hint_zh") or "")
+
+        conn.request("GET", "/api/v1/index-boards?scene=5")
+        boards = json.loads(conn.getresponse().read())
+        assert boards["api_version"] == "v1"
+        assert boards["is_reference"] is True
+        assert boards["replaces_latest_interval_rank"] is False
+        assert boards["baseline"] == "pool_threshold"
+        assert boards["baseline_min_pool"] == 200_000
+        assert isinstance(boards["shorten"]["leaderboard"], list)
+        assert isinstance(boards["gap_widen"]["leaderboard"], list)
+        assert "封盤" in (boards["shorten"].get("hint_zh") or "")
+        assert "密封" not in (boards["shorten"].get("hint_zh") or "")
+        assert "密封" not in (boards["gap_widen"].get("hint_zh") or "")
+
+        conn.request("GET", "/api/v1/consensus?scene=5")
+        consensus = json.loads(conn.getresponse().read())
+        assert consensus["api_version"] == "v1"
+        assert consensus["title"] == "綜合指數"
+        assert consensus["weights"]["interval"] == 30
+        assert isinstance(consensus["horses"], list)
+        assert len(consensus["horses"]) <= 6
+        assert all("market_rank" in row for row in consensus["horses"])
+        assert consensus["overlap"]["top"] == 3
 
         conn.request("GET", "/api/v1/replay?scene=5&index=0")
         replay = json.loads(conn.getresponse().read())
@@ -535,6 +658,57 @@ def test_v1_requires_api_key_when_configured(tmp_path):
         httpd.shutdown()
         state.stop_poller()
 
+
+def test_j18_docs_cover_anomaly_pull():
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "docs" / "j18-moneyflow-api.zh-CN.md").read_text(
+        encoding="utf-8"
+    )
+    assert "/api/v1/anomalies" in text
+    assert "/api/v1/rank-points" in text
+    assert "/api/v1/money-list" in text
+    assert "/api/v1/fund-board" in text
+    assert "/api/v1/pool-index" in text
+    assert "/api/v1/index-step" in text
+    assert "/api/v1/flow-trend" in text
+    assert "/api/v1/stake-calc" in text
+    assert "/api/v1/alerts" in text
+    assert "/api/v1/fund-frames" in text
+    assert "/api/v1/fund-horse" in text
+    assert "1万＝0.1分" in text
+    assert "/api/v1/candles" in text
+    assert "资金阴阳烛" in text
+    assert "综合资金列表" in text
+    assert "赔率缩短" not in text
+    assert "/api/v1/index-boards" in text
+    assert "/api/v1/consensus" in text
+    assert "/api/v1/picks" in text
+    assert "排序保持上一轮" in text
+    assert "滚动时间窗" in text
+    assert "count_board" in text
+    assert "live_board" in text
+    assert "突发流入指数" in text
+    assert "即时流入异常" in text
+    assert "累计名次指数" in text
+    assert "落飞指数" in text
+    assert "位置追赶指数" in text
+    assert "综合指数" in text
+    assert "100000" in text
+    assert "675000" in text
+    assert "pool_threshold" in text
+    assert "scoring_version" in text
+    assert "market_rank" in text
+    assert "late_points" in text
+    assert "overlap" in text
+    assert "delta_combo" in text
+    assert "全彩池流入" in text
+    assert "market_rank" in text
+    assert "`events`" in text
+    assert "delta_win + pla_weight" not in text
+    assert "封盤" in text
+    assert "密封" not in text
+    assert "10000、2 分钟" not in text
 
 def test_v1_live_picks_anomaly_follows_amount_order(tmp_path):
     store_path = tmp_path / "s.jsonl"
