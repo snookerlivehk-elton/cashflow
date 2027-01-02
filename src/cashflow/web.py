@@ -3745,11 +3745,7 @@ function flowTrendState(hist) {
     el.onclick = (ev) => {
       const col = ev.target.closest('[data-trend-horse]');
       if (!col || !st.data) return;
-      st.horse = col.getAttribute('data-trend-horse');
-      showFlowTrend(st, st.packed);
-      flMark(st.hist, st.horse);
-      if (col.closest('.trend-picks')) return;
-      openFundHorse(col.getAttribute('data-trend-horse'), st.data, st.detailId);
+      flToggle(st.hist, col.getAttribute('data-trend-horse'), st.data, st.detailId, !col.closest('.trend-picks'));
     };
   }
   return flowTrends[key];
@@ -3914,12 +3910,12 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
   box.fundShape = shape;
   syncFlowTrend(box, data, hist, detailId);
   const picked = flowTrends[hist ? 'hist' : 'live'];
-  if (picked && picked.horse) flMark(hist, picked.horse);
+  flMark(hist, picked ? picked.horse : null);
   box.fundArgs = [data, boardId, metaId, detailId];
   bindFundIndexControls(box, data, boardId, metaId, detailId, hist);
   loadFundRates();
   box.querySelectorAll('[data-fund-horse]').forEach((btn) => {
-    btn.onclick = () => openFundHorse(btn.getAttribute('data-fund-horse'), data, detailId);
+    btn.onclick = () => flToggle(hist, btn.getAttribute('data-fund-horse'), data, detailId, true);
   });
   box.querySelectorAll('[data-fund-sort]').forEach((btn) => {
     btn.onclick = () => {
@@ -5514,15 +5510,6 @@ function oddsMove(t1, t2) {
   return { zh: '持平', cls: 'move-flat' };
 }
 
-function jumpToMoneyHorse(horse, hist) {
-  setSectionTab(hist ? 'history' : 'live', 'money');
-  const board = hist ? '#histMoneyListBoard' : '#moneyListBoard';
-  const row = document.querySelector(board + ' tr[data-horse="' + horse + '"]');
-  if (!row) return;
-  document.querySelectorAll(board + ' tr.ml-focus').forEach((el) => el.classList.remove('ml-focus'));
-  row.classList.add('ml-focus');
-  if (row.scrollIntoView) row.scrollIntoView({ block: 'center' });
-}
 async function openLatestHistoryDay() {
   try {
     const data = await (await fetch('/api/history')).json();

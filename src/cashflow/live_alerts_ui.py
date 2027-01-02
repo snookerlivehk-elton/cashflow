@@ -315,9 +315,7 @@ function alertClear(v) { v.queue = []; alertHide(v, true); }
 function alertOpenLog(v) { flOpen(fundLayout(v.hist), 'alerts'); }
 function alertFocus(v, horse, scroll) {
   if (horse == null) return;
-  const st = flowTrends[v.hist ? 'hist' : 'live'];
-  if (st && st.packed) { st.horse = String(horse); showFlowTrend(st, st.packed); }
-  flMark(v.hist, horse);
+  flSelect(v.hist, horse);
   if (!scroll) return;
   const L = fundLayout(v.hist);
   const el = flMode() === 'list' ? L.list.querySelector('tr.ml-focus') : L.chart;

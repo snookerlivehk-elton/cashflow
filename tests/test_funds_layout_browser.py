@@ -69,6 +69,24 @@ BODY = r"""
     await size(1180, 820);
     await run(`R.split = L.box.dataset.flMode === 'split' && L.chart.offsetHeight > 0 && L.list.offsetHeight > 0 && L.bar.offsetHeight < 60
       && document.querySelector('main').classList.contains('fl-wide') && document.documentElement.scrollWidth <= innerWidth`);
+    await run(`(() => {
+      const d = document.getElementById(L.box.fundArgs[3]);
+      const [a, b] = Array.from(L.chart.querySelectorAll('.trend-col')).map((c) => c.dataset.trendHorse);
+      const col = (h) => L.chart.querySelector('.trend-col[data-trend-horse="' + h + '"]').click();
+      const row = (h) => L.list.querySelector('[data-fund-horse="' + h + '"]').click();
+      const now = () => [Array.from(L.list.querySelectorAll('tr.ml-focus')).map((r) => r.dataset.horse).join(),
+        Array.from(L.chart.querySelectorAll('.trend-col.picked')).map((c) => c.dataset.trendHorse).join(), !d.hidden].join();
+      const on = (h) => now() === [h, h, true].join(), off = () => now() === ',,false';
+      col(a); let ok = on(a);
+      col(a); ok = ok && off();
+      row(a); ok = ok && on(a);
+      row(b); ok = ok && on(b);
+      renderFundBoard(...L.box.fundArgs, true); ok = ok && now() === [b, b, false].join();
+      col(b); ok = ok && off();
+      col(a); row(a); ok = ok && off();
+      renderFundBoard(...L.box.fundArgs, true);
+      R.toggle = ok && off();
+    })()`);
     await run(`setSectionTab('${page}', 'interval'); R.narrow = !document.querySelector('main').classList.contains('fl-wide'); setSectionTab('${page}', 'money');
       L.box.innerHTML = '';`);
     await sleep(50);
@@ -94,6 +112,6 @@ def test_funds_layout(tmp_path):
                               capture_output=True, text=True, timeout=90)
         assert proc.returncode == 0, proc.stderr
         for got in json.loads(proc.stdout):
-            assert len(got) == 14 and not [k for k, ok in got.items() if not ok]
+            assert len(got) == 15 and not [k for k, ok in got.items() if not ok]
     finally:
         httpd.shutdown()
