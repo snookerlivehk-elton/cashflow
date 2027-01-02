@@ -523,7 +523,7 @@ PAGE_HTML = """<!DOCTYPE html>
     background: #fff6d8; border-radius: 10px;
   }
   .fund-summary b { font-weight: 700; color: #1b2430; }
-  .fund-index-pick { position: relative; flex: 0 0 auto; }
+  .fund-index-pick { flex: 0 0 auto; }
   .fund-index-btn {
     display: inline-flex; align-items: center; gap: 0.35rem;
     min-height: 2.55rem; padding: 0.35rem 0.7rem;
@@ -533,18 +533,32 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .index-top6-tag { cursor: default; }
   .fund-index-btn .chev { font-size: 0.72rem; line-height: 1; }
+  .fund-index-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; }
+  .fund-index-note { color: var(--muted); font-size: 0.8rem; }
   .fund-index-menu {
-    position: absolute; z-index: 4; top: calc(100% + 0.3rem); left: 0;
-    min-width: 9.5rem; padding: 0.3rem; border-radius: 10px;
-    background: #fff; border: 1px solid #e0c36a; box-shadow: 0 8px 18px rgba(20, 28, 38, 0.16);
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 0.35rem;
+    padding: 0.45rem; border-radius: 10px; background: #fff; border: 1px solid #e0c36a;
   }
   .fund-index-menu button {
-    display: block; width: 100%; text-align: left; border: 0; background: transparent;
-    color: #1b2430; font: inherit; font-weight: 700; padding: 0.38rem 0.55rem;
-    border-radius: 7px; cursor: pointer;
+    display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.75rem; margin: 0;
+    text-align: left; border: 1px solid #e3e7ec; background: transparent;
+    color: #1b2430; font: inherit; font-weight: 700; padding: 0.3rem 0.55rem;
+    border-radius: 7px; cursor: pointer; touch-action: manipulation;
   }
-  .fund-index-menu button:hover, .fund-index-menu button.active { background: #fff4d2; }
+  .fund-index-menu button.active { background: #fff4d2; border-color: #e0a526; }
+  .fund-index-menu button[aria-disabled="true"] { cursor: default; }
+  .fund-index-menu .tick {
+    flex: 0 0 1.2rem; height: 1.2rem; box-sizing: border-box; border: 2px solid #9aa5b1; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 0.8rem; line-height: 1; color: #fff;
+  }
+  .fund-index-menu .active .tick { background: #d9822b; border-color: #d9822b; }
   .fund-index-label { min-width: 6.4rem; font-weight: 700; color: #1b2430; }
+  .fund-summary-row[data-fund-board] .fund-index-label { min-width: 6.2em; }
+  @media (max-width: 599px) {
+    .fund-index-menu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .fund-index-menu button { font-size: 0.85rem; gap: 0.35rem; padding: 0.3rem 0.4rem; }
+    .fund-summary-row[data-fund-board] .fund-index-label { flex: 1 0 100%; }
+  }
   .fund-picks { display: inline-flex; flex-wrap: wrap; gap: 0.42rem; align-items: center; }
   .fund-pick {
     position: relative; display: inline-flex; align-items: center; justify-content: center;
@@ -625,6 +639,30 @@ PAGE_HTML = """<!DOCTYPE html>
     table.funds { font-size: 0.78rem; }
     table.funds th, table.funds td { padding: 0.24rem 0.08rem; }
   }
+  .fund-wrap.compact { margin: 0 -10px; }
+  table.funds.compact {
+    width: 100%; max-width: 100%; table-layout: fixed; border: 0;
+    font-size: min(15px, 3.9vw); font-variant-numeric: tabular-nums;
+  }
+  table.funds.compact th, table.funds.compact td {
+    width: auto; height: 48px; padding: 3px 0; line-height: 1.25; white-space: nowrap; overflow: hidden;
+  }
+  table.funds.compact thead th { height: 40px; font-size: min(13px, 3.5vw); }
+  table.funds.compact .fund-sort { display: block; min-height: 40px; padding: 0; margin: 0; touch-action: manipulation; }
+  table.funds.compact .fund-pair { display: flex; }
+  table.funds.compact .fund-pair .fund-sort:first-child { flex: 0 0 30px; }
+  table.funds.compact .fund-pair .fund-sort:last-child { flex: 1 1 auto; width: auto; text-align: left; padding-left: 4px; }
+  table.funds.compact tbody td.fund-who { text-align: left; padding: 0; }
+  table.funds.compact .horse-link {
+    display: flex; align-items: center; width: 100%; min-height: 46px; padding: 0; margin: 0;
+    color: #1548a0; text-align: left; white-space: normal; line-height: 1.2;
+  }
+  table.funds.compact .horse-link b { flex: 0 0 28px; text-align: center; color: #5b6675; }
+  table.funds.compact .fund-line { display: block; }
+  table.funds.compact .fund-line.fly { color: #c05612; font-weight: 800; }
+  table.funds.compact .fund-line.back { color: #1e5bb8; font-weight: 800; }
+  table.funds.compact .fund-line.pla { font-size: 0.88em; }
+  table.funds.compact .fund-tag { font-size: 0.7em; margin-left: 2px; }
   .pool-strip {
     display: flex; flex-wrap: wrap; gap: 0.45rem 0.9rem; margin: 0.35rem 0 0.7rem;
     font-size: 0.82rem; color: var(--muted);
@@ -1029,7 +1067,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
-      <p class="hint help">顯示每匹馬一行的<strong>資金表</strong>，包括馬名，只作展示，不進入正式綜合指數，也不改突發正式計分。時間窗是目前累計投注額，直至<strong>封盤</strong>。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤；封盤後節點由封盤時間倒數，封盤前由表定開跑時間倒數，未到達的節點不能按。左右箭頭每次移動一幀有變化的快照，只顯示該刻已累計的投注額和分數，對照欄和標記跟著該時刻更新。規則：分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。孖寶上、孖寶下欄留空。連贏和位置Q 沒有組合賠率時這兩類不加，也不顯示每匹馬拆分。列表另顯示獨贏賠率3' 和熱錢3'。開跑前 5 分鐘以前，對照取不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起，對照取不晚於 30 秒前的最後一幀。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：上三角：落飛，下三角：回飛，「-」：持平。熱錢和各資金類別以這一段對照判斷，持平或下降不標。3 分鐘窗升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。30 秒窗升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。對照間隔超過 12 分鐘不標。達到時數字用深紅粗體，綠色：異常，棕色：非常異常。正式突發流入指數和突發次數仍用現行絕對金額。突發流入指數前 6 補上突發次數。表上方可用指數選擇看綜合指數、落飛指數及其他指數前 6，按下總覽列出各類前 6，不計入分類分數。預設按熱錢由高至低，可點欄名改排。點馬號可看該馬分類分數和賠率。沒有資料就留空。</p>
+      <p class="hint help">顯示每匹馬一行的<strong>資金表</strong>，包括馬名，只作展示，不進入正式綜合指數，也不改突發正式計分。時間窗是目前累計投注額，直至<strong>封盤</strong>。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤；封盤後節點由封盤時間倒數，封盤前由表定開跑時間倒數，未到達的節點不能按。左右箭頭每次移動一幀有變化的快照，只顯示該刻已累計的投注額和分數，對照欄和標記跟著該時刻更新。規則：分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。孖寶上、孖寶下欄留空。連贏和位置Q 沒有組合賠率時這兩類不加，也不顯示每匹馬拆分。列表另顯示獨贏賠率3' 和熱錢3'。開跑前 5 分鐘以前，對照取不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起，對照取不晚於 30 秒前的最後一幀。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：上三角：落飛，下三角：回飛，「-」：持平。熱錢和各資金類別以這一段對照判斷，持平或下降不標。3 分鐘窗升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。30 秒窗升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。對照間隔超過 12 分鐘不標。達到時數字用深紅粗體，綠色：異常，棕色：非常異常。正式突發流入指數和突發次數仍用現行絕對金額。突發流入指數前 6 補上突發次數。表上方可多選綜合指數、落飛指數及其他指數，每個選中的指數各列一排前 6，不計入分類分數。預設按熱錢由高至低，可點欄名改排。點馬號可看該馬分類分數和賠率。沒有資料就留空。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
       <div class="fund-detail" id="fundHorseDetail" hidden></div>
@@ -1180,7 +1218,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
-      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照 3 分鐘前，開跑前 5 分鐘起對照 30 秒前。落飛用上三角，回飛用下三角，持平用「-」。異常與非常異常按這段對照的升幅和現行絕對金額判斷。持平或下降不標。3 分鐘窗升幅至少 20% 標異常、至少 80% 標非常異常；30 秒窗升幅至少 30% 標異常、至少 80% 標非常異常。正式突發次數不變。切換時間軸時，對照欄和標記跟著該時刻更新。突發流入指數前 6 補上突發次數。表上方可用左邊指數選擇看各類指數前 6，按下總覽列出各類前 6。預設按熱錢由高至低，可點欄名改排。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤（由封盤時間倒數），左右箭頭每次移動一幀有變化的快照，顯示該刻已累計的投注額和分數。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
+      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照 3 分鐘前，開跑前 5 分鐘起對照 30 秒前。落飛用上三角，回飛用下三角，持平用「-」。異常與非常異常按這段對照的升幅和現行絕對金額判斷。持平或下降不標。3 分鐘窗升幅至少 20% 標異常、至少 80% 標非常異常；30 秒窗升幅至少 30% 標異常、至少 80% 標非常異常。正式突發次數不變。切換時間軸時，對照欄和標記跟著該時刻更新。突發流入指數前 6 補上突發次數。表上方可多選指數，每個選中的指數各列一排前 6。預設按熱錢由高至低，可點欄名改排。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤（由封盤時間倒數），左右箭頭每次移動一幀有變化的快照，顯示該刻已累計的投注額和分數。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
       <div class="fund-detail" id="histFundHorseDetail" hidden></div>
@@ -1885,7 +1923,10 @@ function paintLiveTune() {
 
 async function boot() {
   foldHelpText();
+  if (FUND_COMPACT_MQ && FUND_COMPACT_MQ.addEventListener) FUND_COMPACT_MQ.addEventListener('change', syncFundLayout);
+  window.addEventListener('orientationchange', () => setTimeout(syncFundLayout, 100));
   window.addEventListener('resize', () => {
+    syncFundLayout();
     fitAllFundNameColumns();
     if (state.page === 'history' && state.histCheckpoints) {
       renderHistIntervalRail(state.histCheckpoints, state.histTimelineKey);
@@ -2962,7 +3003,7 @@ function fundMeasureText(text, style) {
   return ctx.measureText(value).width;
 }
 function fitFundNameColumn(table) {
-  if (!table) return;
+  if (!table || table.classList.contains('compact')) return;
   const bodyCell = table.querySelector('tbody .horse-name');
   const headCell = table.querySelector('thead .horse-name');
   const bodyStyle = getComputedStyle(bodyCell || table);
@@ -3009,70 +3050,63 @@ function fundIndexBoards(summary) {
 function fundIndexView(hist) {
   const key = hist ? 'hist' : 'live';
   if (!state.fundIndexView) state.fundIndexView = {};
-  if (!state.fundIndexView[key]) state.fundIndexView[key] = { selected: 'consensus', overview: false, menu: false };
+  if (!state.fundIndexView[key]) state.fundIndexView[key] = { selected: ['consensus'], menu: false };
   return state.fundIndexView[key];
+}
+function fundIndexChosen(boards, view) {
+  const chosen = boards.filter((board) => view.selected.includes(board.key));
+  return chosen.length ? chosen : boards.slice(0, 1);
 }
 function fundSummaryHtml(data, hist) {
   const summary = (data && data.index_summary) || {};
   const hasResults = !!summary.has_results;
   const boards = fundIndexBoards(summary);
   const view = fundIndexView(!!hist);
-  const selected = boards.find((board) => board.key === view.selected) || boards[0] || { key: 'consensus', title: '綜合指數', picks: [] };
+  const chosen = fundIndexChosen(boards, view);
   const picks = (rows, showCount) => (rows || []).map((item) => fundPickHtml(item, hasResults, showCount)).join('')
     || '<span class="fund-pick">—</span>';
   const scope = hist ? 'hist' : 'live';
-  const label = view.overview ? '總覽' : (selected.title || '綜合指數');
-  let menu = '';
+  let html = '<div class="fund-summary"><div class="fund-index-bar"><div class="fund-index-pick">'
+    + '<button type="button" class="fund-index-btn" data-fund-index-toggle="' + scope + '" aria-expanded="' + !!view.menu + '">'
+    + (view.menu ? '完成' : '選擇指數（' + chosen.length + '）') + ' <span class="chev">' + (view.menu ? '▴' : '▾') + '</span></button></div>'
+    + (view.menu ? '<span class="fund-index-note">可多選，至少保留一個</span>' : '') + '</div>';
   if (view.menu) {
-    menu = '<div class="fund-index-menu" data-fund-index-menu="' + scope + '">'
-      + '<button type="button" data-fund-index="overview"' + (view.overview ? ' class="active"' : '') + '>總覽</button>'
-      + boards.map((board) => '<button type="button" data-fund-index="' + board.key + '"'
-        + (!view.overview && board.key === selected.key ? ' class="active"' : '') + '>'
-        + board.title + '</button>').join('')
+    html += '<div class="fund-index-menu" role="group" aria-label="選擇指數" data-fund-index-menu="' + scope + '">'
+      + boards.map((board) => {
+        const on = chosen.includes(board);
+        return '<button type="button" role="checkbox" aria-checked="' + on + '" data-fund-index="' + board.key + '"'
+          + (on ? ' class="active"' : '') + (on && chosen.length === 1 ? ' aria-disabled="true" title="至少保留一個"' : '')
+          + '><span class="tick" aria-hidden="true">' + (on ? '✓' : '') + '</span>' + board.title + '</button>';
+      }).join('')
       + '</div>';
   }
-  let html = '<div class="fund-summary">'
-    + '<div class="fund-summary-row">'
-    + '<div class="fund-index-pick">'
-    + '<button type="button" class="fund-index-btn" data-fund-index-toggle="' + scope + '">'
-    + label + ' <span class="chev">▾</span></button>'
-    + menu
-    + '</div>'
-    + (view.overview
-      ? '<span class="fund-index-label">各類指數前 6</span>'
-      : '<span class="fund-picks">' + picks(selected.picks, selected.key === 'sudden') + '</span>')
-    + '</div>';
-  if (view.overview) {
-    boards.forEach((board) => {
-      html += '<div class="fund-summary-row">'
-        + '<b class="fund-index-label">' + board.title + '</b>'
-        + '<span class="fund-picks">' + picks(board.picks, board.key === 'sudden') + '</span></div>';
-    });
-  }
+  chosen.forEach((board) => {
+    html += '<div class="fund-summary-row" data-fund-board="' + board.key + '">'
+      + '<b class="fund-index-label">' + board.title + '</b>'
+      + '<span class="fund-picks">' + picks(board.picks, board.key === 'sudden') + '</span></div>';
+  });
   return html + '</div>';
 }
 function bindFundIndexControls(box, data, boardId, metaId, detailId, hist) {
   const view = fundIndexView(!!hist);
+  const repaint = () => renderFundBoard(data, boardId, metaId, detailId, true);
   const toggle = box.querySelector('[data-fund-index-toggle]');
   if (toggle) {
     toggle.onclick = (event) => {
       event.stopPropagation();
       view.menu = !view.menu;
-      renderFundBoard(data, boardId, metaId, detailId);
+      repaint();
     };
   }
   box.querySelectorAll('[data-fund-index]').forEach((btn) => {
     btn.onclick = (event) => {
       event.stopPropagation();
       const key = btn.getAttribute('data-fund-index');
-      view.menu = false;
-      if (key === 'overview') {
-        view.overview = true;
-      } else {
-        view.overview = false;
-        view.selected = key;
-      }
-      renderFundBoard(data, boardId, metaId, detailId);
+      const now = fundIndexChosen(fundIndexBoards((data && data.index_summary) || {}), view).map((b) => b.key);
+      if (!now.includes(key)) view.selected = now.concat(key);
+      else if (now.length > 1) view.selected = now.filter((k) => k !== key);
+      else return;
+      repaint();
     };
   });
 }
@@ -3322,6 +3356,58 @@ function bindFundTimeline(box, data, hist) {
   const back = bar.querySelector('[data-fund-live]');
   if (back) back.onclick = () => go(frames.length - 1, null);
 }
+// Compact funds table: touch phones held upright only.
+const FUND_COMPACT_MQ = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 599px) and (orientation: portrait)') : null;
+function fundCompact() {
+  if (!FUND_COMPACT_MQ || !FUND_COMPACT_MQ.matches) return false;
+  return navigator.maxTouchPoints > 0 || window.matchMedia('(any-pointer: coarse)').matches;
+}
+function syncFundLayout() {
+  const compact = fundCompact();
+  document.querySelectorAll('table.funds').forEach((table) => {
+    if (table.classList.contains('compact') === compact) return;
+    const box = table.closest('.fund-wrap').parentElement;
+    if (!box.fundArgs) return;
+    const detail = $(box.fundArgs[3] || 'fundHorseDetail');
+    const kept = detail && !detail.hidden ? Array.from(detail.childNodes) : null;
+    renderFundBoard(...box.fundArgs);
+    if (kept) { detail.replaceChildren(...kept); detail.hidden = false; }
+  });
+}
+function fmtFundOddsShort(n) {
+  const text = fmtFundOdds(n);
+  return Number(n) >= 10 && text.endsWith('.0') ? text.slice(0, -2) : text;
+}
+function fundCompactHead(label, key, sort) {
+  const mark = sort.key === key ? (sort.dir === 'asc' ? '↑' : '↓') : '';
+  return '<button type="button" class="fund-sort" data-fund-sort="' + key + '">' + label + mark + '</button>';
+}
+function fundCompactOdds(odds, move, cls) {
+  const tag = fundMoveTag(move);
+  const kind = move === 'fly' || move === 'back' ? ' ' + move : '';
+  return '<span class="fund-line ' + cls + kind + '">' + fmtFundOddsShort(odds)
+    + (tag ? '<span class="fund-tag">' + tag + '</span>' : '') + '</span>';
+}
+function fundCompactTable(rows, sort, combos) {
+  const widths = combos ? [96, 56, 46, 43, 43, 43, 43] : [120, 70, 60, 60, 60];
+  const total = widths.reduce((a, b) => a + b, 0);
+  const cols = [['賠率', 'odds_win'], ['熱錢', 'combined'], ['獨贏', 'win'], ['位置', 'pla']]
+    .concat(combos ? [['連贏', 'qin'], ['QP', 'qpl']] : []);
+  let html = '<div class="fund-wrap compact"><table class="funds compact"><colgroup>'
+    + widths.map((w) => '<col style="width:' + (w / total * 100).toFixed(2) + '%">').join('')
+    + '</colgroup><thead><tr><th><div class="fund-pair">' + fundCompactHead('#', 'horse', sort)
+    + fundCompactHead('馬名', 'name', sort) + '</div></th>'
+    + cols.map((c) => '<th>' + fundCompactHead(c[0], c[1], sort) + '</th>').join('')
+    + '</tr></thead><tbody>';
+  rows.forEach((row) => {
+    html += '<tr data-horse="' + row.horse + '"><td class="fund-who">'
+      + '<button type="button" class="horse-link" data-fund-horse="' + row.horse + '"><b>' + row.horse + '</b><span>'
+      + (row.name || '') + '</span></button></td>'
+      + '<td>' + fundCompactOdds(row.odds_win, row.win_move, 'win') + fundCompactOdds(row.odds_pla, row.pla_move, 'pla') + '</td>'
+      + cols.slice(1).map((c) => fundScoreCell(row[c[1]])).join('') + '</tr>';
+  });
+  return html + '</tbody></table></div>';
+}
 function renderFundBoard(data, boardId, metaId, detailId, patch) {
   const box = $(boardId || 'moneyListBoard');
   const meta = $(metaId || 'moneyListMeta');
@@ -3365,6 +3451,9 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     + '<span>分數：1萬＝0.1分</span>'
     + '<span>熱錢＝已有分類估算投注額加總，孖寶先不加</span></div>';
   html += fundSummaryHtml(data, hist);
+  const compact = fundCompact();
+  if (compact) html += fundCompactTable(sorted, sort, combos);
+  else {
   html += '<div class="fund-wrap"><table class="funds"><thead><tr>'
     + fundSortHead('馬號', 'horse', sort, 'fund-horse')
     + fundSortHead('馬名', 'name', sort, 'horse-name')
@@ -3397,6 +3486,7 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     html += '</tr>';
   });
   html += '</tbody></table></div>';
+  }
   html += '<div class="fund-legend">'
     + '<span><i class="fund-swatch green"></i>綠色：異常（升幅和金額都達標）</span>'
     + '<span><i class="fund-swatch brown"></i>棕色：非常異常（升幅至少 80% 且金額達標）</span>'
@@ -3404,9 +3494,10 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     + '<span>下三角：回飛</span>'
     + '<span>「-」：持平</span>'
     + '<span>深紅粗體數字：突發</span>'
-    + "<span>賠率3'、熱錢3'：對照幀當時的賠率和熱錢</span>"
+    + (compact ? '<span>賠率：上為獨贏，下為位置' + (combos ? '。QP 即位置Q' : '') + '</span>'
+      : "<span>賠率3'、熱錢3'：對照幀當時的賠率和熱錢</span>")
     + '<span>孖寶上、孖寶下：未有每個節點組合賠率，不顯示、不估算</span></div>';
-  const shape = fundFramesKey(data) + '|' + combos + '|' + rows.map((row) => row.horse + '=' + (row.name || '')).join(',');
+  const shape = fundFramesKey(data) + '|' + compact + combos + '|' + rows.map((row) => row.horse + '=' + (row.name || '')).join(',');
   if (patch && box.fundShape === shape && box.querySelector('table.funds')) {
     patchFundHtml(box, html, false);
   } else {
@@ -3414,6 +3505,7 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     fitFundNameColumn(box.querySelector('table.funds'));
   }
   box.fundShape = shape;
+  box.fundArgs = [data, boardId, metaId, detailId];
   bindFundIndexControls(box, data, boardId, metaId, detailId, hist);
   box.querySelectorAll('[data-fund-horse]').forEach((btn) => {
     btn.onclick = () => openFundHorse(btn.getAttribute('data-fund-horse'), data, detailId);
