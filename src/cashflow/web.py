@@ -1025,7 +1025,6 @@ PAGE_HTML = """<!DOCTYPE html>
         <h3>累計名次指數<span id="intervalCumTitle"></span></h3>
         <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。獨贏側是獨贏加孖寶。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按獨贏側＋位置。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
         <div class="cp-meta" id="intervalCumMeta"></div>
-        <div class="fund-summary" id="intervalCumTop6"></div>
         <div id="intervalCumBoard"><p class="empty">載入中…</p></div>
       </div>
     </section>
@@ -4015,7 +4014,10 @@ function bindPoolIndex() {
     if (cum) {
       const nav = document.createElement('div');
       nav.id = 'indexTimeline';
-      panel.append(bar, nav, base, alt, cum);
+      const top = document.createElement('div');
+      top.className = 'fund-summary';
+      top.id = 'intervalCumTop6';
+      panel.append(bar, nav, top, base, alt, cum);
     } else panel.append(bar, base, alt);
   });
   renderPoolIndex('live');
