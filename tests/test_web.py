@@ -438,7 +438,7 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert 'id="statsSectionTabs"' in PAGE_HTML
     assert 'id="opsSectionTabs"' in PAGE_HTML
     assert 'id="versionsSectionTabs"' in PAGE_HTML
-    assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' }" in PAGE_HTML
+    assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'monitor', versions: 'current' }" in PAGE_HTML
     assert "defaultTab: 'overview'" in PAGE_HTML
     assert "{ id: 'overview', title: '總覽' }" in PAGE_HTML
     assert "{ id: 'money', title: '資金表（展示）' }" in PAGE_HTML

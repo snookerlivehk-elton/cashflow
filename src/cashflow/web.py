@@ -74,7 +74,8 @@ from .return_store import (
 )
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
-from .poller import Poller, PollerConfig
+from .fetch_monitor import MonitoredPoller, ReportCache, build_report
+from .poller import PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .combo_store import ComboStore, default_combo_dir
 from .form_store import default_form_dir
@@ -147,6 +148,16 @@ PAGE_HTML = """<!DOCTYPE html>
   .banner.sealed { border-color: var(--warn); color: var(--warn); }
   .banner.offday { border-color: var(--focus); color: var(--text); background: #152033; }
   .banner.info { color: var(--text); }
+  .data-delay { margin: 0 0 0.85rem; padding: 0.6rem 0.9rem; border: 1px solid var(--warn); border-radius: 6px; background: #2a2412; color: #f0c14a; font-size: 0.9rem; }
+  .mon-wrap { overflow-x: auto; }
+  .mon-table th, .mon-table td { white-space: nowrap; font-size: 0.82rem; }
+  .mon-row { cursor: pointer; }
+  .mon-row:hover td { background: #1f2a36; }
+  .mon-table .mon-detail td { white-space: normal; text-align: left; color: var(--muted); line-height: 1.7; background: #141b23; }
+  .mon-ok { color: #5fc48c; }
+  .mon-bad { color: #f08a7a; }
+  .mon-dim { color: var(--muted); }
+  .mon-note { font-size: 0.8rem; color: var(--muted); }
   .scene-nav {
     display: flex; flex-wrap: nowrap; gap: 0.4rem; margin-bottom: 0.65rem;
     overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0.1rem 0 0.35rem;
@@ -566,6 +577,29 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-burst-n {
     min-width: 1.35rem; color: #9b0f1a; font-size: 0.78rem; font-weight: 800; line-height: 1;
     white-space: nowrap;
+  }
+  .fund-summary:has(> .fund-index-bar) { gap: 0.25rem; margin-bottom: 0.5rem; }
+  .fund-index-bar .fund-index-btn {
+    min-height: 1.9rem; padding: 0.15rem 0.65rem; font-size: 0.85rem; line-height: 1.2;
+    touch-action: manipulation;
+  }
+  .fund-index-menu { gap: 0.25rem; padding: 0.3rem; }
+  .fund-index-menu button { min-height: 2.25rem; padding-top: 0.2rem; padding-bottom: 0.2rem; }
+  .fund-summary-row[data-fund-board] {
+    min-height: 0; gap: 0.3rem 0.7rem; padding: 0.35rem 0.6rem 0.25rem; border-radius: 8px;
+  }
+  .fund-summary-row[data-fund-board] .fund-index-label { line-height: 1.2; }
+  .fund-summary-row[data-fund-board] .fund-picks { gap: 0.35rem 0.45rem; }
+  .fund-summary-row[data-fund-board] .fund-pick {
+    width: 2.1rem; height: 2.1rem; min-width: 2.1rem; font-size: 0.98rem;
+  }
+  .fund-summary-row[data-fund-board] .fund-pick .mark {
+    top: -0.28rem; left: -0.32rem; min-width: 0.95rem; height: 0.95rem; padding: 0 0.08rem;
+  }
+  @media (max-width: 599px) {
+    .fund-summary-row[data-fund-board] { padding: 0.25rem 0.55rem; }
+    .fund-summary-row[data-fund-board] .fund-index-label { font-size: 0.82rem; }
+    .fund-summary-row[data-fund-board] .fund-pick { width: 2rem; height: 2rem; min-width: 2rem; font-size: 0.95rem; }
   }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
   table.funds thead .horse-name,
@@ -1074,6 +1108,7 @@ PAGE_HTML = """<!DOCTYPE html>
 
   <section class="view" id="view-live">
     <div id="banner" class="banner"></div>
+    <div id="dataDelay" class="data-delay" role="status" hidden></div>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
     <div class="race-card" id="liveRaceCard" aria-label="本場資料"></div>
     <details class="header-pool" id="livePoolFold">
@@ -1392,7 +1427,12 @@ PAGE_HTML = """<!DOCTYPE html>
     <p class="hint">輪詢失誤、間隔缺口與錯誤事件（供協調／代理覆盤，非消費端資訊）</p>
     <div class="ops-grid" id="opsCards"></div>
     <nav class="section-tabs" id="opsSectionTabs" aria-label="運維分頁"></nav>
-    <section class="panel" id="opsGapsPanel" data-section-tab="gaps">
+    <section class="panel" id="opsMonitorPanel" data-section-tab="monitor">
+      <h2>數據更新監察</h2>
+      <div class="bar"><label>賽日 <select id="fetchMonDay"></select></label></div>
+      <div id="fetchMonitor"><p class="empty">載入中…</p></div>
+    </section>
+    <section class="panel" id="opsGapsPanel" data-section-tab="gaps" hidden>
       <h2>臨場間隔缺口</h2>
       <div id="opsGaps"><p class="empty">載入中…</p></div>
     </section>
@@ -1513,7 +1553,7 @@ const state = {
   statsTimer: null,
   liveDateId: null,
   raceDates: {},
-  sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' },
+  sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'monitor', versions: 'current' },
   sectionMoreOpen: {},
   liveBoard: null,
   liveRankPoints: null,
@@ -1573,9 +1613,10 @@ const SECTION_PAGES = {
   },
   ops: {
     nav: 'opsSectionTabs',
-    defaultTab: 'gaps',
-    primary: ['gaps', 'events'],
+    defaultTab: 'monitor',
+    primary: ['monitor', 'gaps'],
     tabs: [
+      { id: 'monitor', title: '更新監察' },
       { id: 'gaps', title: '臨場間隔缺口' },
       { id: 'events', title: '最近事件' },
       { id: 'overrides', title: '進階覆寫' },
@@ -1988,6 +2029,7 @@ async function boot() {
   paintLiveTune();
   bindSectionTabs();
   bindPoolIndex();
+  setInterval(checkDataDelay, 10000);
   $('pageNav').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-page]');
     if (btn) setPage(btn.getAttribute('data-page'));
@@ -2554,6 +2596,7 @@ function liveLoadCurrent(seq, scene) {
 }
 
 function clearLiveSceneView() {
+  if ($('dataDelay')) $('dataDelay').hidden = true;
   resetPoolIndex('live');
   state.fundReplayAt = null;
   $('board').innerHTML = '<p class="empty">載入中…</p>';
@@ -6276,8 +6319,113 @@ async function loadHistScene() {
   }
 }
 
+const fetchMon = { day: '', timer: 0, open: new Set() };
+function monEsc(v) {
+  return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function monDur(sec) {
+  if (sec == null) return '—';
+  if (sec < 60) return (Math.round(sec * 10) / 10) + ' 秒';
+  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  return m + ' 分' + (s ? ' ' + s + ' 秒' : '');
+}
+function monRate(r) {
+  if (r == null) return '—';
+  return '<span class="' + (r < 0.95 ? 'mon-bad' : 'mon-ok') + '">' + (r * 100).toFixed(1) + '%</span>';
+}
+function monReasons(map) {
+  return Object.entries(map || {}).map(([k, v]) => monEsc(k) + ' ' + v).join('、');
+}
+function monFinal(f) {
+  if (!f) return '<span class="mon-dim">未封盤</span>';
+  const tag = (ok, label) => '<span class="' + (ok == null ? 'mon-dim' : ok ? 'mon-ok' : 'mon-bad') + '">'
+    + label + (ok == null ? ' —' : ok ? ' ✓' : ' ✗') + '</span>';
+  return tag(f.payouts_ok, '派彩') + ' ' + tag(f.win_ok, '獨贏') + ' ' + tag(f.combo_ok, '連贏/Q');
+}
+async function loadFetchMonitor() {
+  clearTimeout(fetchMon.timer);
+  const box = $('fetchMonitor');
+  if (!box) return;
+  try {
+    const res = await fetch('/api/fetch-monitor' + (fetchMon.day ? '?date_id=' + encodeURIComponent(fetchMon.day) : ''));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    const pick = $('fetchMonDay');
+    const opts = (data.days || []).map((d) => '<option value="' + d.date_id + '">' + monEsc((d.race_date || '') + ' · ' + d.date_id) + '</option>').join('');
+    if (pick.dataset.opts !== opts) { pick.innerHTML = opts; pick.dataset.opts = opts; }
+    if (data.date_id != null) pick.value = String(data.date_id);
+    pick.onchange = () => { fetchMon.day = pick.value; fetchMon.open.clear(); loadFetchMonitor(); };
+    renderFetchMonitor(box, data);
+  } catch (e) {
+    box.innerHTML = '<p class="err">監察資料載入失敗：' + monEsc(e.message || e) + '</p>';
+  }
+  if (state.page === 'ops') fetchMon.timer = setTimeout(() => { if (state.page === 'ops') loadFetchMonitor(); }, 15000);
+}
+function renderFetchMonitor(box, data) {
+  const scenes = data.scenes || [];
+  if (!scenes.length) { box.innerHTML = '<p class="empty">這個賽日尚無抓取紀錄</p>'; return; }
+  const t = data.total || {};
+  const gaps = scenes.reduce((a, s) => a + s.gaps.length, 0);
+  const gapSec = scenes.reduce((a, s) => a + s.gap_sec, 0);
+  const done = scenes.filter((s) => s.final);
+  const full = done.filter((s) => s.final.payouts_ok && s.final.win_ok !== false && s.final.combo_ok !== false).length;
+  const cards = [
+    ['狀態', data.live ? '進行中' : '已結束'],
+    ['抓取成功率', monRate(t.success_rate)],
+    ['失敗／重試救回', data.has_log ? t.failed + '／' + t.recovered : '—'],
+    ['空檔', gaps + ' 段 · ' + monDur(gapSec)],
+    ['最終資料收齊', done.length ? full + '／' + done.length + ' 場' : '—'],
+  ];
+  let html = '<div class="ops-grid">' + cards.map(([k, v]) => '<div class="ops-card"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>').join('') + '</div>';
+  if (!data.has_log) html += '<p class="mon-note">這個賽日沒有抓取紀錄，以下空檔和間隔由已存快照推算。</p>';
+  else {
+    const tm = data.timely || {};
+    html += '<p class="mon-note">共 ' + t.fetches + ' 次抓取，中位耗時 ' + (t.median_ms == null ? '—' : t.median_ms + ' 毫秒')
+      + '。timely 成功率 ' + monRate(tm.success_rate) + (t.failed ? '。失敗原因：' + monReasons(t.reasons) : '') + '</p>';
+  }
+  html += '<div class="mon-wrap"><table class="mon-table"><thead><tr><th>場</th><th>最後成功</th><th>成功率</th><th>失敗</th><th>空檔</th><th>臨場間隔</th><th>實際變動</th><th>最終資料</th></tr></thead><tbody>';
+  scenes.forEach((s) => {
+    const ph = s.phases.find((p) => p.key === 'final' && p.fetch_sec != null) || s.phases.slice().reverse().find((p) => p.fetch_sec != null) || {};
+    const live = s.gaps.some((g) => !g.to);
+    html += '<tr class="mon-row" data-mon="' + s.scene_num + '" tabindex="0"><td>' + s.scene_num + '</td><td>' + shortTime(s.last_ok) + '</td><td>' + monRate(s.success_rate)
+      + '</td><td>' + (data.has_log ? s.failed : '—') + '</td><td class="' + (s.gaps.length ? 'mon-bad' : '') + '">'
+      + (s.gaps.length ? s.gaps.length + ' 段 · ' + monDur(s.gap_sec) + (live ? '（持續中）' : '') : '0')
+      + '</td><td>' + monDur(ph.fetch_sec) + '</td><td>' + monDur(ph.change_sec) + '</td><td>' + monFinal(s.final) + '</td></tr>';
+    html += '<tr class="mon-detail" data-mon-detail="' + s.scene_num + '"' + (fetchMon.open.has(s.scene_num) ? '' : ' hidden') + '><td colspan="8">'
+      + '<div>' + s.phases.map((p) => p.label + '：抓取 ' + monDur(p.fetch_sec) + '／變動 ' + monDur(p.change_sec)).join('　') + '</div>'
+      + (s.failed ? '<div>失敗：' + monReasons(s.reasons) + '</div>' : '')
+      + (s.final && s.final.combo_mismatch.length ? '<div class="mon-bad">' + monEsc(s.final.combo_mismatch.join('；')) + '</div>' : '')
+      + '<div>' + (s.gaps.length ? s.gaps.map((g) => shortTime(g.from) + '–' + (g.to ? shortTime(g.to) : '現在') + '（' + monDur(g.sec) + '）').join('、') : '沒有空檔') + '</div></td></tr>';
+  });
+  box.innerHTML = html + '</tbody></table></div><p class="mon-note">點一列看明細。空檔指超過正常間隔 3 倍且至少 30 秒沒有新資料。間隔為中位數，列表顯示最接近開跑的階段。</p>';
+  box.querySelectorAll('.mon-row').forEach((row) => {
+    row.onclick = () => {
+      const n = Number(row.getAttribute('data-mon'));
+      if (fetchMon.open.has(n)) fetchMon.open.delete(n); else fetchMon.open.add(n);
+      row.nextElementSibling.hidden = !fetchMon.open.has(n);
+    };
+    row.onkeydown = (ev) => { if (ev.key === 'Enter') row.onclick(); };
+  });
+}
+async function checkDataDelay() {
+  const el = $('dataDelay');
+  if (!el || state.page !== 'live' || state.scene == null) return;
+  const scene = state.scene;
+  let text = '';
+  try {
+    const res = await fetch('/api/data-delay?scene=' + encodeURIComponent(scene));
+    const d = await res.json();
+    if (Number(scene) !== Number(state.scene)) return;
+    if (res.ok && d.delayed) text = '資料延遲：第 ' + scene + ' 場已 ' + monDur(d.age_sec) + '沒有更新（最後 ' + shortTime(d.last_at) + '），系統會繼續嘗試。';
+  } catch (e) {
+    if (state.pollerRunning) text = '暫時連不上伺服器，畫面可能不是最新資料。';
+  }
+  el.textContent = text;
+  el.hidden = !text;
+}
 async function loadOps() {
   syncOverrideControls();
+  loadFetchMonitor();
   try {
     const data = await (await fetch('/api/ops')).json();
     const sum = data.summary || {};
@@ -7878,7 +8026,8 @@ class AppState:
         self.api_key = (api_key.strip() if api_key else None) or None
         self.ops = OpsEventLog()
         self.client = J18Client(base_url=base_url)
-        self.poller = Poller(
+        self.monitor_cache = ReportCache()
+        self.poller = MonitoredPoller(
             self.client,
             self.store,
             PollerConfig(
@@ -7887,6 +8036,7 @@ class AppState:
                 global_min_interval=min_interval,
                 curve_dir=str(self.curves.directory),
                 retention_race_days=retention_race_days,
+                detach_slow_scenes=True,
             ),
             ops=self.ops,
         )
@@ -8011,6 +8161,27 @@ class AppState:
         payload["archived_days"] = archived
         payload["archived_date_ids"] = [day["date_id"] for day in archived]
         return payload
+
+    def fetch_monitor_payload(self, date_id: int | None = None) -> dict[str, Any]:
+        log_ = self.poller.fetch_log
+        days = sorted(set(self.store.date_ids()) | set(log_.days()), reverse=True)
+        listing = [{"date_id": d, "race_date": self.race_date_for(d)} for d in days]
+        if date_id is None:
+            date_id = days[0] if days else None
+        if date_id is None:
+            return {"days": [], "date_id": None, "scenes": []}
+        live = bool(self.poller_running and self.poller.meeting_active and self.poller.date_id == date_id)
+        report = self.monitor_cache.get(
+            (date_id, live),
+            lambda: build_report(self.store, self.poller.combos, self.results, log_, date_id, live=live),
+        )
+        return {**report, "days": listing}
+
+    def data_delay_payload(self, scene: int) -> dict[str, Any]:
+        if not self.poller_running or self.poller.date_id is None:
+            return {"scene_num": scene, "delayed": False}
+        snaps = self.store.load_scene(scene, date_id=self.poller.date_id)
+        return self.poller.delay_status(scene, snaps[-1] if snaps else None)
 
     def ops_payload(self, *, date_id: int | None = None) -> dict[str, Any]:
         payload = ops_status_payload(
@@ -8283,9 +8454,7 @@ class AppState:
                         date_id=self.poller.date_id,
                     )
                     self.ops.mark_poll(ok=False)
-                    self.poller._mark_retry()
                 # Honor minutes-to-post / off-meeting sleep from poller.
-                # After a failed request this is the snapshot floor, not cadence.
                 self._stop.wait(self.poller.next_sleep_seconds())
             self.poller_running = False
             log.info("background poller stopped")
@@ -8861,6 +9030,22 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(400, {"error": "invalid date_id"})
                     return
                 self._json(200, state.ops_payload(date_id=date_id))
+                return
+            if path in {"/api/fetch-monitor", "/api/data-delay"}:
+                try:
+                    date_id = self._optional_date_id(qs)
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                try:
+                    body = (state.fetch_monitor_payload(date_id) if path == "/api/fetch-monitor"
+                            else state.data_delay_payload(scene))
+                except Exception:  # noqa: BLE001
+                    log.exception("fetch monitor failed")
+                    self._json(500, {"error": "monitor unavailable"})
+                    return
+                self._json(200, body)
                 return
             if path == "/api/changelog":
                 self._json(200, changelog_payload())
