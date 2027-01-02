@@ -1,0 +1,200 @@
+{
+ "start": 1798791336.173,
+ "end": 1798793261.01,
+ "rows": [
+  {
+   "horse": "1",
+   "odds": 3.4,
+   "odds_start": 3.4,
+   "index": 69.05063503226309,
+   "base": 67.29985563754042,
+   "trend": 1.7507793947226702,
+   "gain": 0.04814595109370728,
+   "persistence": 0.25,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "11",
+   "odds": 3.9,
+   "odds_start": 6.4,
+   "index": 97.58312919894155,
+   "base": 64.8640775996414,
+   "trend": 32.719051599300144,
+   "gain": 0.44441136792275543,
+   "persistence": 1.0,
+   "green": true,
+   "circle": null,
+   "marks": [
+    "Q",
+    "QP"
+   ]
+  },
+  {
+   "horse": "2",
+   "odds": 6.5,
+   "odds_start": 5.6,
+   "index": 57.504110808582304,
+   "base": 57.504110808582304,
+   "trend": 0.0,
+   "gain": -0.08908409440128637,
+   "persistence": 0.0,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "6",
+   "odds": 7.5,
+   "odds_start": 9.9,
+   "index": 73.6865629748118,
+   "base": 54.9425427022988,
+   "trend": 18.744020272513005,
+   "gain": 0.2903655295498771,
+   "persistence": 0.5,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "5",
+   "odds": 11.0,
+   "odds_start": 8.2,
+   "index": 49.31426483175131,
+   "base": 49.31426483175131,
+   "trend": 0.0,
+   "gain": -0.2768401591713653,
+   "persistence": 0.25,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "3",
+   "odds": 12.0,
+   "odds_start": 12.0,
+   "index": 47.341441890694306,
+   "base": 47.341441890694306,
+   "trend": 0.0,
+   "gain": 0.023489302172649097,
+   "persistence": 0.5,
+   "green": false,
+   "circle": {
+    "color": "white",
+    "rise": 5.2091773883208745
+   },
+   "marks": []
+  },
+  {
+   "horse": "4",
+   "odds": 18.0,
+   "odds_start": 35.0,
+   "index": 72.31612190935037,
+   "base": 40.14229591855677,
+   "trend": 32.1738259907936,
+   "gain": 0.5542458823940014,
+   "persistence": 0.75,
+   "green": true,
+   "circle": {
+    "color": "red",
+    "rise": 7.71731274358153
+   },
+   "marks": [
+    "Q",
+    "QP"
+   ]
+  },
+  {
+   "horse": "14",
+   "odds": 19.0,
+   "odds_start": 14.0,
+   "index": 39.624174012900255,
+   "base": 39.624174012900255,
+   "trend": 0.0,
+   "gain": -0.18666884077281734,
+   "persistence": 0.25,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "12",
+   "odds": 32.0,
+   "odds_start": 18.0,
+   "index": 30.064920457047954,
+   "base": 30.064920457047954,
+   "trend": 0.0,
+   "gain": -0.527993746893104,
+   "persistence": 0.0,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "10",
+   "odds": 35.0,
+   "odds_start": 28.0,
+   "index": 29.223161203047944,
+   "base": 29.223161203047944,
+   "trend": 0.0,
+   "gain": -0.2480878408755397,
+   "persistence": 0.5,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "9",
+   "odds": 59.0,
+   "odds_start": 30.0,
+   "index": 17.230904559190385,
+   "base": 17.230904559190385,
+   "trend": 0.0,
+   "gain": -0.7707318576120377,
+   "persistence": 0.0,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "7",
+   "odds": 76.0,
+   "odds_start": 37.0,
+   "index": 13.745397600462361,
+   "base": 13.745397600462361,
+   "trend": 0.0,
+   "gain": -0.7921286499318285,
+   "persistence": 0.0,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "13",
+   "odds": 122.0,
+   "odds_start": 50.0,
+   "index": 5.0,
+   "base": 5.0,
+   "trend": 0.0,
+   "gain": -0.9476382295166751,
+   "persistence": 0.0,
+   "green": false,
+   "circle": null,
+   "marks": []
+  },
+  {
+   "horse": "8",
+   "odds": 147.0,
+   "odds_start": 74.0,
+   "index": 5.0,
+   "base": 5.0,
+   "trend": 0.0,
+   "gain": -0.7330523979082815,
+   "persistence": 0.0,
+   "green": false,
+   "circle": null,
+   "marks": []
+  }
+ ]
+}

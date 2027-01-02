@@ -1154,6 +1154,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 105,
+        "version": "",
+        "status": "未上線",
+        "title": "資金表頁新增資金趨向指數",
+        "summary": "臨場和歷史資金表頁新增獨立的資金趨向指數圖，以 0–100 分顯示每匹馬的基礎份額和開跑前 30 分鐘起的持續超額流入，並跟隨資金表時間軸逐節點、逐幀顯示當時的指數。有馬匹退出時由變動後起計，延遲開跑時圓圈由目前幀往回算。獨立展示，計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",
