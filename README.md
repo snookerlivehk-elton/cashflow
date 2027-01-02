@@ -178,7 +178,8 @@ Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list
 | **30 ≥ m > 15** | **15 s** |
 | **15 ≥ m > 5** | **10 s** |
 | **5 ≥ m > 3** | **5 s** |
-| **3 ≥ m** until 封盤 | **2 s** |
+| **3 ≥ m > 1** | **2 s** |
+| **1 ≥ m** until 封盤, including a delayed start | **3.05 s** |
 | SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (封盤 = WIN and PLA pools unchanged for 90 s after at_post; the anchor is the last pool change, ignoring trailing adjustments under 0.5% of the final WIN+PLA pool) |
 
 Post time source: helper title e.g. `2026年12月16日 18:40 跑馬地…` per scene.
@@ -298,7 +299,7 @@ Stats count positive-score top 6 entries on the same fixed time buckets. Checkpo
 
 Reference boards only. Computed on the same fixed time buckets from the baseline frame through 封盤. Ranking is **event count**.
 
-- **突發流入指數:** an event is one bucket whose money inflow reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. Inflow includes 連贏 and 位置Q when combination odds are stored. The 30-second buckets use 40,000 from T-15 to T-5 and 60,000 from T-5 to T-3. Over 4× that threshold is 大額流入. Thresholds are unchanged pending real next-race-day combo data.
+- **突發流入指數:** thresholds use their own fixed gap table (2 s from T-3 on), independent of the polling schedule. An event is one bucket whose money inflow reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. Inflow includes 連贏 and 位置Q when combination odds are stored. The 30-second buckets use 40,000 from T-15 to T-5 and 60,000 from T-5 to T-3. Over 4× that threshold is 大額流入. Thresholds are unchanged pending real next-race-day combo data.
 - **即時流入異常:** horses whose latest bucket reaches that money threshold, ordered by that bucket's combined amount from largest to smallest. Equal amounts keep horse-number order. The live overview, the live anomaly tab, and `/api/v1/live-picks?board=anomaly` use this order.
 
 Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).

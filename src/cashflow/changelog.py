@@ -1178,6 +1178,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 108,
+        "version": "",
+        "status": "未上線",
+        "title": "最後一分鐘抓取間隔改為 3.05 秒",
+        "summary": "表定開跑前 1 分鐘起至封盤（包括延遲開跑），抓取和前端刷新間隔由 2 秒改為 3.05 秒，之前的間隔不變。突發門檻改用獨立的間隔表，重試、監察和計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

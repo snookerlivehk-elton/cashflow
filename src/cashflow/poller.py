@@ -13,6 +13,7 @@ from typing import Any, Callable
 from .combo_store import ComboStore, combo_record, default_combo_dir
 from .client import J18Client, RateLimited
 from .lifecycle import (
+    FINAL_CADENCE_SEC,
     DEFAULT_STAGNANT_FRAMES,
     LAST_RACE_GRACE_SEC,
     OFF_MEETING_SLEEP_SEC,
@@ -382,6 +383,11 @@ class Poller:
     def _cooldown_left(self) -> float:
         return max(0.0, self._cooldown_until - self.clock())
 
+    @staticmethod
+    def _retry_budget(interval: float) -> float:
+        # The final minute keeps the retry budget of the 2 s cadence before it.
+        return 2.0 if interval == FINAL_CADENCE_SEC else interval
+
     def _begin_round(self, interval: float) -> None:
         self._local.budget = _Budget(interval, interval)
 
@@ -525,7 +531,7 @@ class Poller:
         self._throttle()
         self._cycle_failed = False
         self._reap_inflight()
-        self._begin_round(self._scheduled_sleep())
+        self._begin_round(self._retry_budget(self._scheduled_sleep()))
         try:
             timely = self._fetch(lambda: parse_timely(self.client.fetch_timely()))
         except Exception as exc:  # noqa: BLE001 — retry soon; do not invent snapshots
@@ -646,7 +652,7 @@ class Poller:
                 if now - rt.last_poll_at < cad:
                     continue
 
-            due = (now - rt.last_poll_at) >= cad
+            due = (now - rt.last_poll_at) >= cad - (1e-6 if cad == FINAL_CADENCE_SEC else 0)
             focus_hot = focus == scene_num and life in {
                 Lifecycle.LATE,
                 Lifecycle.NEAR,
@@ -658,6 +664,8 @@ class Poller:
             if not self._scene_snapshot_ready(scene_num, now=now):
                 continue
             if not (due or focus_hot):
+                continue
+            if not due and cad == FINAL_CADENCE_SEC:
                 continue
 
             item = (scene_num, cad)
@@ -680,6 +688,9 @@ class Poller:
                     pass
                 else:
                     focus_cad = self._scene_cadence(focus, focus_life)
+                if self._scene_snapshot_ready(focus, now=now) and not (
+                    focus_cad == FINAL_CADENCE_SEC and now - self.runtime[focus].last_poll_at < focus_cad
+                ):
                     focus_item = (focus, focus_cad)
                     if focus_cad >= SPARSE_STAGGER_MIN_SEC:
                         candidates_sparse.append(focus_item)
@@ -846,7 +857,7 @@ class Poller:
             return False
         try:
             self._throttle()
-            self._begin_round(self._scheduled_sleep())
+            self._begin_round(self._retry_budget(self._scheduled_sleep()))
             _raw, snap = self._fetch(lambda: self._read_odds(scene_num))
             self._last_global_poll = self.clock()
         except Exception as exc:  # noqa: BLE001
@@ -1080,7 +1091,7 @@ class Poller:
             known = Lifecycle.OPEN
         if known == Lifecycle.SKIP:
             known = Lifecycle.OPEN
-        self._begin_round(max(self._scene_cadence(scene_num, known), self._snapshot_floor_sec()))
+        self._begin_round(self._retry_budget(max(self._scene_cadence(scene_num, known), self._snapshot_floor_sec())))
         try:
             self._throttle()
             rank_raw, rank = self._fetch(lambda: self._read_rank(scene_num))

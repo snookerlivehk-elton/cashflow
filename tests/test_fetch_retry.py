@@ -23,7 +23,7 @@ def _poller(tmp_path, fixtures_dir, scenes=(1,), at=(18, 20), **cfg):
 
 
 @pytest.mark.parametrize("at,gap,waits,limit", [
-    ((18, 38), 2.0, [0.5], 3.0), ((18, 20), 15.0, [1.0, 2.0], 3.0), ((10, 0), 300.0, [1.0, 3.0, 6.0], 8.0)])
+    ((18, 38), 2.0, [0.5], 3.0), ((18, 39), 3.05, [0.5], 3.0), ((18, 20), 15.0, [1.0, 2.0], 3.0), ((10, 0), 300.0, [1.0, 3.0, 6.0], 8.0)])
 def test_retries_then_next_schedule(tmp_path, fixtures_dir, at, gap, waits, limit):
     poller, client, clock, sleeps = _poller(tmp_path, fixtures_dir, at=at)
     limits = []
@@ -179,3 +179,24 @@ def test_client_limits(server):
         client.fetch_timely()
     assert parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT") == 0.0
     assert parse_retry_after("soon") is None
+
+
+def test_final_minute_waits_full_interval_even_for_focus(tmp_path, fixtures_dir):
+    from cashflow.anomalies import nominal_gap_sec
+    from cashflow.fetch_monitor import gap_limit
+    from cashflow.lifecycle import ui_refresh_seconds
+
+    poller, client, clock, _ = _poller(tmp_path, fixtures_dir, at=(18, 39))
+    poller.focus_scene = 1
+    snap = poller.poll_once()[0]
+    assert poller.next_sleep_seconds() == 3.05
+    assert poller._retry_budget(3.05) == 2.0
+    clock.t += 2.5
+    assert poller.poll_once() == []
+    clock.t += 0.6
+    assert len(poller.poll_once()) == 1
+    assert ui_refresh_seconds("NEAR", minutes_to_post=0.5) == 3.05
+    assert ui_refresh_seconds("NEAR", minutes_to_post=2) == 2
+    assert gap_limit(3.05) == gap_limit(2.0)
+    post = datetime.fromisoformat(snap.fetched_at)
+    assert nominal_gap_sec(snap, 30, post_dt=post) == 2.0

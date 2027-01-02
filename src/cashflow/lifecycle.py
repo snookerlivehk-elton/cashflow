@@ -170,6 +170,11 @@ def estimate_minutes_from_time_bar(time_bar: dict[str, int] | None) -> float | N
     return float(min(active))
 
 
+# From T-1 until 封盤, including a delayed start. J18 refreshes every 3 s.
+FINAL_CADENCE_FROM_MIN = 1.0
+FINAL_CADENCE_SEC = 3.05
+
+
 def cadence_for_minutes_to_post(
     minutes: float | None,
     *,
@@ -207,7 +212,9 @@ def cadence_for_minutes_to_post(
         return 10.0
     if m > 3:
         return 5.0
-    return 2.0  # 3 >= m until 封盤 (incl. past post)
+    if m > FINAL_CADENCE_FROM_MIN:
+        return 2.0
+    return FINAL_CADENCE_SEC  # 1 >= m until 封盤 (incl. past post)
 
 
 # UI auto-refresh defaults (lifecycle fallback when minutes unknown)
@@ -254,7 +261,7 @@ def ui_refresh_seconds(
     if m is not None:
         # Same table as poller (UI uses the interval directly)
         cadence = cadence_for_minutes_to_post(m, lifecycle=life)
-        # Near 封盤 the poller writes every 2s; the board must follow that floor.
+        # The board follows the poller, down to its 2s floor.
         return max(2.0, cadence) if cadence > 0 else cadence
 
     if life is None:

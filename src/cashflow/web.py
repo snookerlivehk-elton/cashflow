@@ -2535,6 +2535,8 @@ function effectiveIntervalSec() {
   if (life === 'SEALED' || life === 'CLOSED') return 0;
   if (mode === 'auto') {
     const st = (state.scenesStatus || []).find((s) => Number(s.scene_num) === Number(state.scene));
+    if (Number(state.suggestedSec) === 3.05) return 3.05;
+    if (st && st.minutes_to_post != null && Number(st.minutes_to_post) <= 1) return 3.05;
     if (st && st.minutes_to_post != null && Number(st.minutes_to_post) <= 3) {
       return 2;
     }

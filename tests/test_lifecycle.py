@@ -126,8 +126,10 @@ def test_minutes_to_post_cadence_buckets():
     assert cadence_for_minutes_to_post(4) == 5
     assert cadence_for_minutes_to_post(3.1) == 5
     assert cadence_for_minutes_to_post(3) == 2
-    assert cadence_for_minutes_to_post(0) == 2
-    assert cadence_for_minutes_to_post(-2) == 2
+    assert cadence_for_minutes_to_post(1.01) == 2
+    assert cadence_for_minutes_to_post(1) == 3.05
+    assert cadence_for_minutes_to_post(0) == 3.05
+    assert cadence_for_minutes_to_post(-2) == 3.05
     # sealed / closed override minutes (mid of 20–45)
     assert cadence_for_minutes_to_post(1, lifecycle=Lifecycle.SEALED) == 32.5
     assert cadence_for_minutes_to_post(1, lifecycle=Lifecycle.CLOSED) == 32.5
