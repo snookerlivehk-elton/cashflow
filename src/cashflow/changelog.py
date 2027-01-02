@@ -1212,6 +1212,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 110,
+        "version": "",
+        "status": "未上線",
+        "title": "資金趨向指數新增 T10 前 6 名並按節點調整尺度",
+        "summary": "資金趨向圖上方顯示表定開跑前 10 分鐘鎖定的前 6 名，趨向分 5 以上優先，其餘按總分補足。臨場和回放統一由表定開跑前 30 分鐘起計，趨向分按各節點調整尺度。新增位置池帶動的 P 標記和佔比明細。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

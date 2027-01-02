@@ -29,7 +29,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable
 
-from .flow_trend import trend_frames
+from .flow_trend import race_picks, trend_frames
+from .trend_picks import load_picks
 from .fund_board import _finish_places, attach_fund_display, build_fund_board, fund_timeline
 from .horse_cards import attach_horse_cards
 from .index_frames import build_index_frames
@@ -40,7 +41,7 @@ from .seal import resolve_seal
 
 log = logging.getLogger(__name__)
 
-FORMAT_VERSION = 6
+FORMAT_VERSION = 7
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
 MEMORY_RACES = 12
 SCAN_SEC = 60.0
@@ -122,7 +123,8 @@ def pack_frame(payload: dict[str, Any]) -> list[Any]:
 
 
 def build_frames(
-    snaps: list[OddsSnapshot], *, scene: int, date_id: int, duty: float = 1.0
+    snaps: list[OddsSnapshot], *, scene: int, date_id: int, duty: float = 1.0,
+    picks: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """All frames of one sealed race, or None when there is nothing to replay."""
     if not snaps or not resolve_seal(snaps).sealed:
@@ -157,7 +159,15 @@ def build_frames(
         "horses": list(horses),
         "frames": frames,
         "trend": _trend(snaps, times),
+        "trend_picks": picks or _picks(snaps),
     }
+
+
+def _picks(snaps: list[OddsSnapshot]) -> dict[str, Any] | None:
+    try:
+        return race_picks(snaps)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _trend(snaps: list[OddsSnapshot], times: list[str]) -> list[Any] | None:
@@ -197,7 +207,8 @@ def _worker_main() -> None:
         return
     INDEX_CACHE.max_entries = 8
     reuse_intervals(True)
-    doc = build_frames(job["snaps"], scene=job["scene"], date_id=job["date_id"], duty=job["duty"])
+    doc = build_frames(job["snaps"], scene=job["scene"], date_id=job["date_id"], duty=job["duty"],
+                       picks=job.get("picks"))
     if doc is not None:
         index = None
         try:
@@ -378,7 +389,8 @@ class FundFrames:
         self._wake.set()
 
     def _run_worker(self, snaps: list[OddsSnapshot], race: tuple[int, int], duty: float) -> bytes:
-        return self.run_job({"snaps": snaps, "date_id": race[0], "scene": race[1], "duty": duty})
+        return self.run_job({"snaps": snaps, "date_id": race[0], "scene": race[1], "duty": duty,
+                             "picks": load_picks(self.store.path, *race)})
 
     def run_job(self, payload: dict[str, Any]) -> bytes:
         job = pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)
