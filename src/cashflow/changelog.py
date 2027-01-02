@@ -1235,6 +1235,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 111,
+        "version": "",
+        "status": "未上線",
+        "title": "異動列改為彈出式異動提醒",
+        "summary": "資金趨向圖上方彈出異動提醒，約 5 秒後消失，每分鐘最多 4 則。涵蓋大筆資金湧入、資金趨向急升、轉綠、榜外轉綠、T10 前 6 名、連贏與位置Q 同步受捧、大熱門易手和退出馬匹。舊異動列改為可收合的提醒紀錄，可在時間軸回看。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

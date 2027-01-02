@@ -514,7 +514,7 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert live_html.find('id="sceneNav"') < live_html.find('id="liveSectionTabs"')
     assert live_html.find('id="liveSectionTabs"') < live_html.find('id="moneyListPanel"')
     home_html = live_html[live_html.find('id="moneyListPanel"') : live_html.find('id="intervalTopPanel"')]
-    for part in ('id="liveMoveList"', 'id="offdayHistoryBtn"', 'id="liveApiCopy"'):
+    for part in ('id="liveAlerts"', 'id="offdayHistoryBtn"', 'id="liveApiCopy"'):
         assert part in home_html
     assert home_html.count("data-copy-live-board=") == 8
     hist_html = PAGE_HTML[PAGE_HTML.find('id="view-history"') : PAGE_HTML.find('id="view-stats"')]

@@ -178,6 +178,7 @@ def test_archived_day_serves_funds_and_interval_read_only(tmp_path):
         assert _get(httpd, "/api/fund-board" + q + at)[1]["replay"]
         assert _get(httpd, "/api/money-list" + q)[0] == 200
         assert _get(httpd, "/api/flow-trend" + q)[1]["trend"]
+        assert _get(httpd, "/api/alerts" + q)[1]["as_of"]
         assert _get(httpd, "/api/index-step" + q)[1]["bars"]
         assert _get(httpd, "/api/index-step" + q + at)[1]["intervals"]
         assert _get(httpd, "/api/leaderboard" + q)[1]["snapshot_count"] > 1
