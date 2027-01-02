@@ -27,9 +27,12 @@ BODY = r"""
         const rows = box.fundArgs[0].rows.slice().sort((x, y) => x.horse - y.horse);
         const bars = Array.from(box.querySelectorAll('.fund-bar-col'));
         return bars.length === rows.length && bars.every((el, i) => el.dataset.fundHorse === String(rows[i].horse)
-          && !!el.querySelector('.fund-bar-add') === (rows[i].combined.score - rows[i].combined_ref.score >= 0.05));
+          && !!el.querySelector('.fund-bar-add:not(.none)') === (rows[i].combined.score - rows[i].combined_ref.score >= 0.05));
       };
-      const add = box.querySelector('.fund-bar .fund-bar-add');
+      const first = box.querySelector('.fund-bar');
+      r.moving = first.getAnimations().length > 0;
+      await new Promise((f) => setTimeout(f, 1300));
+      const add = box.querySelector('.fund-bar .fund-bar-add:not(.none)');
       r.bars = ok() && add.getBoundingClientRect().bottom <= add.previousElementSibling.getBoundingClientRect().top + 0.5;
       const chart = box.querySelector('.fund-bars');
       r.fits = chart.scrollWidth <= chart.clientWidth;
@@ -40,7 +43,7 @@ BODY = r"""
       const cell = (score) => ({score, score_text: String(score)});
       const t = document.createElement('div');
       t.innerHTML = fundBarsHtml({}, [{horse: '1', combined: cell(5), combined_ref: cell(7)}, {horse: '2', combined: cell(3)}]);
-      r.edge = Array.from(t.querySelectorAll('em')).map((e) => e.textContent).join() + t.querySelectorAll('.fund-bar-col .fund-bar-add').length;
+      r.edge = Array.from(t.querySelectorAll('em')).map((e) => e.textContent).join() + t.querySelectorAll('.fund-bar-col .fund-bar-add:not(.none)').length;
       tap('[data-fund-bars-toggle]');
       r.closed = !box.querySelector('.fund-bars-plot') && !!box.querySelector('table.funds');
       return r;
@@ -67,8 +70,26 @@ def test_fund_bars(tmp_path):
         out = json.loads(proc.stdout)
         for page in ("history", "live"):
             assert out[page] == {
-                "placed": True, "bars": True, "fits": True, "follows": True,
+                "placed": True, "moving": True, "bars": True, "fits": True, "follows": True,
                 "edge": "-2.0,—0", "closed": True,
             }
     finally:
         httpd.shutdown()
+
+
+def test_live_fund_board_is_cached(tmp_path, monkeypatch):
+    from test_candidates import _series
+
+    from cashflow import web
+    from cashflow.index_cache import INDEX_CACHE
+    from cashflow.store import JsonlSnapshotStore
+
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    store.extend(_series())
+    INDEX_CACHE.clear()
+    calls = []
+    real = web.build_fund_board
+    monkeypatch.setattr(web, "build_fund_board", lambda *a, **k: calls.append(1) or real(*a, **k))
+    one = web.fund_board_payload(store, scene=5, date_id=571)
+    assert web.fund_board_payload(store, scene=5, date_id=571) == one
+    assert len(calls) == 1
