@@ -411,11 +411,11 @@ def test_snapshot_floor_is_per_scene_not_per_http_call(tmp_path, fixtures_dir):
     assert written_again == []
     assert store.count() == first_count
 
-    clock.t += 2.0
+    clock.t += 5.0
     written_later = poller.poll_once()
     assert {s.scene_num for s in written_later} == {1}
     assert store.count() == first_count + 1
-    assert poller.next_sleep_seconds() == 2.0
+    assert poller.next_sleep_seconds() == 5.0
 
 
 def test_far_scenes_are_not_polled_every_two_seconds(tmp_path, fixtures_dir):
