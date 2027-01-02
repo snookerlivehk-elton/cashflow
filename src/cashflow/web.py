@@ -79,7 +79,7 @@ from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .combo_store import ComboStore, default_combo_dir
 from .form_store import default_form_dir
 from .fund_frames import FundFrames
-from .fund_board import attach_fund_display, build_fund_board, build_fund_horse, minute_snapshots
+from .fund_board import finish_place, attach_fund_display, build_fund_board, build_fund_horse, minute_snapshots
 from .parse import parse_helper_title
 from .money_list import build_money_list
 from .finalize import (
@@ -513,6 +513,8 @@ PAGE_HTML = """<!DOCTYPE html>
     background: linear-gradient(135deg, #f0b429 0%, #ef7a45 55%, #e25b6a 100%);
     color: #fff; font: inherit; font-weight: 800; font-size: 0.92rem;
   }
+  .index-top6-tag { cursor: default; }
+  #poolIntervalBase > .fund-summary { position: sticky; left: 0; }
   .fund-index-btn .chev { font-size: 0.72rem; line-height: 1; }
   .fund-index-menu {
     position: absolute; z-index: 4; top: calc(100% + 0.3rem); left: 0;
@@ -1019,11 +1021,13 @@ PAGE_HTML = """<!DOCTYPE html>
       <h2>區間資金指數</h2>
       <p class="hint">按最近一次彩池或賠率有變動的相鄰幀排名。全彩池流入＝獨贏側＋位置，有組合賠率時再加連贏和位置Q。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。缺少組合賠率時仍按獨贏側＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。已封盤場次可用時間軸回看當時的區間資金和累計名次。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
+      <div class="fund-summary" id="intervalTop6"></div>
       <div id="board"><p class="empty">載入中…</p></div>
       <div class="interval-cum" id="intervalCum">
         <h3>累計名次指數<span id="intervalCumTitle"></span></h3>
         <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。獨贏側是獨贏加孖寶。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按獨贏側＋位置。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
         <div class="cp-meta" id="intervalCumMeta"></div>
+        <div class="fund-summary" id="intervalCumTop6"></div>
         <div id="intervalCumBoard"><p class="empty">載入中…</p></div>
       </div>
     </section>
@@ -2741,6 +2745,7 @@ function renderRankPoints(boardId, metaId, data) {
     box.innerHTML = '<p class="empty">尚無累計分數（需要可用間隔）</p>';
     return;
   }
+  if (boardId === 'intervalCumBoard') setIndexTop6('intervalCumTop6', rows);
   const fin = histFinish(boardId);
   state.rankSortLate = state.rankSortLate || {};
   const byLate = !!state.rankSortLate[boardId];
@@ -4004,7 +4009,9 @@ function bindPoolIndex() {
     alt.id = view.prefix + 'Alt';
     alt.className = 'pool-index';
     alt.innerHTML = '<p class="pool-note" id="' + view.prefix + 'Hint"></p><div class="cp-meta" id="'
-      + view.prefix + 'Meta"></div><div id="' + view.prefix + 'Board"></div>';
+      + view.prefix + 'Meta"></div>'
+      + (cum ? '<div class="fund-summary" id="poolIntervalTop6"></div>' : '')
+      + '<div id="' + view.prefix + 'Board"></div>';
     if (cum) {
       const nav = document.createElement('div');
       nav.id = 'indexTimeline';
@@ -4017,7 +4024,11 @@ function bindPoolIndex() {
 function resetPoolIndex(scope) {
   const st = poolIndexState[scope];
   st.data = null; st.key = ''; st.error = ''; st.req += 1;
-  if (scope === 'live') { state.liveRankPoints = null; st.baseError = false; resetIndexFrames(); }
+  if (scope === 'live') {
+    state.liveRankPoints = null; st.baseError = false; resetIndexFrames();
+    indexPlaces.key = ''; indexPlaces.places = {};
+    setIndexTop6('intervalTop6', null); setIndexTop6('poolIntervalTop6', null);
+  }
   renderPoolIndex(scope);
 }
 async function loadPoolIndex(scope) {
@@ -4133,7 +4144,46 @@ function paintLiveInterval() {
   if (frame) paintIntervalBoard(frame[''].interval, true);
   else if (state.liveBoard) paintIntervalBoard(state.liveBoard, false);
 }
+const indexPlaces = { key: '', places: {}, at: 0, rows: { intervalTop6: null, intervalCumTop6: null } };
+function loadIndexPlaces() {
+  const src = state.liveRankPoints || state.liveBoard;
+  if (!src || src.date_id == null || Number(src.scene_num) !== Number(state.scene)) return;
+  const key = src.date_id + ':' + src.scene_num;
+  if (key === indexPlaces.key) {
+    if (Object.keys(indexPlaces.places).length || Date.now() - indexPlaces.at < 30000) return;
+  } else indexPlaces.places = {};
+  indexPlaces.key = key; indexPlaces.at = Date.now();
+  fetch('/api/results?scene=' + encodeURIComponent(src.scene_num) + '&date_id=' + encodeURIComponent(src.date_id))
+    .then((res) => res.ok ? res.json() : null)
+    .then((data) => {
+      if (!data || indexPlaces.key !== key) return;
+      indexPlaces.places = data.places || {};
+      paintIndexTop6('intervalTop6');
+      paintIndexTop6('intervalCumTop6');
+    }).catch(() => {});
+}
+// Same picks as the funds table: first six, and only positive 累計名次 points.
+function setIndexTop6(id, rows) {
+  indexPlaces.rows[id] = rows && rows.length ? rows : null;
+  paintIndexTop6(id);
+}
+function paintIndexTop6(id) {
+  const box = $(id);
+  if (!box) return;
+  const rows = indexPlaces.rows[id];
+  if (!rows) { box.innerHTML = ''; return; }
+  const cum = id === 'intervalCumTop6';
+  const places = indexPlaces.places;
+  const has = Object.keys(places).length > 0;
+  const label = (POOL_INDEX_TABS.find(([key]) => key === poolIndexState.live.pool) || ['', ''])[1];
+  const picks = rows.filter((r) => r && r.horse != null && (!cum || Number(r.points) > 0)).slice(0, 6)
+    .map((r) => fundPickHtml({ horse: r.horse, finish_place: places[String(r.horse)] }, has, false)).join('')
+    || '<span class="fund-pick">—</span>';
+  box.innerHTML = '<div class="fund-summary-row"><span class="fund-index-btn index-top6-tag">' + label
+    + (cum ? '累計名次' : '區間資金') + '前 6</span><span class="fund-picks">' + picks + '</span></div>';
+}
 function renderIntervalCum() {
+  setIndexTop6('intervalCumTop6', null);
   const box = $('intervalCumBoard');
   if (!box) return;
   const st = poolIndexState.live;
@@ -4173,6 +4223,7 @@ function renderPoolIndex(scope) {
     if (!st.pool) return;
     const boardId = view.prefix + 'Board', metaId = view.prefix + 'Meta';
     const box = $(boardId), meta = $(metaId), hint = $(view.prefix + 'Hint');
+    if (view.kind === 'interval') setIndexTop6('poolIntervalTop6', null);
     meta.textContent = '';
     hint.textContent = '';
     if (scope === 'hist' && (state.histDateId == null || state.histScene == null)) {
@@ -4199,6 +4250,7 @@ function renderPoolIndex(scope) {
       meta.textContent = pool.label + ' · ' + meta.textContent.replace('參考', '展示');
       return;
     }
+    setIndexTop6('poolIntervalTop6', rows);
     meta.textContent = pool.label + ' · 相鄰幀 ' + shortTime(part.window.t1) + ' → ' + shortTime(part.window.t2)
       + ' · 金額單位：萬 · 區間ΔP ' + moneyWan(part.delta_pool);
     let html = '<table><thead><tr><th>#</th><th>馬</th><th>' + pool.label + '流入</th><th>佔 ΔP</th><th>$/s</th><th>'
@@ -4226,6 +4278,7 @@ async function loadRankPoints(seq, scene) {
     if (!res.ok) throw new Error(data.error || res.statusText);
     state.liveRankPoints = data;
     poolIndexState.live.baseError = false;
+    loadIndexPlaces();
     syncIndexFrames();
     if (!poolIndexState.live.pool) renderIntervalCum();
     renderLiveOverview();
@@ -5597,11 +5650,13 @@ function render(data) {
     ? flags.map((f) => '<span>' + f + '</span>').join('')
     : '';
   $('disclaimer').textContent = DISCLAIMER_ZH;
+  loadIndexPlaces();
   paintLiveInterval();
   renderLiveOverview();
 }
 function paintIntervalBoard(data, replay) {
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
+  setIndexTop6('intervalTop6', rows);
   const boardBox = $('board');
   const metaBox = $('liveIntervalMeta');
   const win = data.window || {};
@@ -7769,6 +7824,12 @@ class AppState:
             "date_id": date_id,
             "scene_num": scene,
             "finish": finish,
+        "places": {
+            str(r.get("horse") or "").strip(): finish_place(r.get("place_zh") or r.get("place"))
+            for r in runners or race.get("finish") or []
+            if str(r.get("horse") or "").strip()
+            and finish_place(r.get("place_zh") or r.get("place")) is not None
+        },
             "complete": bool(runners),
             "withdrawn": list(race.get("withdrawn") or []),
             "incomplete": bool(check and check["incomplete"]),
