@@ -84,7 +84,7 @@ from .combo_store import ComboStore, default_combo_dir
 from .form_store import default_form_dir
 from .flow_trend import trend_at
 from .trend_picks import PicksLocker, load_picks, picks_for
-from . import live_alerts_ui
+from . import funds_layout_ui, live_alerts_ui
 from .live_alerts import alerts_until, cached_alerts
 from . import stake_calc, stake_calc_ui
 from .fund_frames import FundFrames, horse_names
@@ -631,9 +631,6 @@ PAGE_HTML = """<!DOCTYPE html>
     .fund-rate span { font-size: 0.68rem; }
     .fund-rate strong { font-size: 0.74rem; }
   }
-    .fund-rate span { font-size: 0.64rem; }
-    .fund-rate strong { font-size: 0.74rem; }
-  }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
   table.funds thead .horse-name,
   table.funds thead .horse-name .fund-sort { color: #fff; text-align: center; }
@@ -665,19 +662,21 @@ PAGE_HTML = """<!DOCTYPE html>
     display: flex; flex-wrap: wrap; gap: 0.45rem 0.8rem; align-items: center;
     margin: 0 0 0.55rem; font-size: 0.82rem; color: var(--muted);
   }
-  .fund-replay[data-fund-replay] { flex-direction: column; align-items: stretch; max-width: 34rem; }
-  .fund-nodes { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
+  .fund-replay[data-fund-replay] { display: block; max-width: 34rem; }
+  .fund-replay[data-fund-replay] > * + * { margin-top: 0.45rem; }
+  .fund-nodes { display: flex; gap: 3px; }
+  .fund-nodes button { flex: 1 1 0; min-width: 0; }
   .fund-step { display: flex; gap: 0.5rem; align-items: center; }
   .fund-replay button {
-    min-height: 2.5rem; padding: 0 0.1rem; margin: 0; font: inherit; font-weight: 600;
+    -webkit-appearance: none; appearance: none; height: 2.5rem; white-space: nowrap; padding: 0 0.1rem; margin: 0; font: inherit; font-weight: 600;
     background: var(--panel); color: var(--text); border: 1px solid #3a4858; border-radius: 6px;
     cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none;
   }
   .fund-replay button:disabled { opacity: 0.35; cursor: default; }
   .fund-nodes button.passed { border-color: var(--accent); color: #7fd3a6; }
   .fund-nodes button.active { background: var(--accent); border-color: var(--accent); color: #04140c; }
-  .fund-step button { flex: 0 0 3.5rem; font-size: 1rem; }
-  .fund-step button.fund-live { flex: 0 0 auto; padding: 0 0.6rem; font-size: 0.82rem; border-color: var(--accent); }
+  .fund-step button { flex: none; width: 3.5rem; font-size: 1rem; }
+  .fund-step button.fund-live { width: auto; padding: 0 0.6rem; font-size: 0.82rem; border-color: var(--accent); }
   .fund-now { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.3; font-variant-numeric: tabular-nums; }
   .fund-now strong { color: var(--text); font-size: 1.05rem; }
   .fund-now span, .fund-replay-note { font-size: 0.74rem; }
@@ -1878,6 +1877,7 @@ function applySectionTabs(page) {
   }
   renderSectionTabs(page);
   redrawSectionCharts(page, active);
+  if (typeof fundLayouts !== 'undefined') Object.values(fundLayouts).forEach(flApply);
   if (page === 'history' && active === 'candles' && histCandlesDue) loadDueHistCandles();
 }
 
@@ -2908,6 +2908,7 @@ function fitFundNameColumn(table) {
 }
 function fitAllFundNameColumns() {
   document.querySelectorAll('table.funds').forEach((table) => fitFundNameColumn(table));
+  if (typeof fundLayouts !== 'undefined') Object.values(fundLayouts).forEach(flFit);
 }
 function fundSortHead(label, key, sort, extraClass) {
   const active = sort.key === key;
@@ -2983,7 +2984,7 @@ async function loadFundRates() {
     if (JSON.stringify(data) === JSON.stringify(fundRates.data)) return;
     fundRates.data = data;
     document.querySelectorAll('.fund-summary').forEach((el) => {
-      const box = el.parentElement;
+      const box = el.closest('#moneyListBoard, #histMoneyListBoard');
       if (!box || !box.fundArgs || !el.querySelector('[data-fund-index-toggle]')) return;
       const hist = box.id === 'histMoneyListBoard';
       patchFundHtml(el, fundSummaryHtml(box.fundArgs[0], hist), true);
@@ -3004,11 +3005,19 @@ function fundSummaryHtml(data, hist) {
   const picks = (rows, showCount) => (rows || []).map((item) => fundPickHtml(item, hasResults, showCount)).join('')
     || '<span class="fund-pick">—</span>';
   const scope = hist ? 'hist' : 'live';
-  let html = '<div class="fund-summary"><div class="fund-index-bar"><div class="fund-index-pick">'
-    + '<button type="button" class="fund-index-btn" data-fund-index-toggle="' + scope + '" aria-expanded="' + !!view.menu + '">'
-    + (view.menu ? '完成' : '選擇指數（' + chosen.length + '）') + ' <span class="chev">' + (view.menu ? '▴' : '▾') + '</span></button></div>'
-    + (view.menu ? '<span class="fund-index-note">可多選，至少保留一個</span>'
-      : chosen.some((board) => fundRatesFor(board.key)) ? fundRateNoteHtml() : '') + '</div>';
+  let html = '<div class="fund-summary">';
+  chosen.forEach((board) => {
+    const rates = view.menu ? fundRatesHtml(board.key) : '';
+    html += '<div class="fund-summary-row' + (rates ? ' has-rates' : '') + '" data-fund-board="' + board.key + '">'
+      + '<button type="button" class="fund-index-label" data-fund-index-toggle="' + scope + '" aria-expanded="' + !!view.menu + '" title="選擇指數和查看入圍率"><b>' + board.title + '</b></button>'
+      + '<span class="fund-picks">' + picks(board.picks, board.key === 'sudden') + '</span>' + rates + '</div>';
+  });
+  if (view.menu) {
+    html += '<div class="fund-index-bar"><div class="fund-index-pick">'
+      + '<button type="button" class="fund-index-btn" data-fund-index-toggle="' + scope + '" aria-expanded="true">完成 <span class="chev">▴</span></button></div>'
+      + '<span class="fund-index-note">可多選，至少保留一個</span>'
+      + (chosen.some((board) => fundRatesFor(board.key)) ? fundRateNoteHtml() : '') + '</div>';
+  }
   if (view.menu) {
     html += '<div class="fund-index-menu" role="group" aria-label="選擇指數" data-fund-index-menu="' + scope + '">'
       + boards.map((board) => {
@@ -3019,25 +3028,18 @@ function fundSummaryHtml(data, hist) {
       }).join('')
       + '</div>';
   }
-  chosen.forEach((board) => {
-    const rates = fundRatesHtml(board.key);
-    html += '<div class="fund-summary-row' + (rates ? ' has-rates' : '') + '" data-fund-board="' + board.key + '">'
-      + '<b class="fund-index-label">' + board.title + '</b>'
-      + '<span class="fund-picks">' + picks(board.picks, board.key === 'sudden') + '</span>' + rates + '</div>';
-  });
   return html + '</div>';
 }
 function bindFundIndexControls(box, data, boardId, metaId, detailId, hist) {
   const view = fundIndexView(!!hist);
   const repaint = () => renderFundBoard(data, boardId, metaId, detailId, true);
-  const toggle = box.querySelector('[data-fund-index-toggle]');
-  if (toggle) {
+  box.querySelectorAll('[data-fund-index-toggle]').forEach((toggle) => {
     toggle.onclick = (event) => {
       event.stopPropagation();
       view.menu = !view.menu;
       repaint();
     };
-  }
+  });
   box.querySelectorAll('[data-fund-index]').forEach((btn) => {
     btn.onclick = (event) => {
       event.stopPropagation();
@@ -3093,6 +3095,18 @@ function fundTimelineHtml(data, hist) {
     html += '<button type="button" data-fund-node="' + n.key + '"' + cls + ' title="' + tip + '"'
       + ' aria-pressed="' + (active === n) + '"' + (ready ? '' : ' disabled') + '>' + n.label + '</button>';
   });
+  if (hist !== 'index' && hist !== 'hindex') {
+    const away = live && at;
+    return html + '</div><div class="fund-step">'
+      + '<button type="button" data-fund-step="-1" aria-label="上一幀" title="上一幀"' + (idx <= 0 ? ' disabled' : '') + '>◀</button>'
+      + '<button type="button" data-fund-step="1" aria-label="下一幀" title="下一幀"' + (idx >= frames.length - 1 ? ' disabled' : '') + '>▶</button></div>'
+      + '<div class="fund-now' + (away ? ' away' : '') + (nav.busy ? ' busy' : '') + '" aria-live="polite"><strong>' + shortTime(frames[idx]) + '</strong>'
+      + '<span>' + (active ? active.label + ' · ' : '') + '第 ' + (idx + 1) + '／' + frames.length + ' 幀'
+      + (nav.busy ? ' · 載入中' : '') + '</span></div>'
+      + (away ? '<button type="button" class="fund-live" data-fund-live="1" title="' + shortTime(frames[idx]) + '">回到即時</button>' : '')
+      + '<div class="fund-replay-note">' + (live && !at ? '臨場即時更新 · ' : '')
+      + (tl.anchor === 'scheduled' ? '封盤前節點按表定開跑時間 · ' : '') + '顯示該時刻的累計投注額和分數</div></div>';
+  }
   html += '</div><div class="fund-step">'
     + '<button type="button" data-fund-step="-1" aria-label="上一幀" title="上一幀"' + (idx <= 0 ? ' disabled' : '') + '>◀</button>'
     + '<div class="fund-now" aria-live="polite"><strong>' + shortTime(frames[idx]) + '</strong>'
@@ -3158,7 +3172,7 @@ async function loadFundFrames(st, sig, data) {
   if (doc && doc.ready) {
     st.doc = fundFramesMatch(doc, data) ? doc : null;
     const trend = flowTrends[st === fundFramesState.hist ? 'hist' : 'live'];
-    if (st.doc && trend && trend.data && trend.el.isConnected) syncFlowTrend(trend.el.parentNode, trend.data, trend.hist, trend.detailId);
+    if (st.doc && trend && trend.data && trend.el.isConnected) syncFlowTrend(fundLayout(trend.hist).box, trend.data, trend.hist, trend.detailId);
     return;
   }
   if (doc) st.doc = null;
@@ -3337,7 +3351,8 @@ function syncFundLayout() {
   const compact = fundCompact();
   document.querySelectorAll('table.funds').forEach((table) => {
     if (table.classList.contains('compact') === compact) return;
-    const box = table.closest('.fund-wrap').parentElement;
+    const box = table.closest('#moneyListBoard, #histMoneyListBoard');
+    if (!box) return;
     if (!box.fundArgs) return;
     const detail = $(box.fundArgs[3] || 'fundHorseDetail');
     const kept = detail && !detail.hidden ? Array.from(detail.childNodes) : null;
@@ -3624,7 +3639,7 @@ function flowPicksHtml(picks, packed, src) {
     const out = !here.has(String(horse));
     return '<button type="button" data-trend-horse="' + horse + '" class="' + (filled ? 'fill' : '') + (out ? ' out' : '') + '" title="' + (filled ? '按總分補足' : '趨向分 ' + trend.toFixed(1)) + '"><b>' + horse + '</b><small>'
       + (out ? '退出' : filled ? Math.round(index) + ' 補' : '+' + Math.round(trend)) + '</small></button>';
-  }).join('') + '<em>' + shortTime(picks.at) + ' 鎖定' + (picks.stale ? '　<span class="trend-warn">資料延遲</span>' : '') + '</em></div>';
+  }).join('') + '<em' + (picks.stale ? '' : ' class="fl-quiet"') + '>' + shortTime(picks.at) + ' 鎖定' + (picks.stale ? '　<span class="trend-warn">資料延遲</span>' : '') + '</em></div>';
 }
 function flowInfoHtml(packed, horse, names) {
   const r = horse && packed[3].find((x) => String(x[0]) === String(horse));
@@ -3647,7 +3662,7 @@ function flowTrendHtml(packed, names, src, final, extra) {
     + (has('e') ? '開跑前 30 分鐘之前只顯示基礎分' : has('s') ? '趨向由此刻起計，暫只顯示基礎分' : '趨向由 ' + shortTime(start) + ' 起計') + '</div>';
   if (has('w')) html += '<div class="trend-sub trend-warn">有馬匹退出或變動，趨向改由變動後起計</div>';
   if (has('a')) html += '<div class="trend-sub">趨向分已按時段放大顯示</div>';
-  if (has('d')) html += '<div class="trend-sub trend-warn">已過表定開跑時間，圓圈改由目前這一幀往回算</div>';
+  if (has('d')) html += '<div class="trend-sub trend-warn fl-quiet">已過表定開跑時間，圓圈改由目前這一幀往回算</div>';
   extra = extra || {};
   if (extra.failed) html += '<div class="trend-sub trend-warn">更新失敗，正顯示較早的資料，稍後重試</div>';
   html += flowPicksHtml(extra.picks, packed, src);
@@ -3707,9 +3722,7 @@ function patchFlowTrend(box, html) {
     patchFundNode(card, next);
     return;
   }
-  const popup = box.querySelector('.alert-pop');
   box.replaceChildren(next);
-  if (popup) box.appendChild(popup);
   if (!nextPlot || fundBarsCalm() || !nextPlot.offsetParent) return;
   const parts = Array.from(nextPlot.querySelectorAll('.trend-bar, .trend-over')).map((el) => {
     const prop = el.classList.contains('trend-bar') ? 'height' : 'bottom';
@@ -3734,10 +3747,9 @@ function flowTrendState(hist) {
       if (!col || !st.data) return;
       st.horse = col.getAttribute('data-trend-horse');
       showFlowTrend(st, st.packed);
+      flMark(st.hist, st.horse);
       if (col.closest('.trend-picks')) return;
       openFundHorse(col.getAttribute('data-trend-horse'), st.data, st.detailId);
-      const detail = $(st.detailId || 'fundHorseDetail');
-      if (detail) detail.scrollIntoView({ block: 'start', behavior: 'smooth' });
     };
   }
   return flowTrends[key];
@@ -3745,9 +3757,8 @@ function flowTrendState(hist) {
 function syncFlowTrend(box, data, hist, detailId) {
   if (typeof document.createElement !== 'function' || !box.querySelector || !box.insertBefore) return;
   const st = flowTrendState(hist);
-  const nav = box.querySelector('.fund-replay');
-  const next = nav ? nav.nextSibling : box.firstChild;
-  if (next !== st.el) box.insertBefore(st.el, next);
+  const pane = fundLayout(hist).chart;
+  if (st.el.parentNode !== pane) pane.replaceChildren(st.el);
   const race = fundFramesKey(data);
   if (race !== st.race) { st.race = race; st.steps = {}; st.picks = null; st.horse = null; st.failed = false; st.packed = null; clearTimeout(st.retry); st.el.replaceChildren(); st.el.shown = ''; }
   st.data = data; st.detailId = detailId;
@@ -3805,7 +3816,9 @@ function showFlowTrend(st, packed) {
   if (st.el.shown === html) return;
   st.el.shown = html;
   patchFlowTrend(st.el, html);
-  if (alertViews[st.hist ? 'hist' : 'live']) alertPlace(alertViews[st.hist ? 'hist' : 'live']);
+  const L = fundLayout(st.hist);
+  flFit(L);
+  if (L.open === 'help') flHelp(L);
 }
 function renderFundBoard(data, boardId, metaId, detailId, patch) {
   const box = $(boardId || 'moneyListBoard');
@@ -3842,15 +3855,14 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
   const combos = !!data.has_combos;
   const sort = fundSortState(hist);
   const sorted = fundSortedRows(rows, sort);
-  let html = fundTimelineHtml(data, hist);
-  html += '<div class="fund-pools">'
+  const poolsHtml = '<div class="fund-pools">'
     + fundPoolText('獨贏', pools.WIN)
     + fundPoolText('位置', pools.PLA)
     + fundPoolText('連贏', pools.QIN)
     + fundPoolText('位置Q', pools.QPL)
     + '<span>分數：1萬＝0.1分</span>'
     + '<span>熱錢＝已有分類估算投注額加總，孖寶先不加</span></div>';
-  html += fundSummaryHtml(data, hist);
+  let html = fundSummaryHtml(data, hist);
   const compact = fundCompact();
   if (compact) html += fundCompactTable(sorted, sort, combos);
   else {
@@ -3887,7 +3899,7 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
   });
   html += '</tbody></table></div>';
   }
-  html += '<div class="fund-legend">'
+  const legend = '<div class="fund-legend">'
     + '<span><i class="fund-swatch green"></i>綠色：異常（升幅和金額都達標）</span>'
     + '<span><i class="fund-swatch brown"></i>棕色：非常異常（升幅至少 80% 且金額達標）</span>'
     + '<span>上三角：落飛</span>'
@@ -3898,23 +3910,11 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
       : "<span>賠率3'、熱錢3'：對照幀當時的賠率和熱錢</span>")
     + '<span>孖寶上、孖寶下：未有每個節點組合賠率，不顯示、不估算</span></div>';
   const shape = fundFramesKey(data) + '|' + compact + combos + '|' + rows.map((row) => row.horse + '=' + (row.name || '')).join(',');
-  if (patch && box.fundShape === shape && box.querySelector('table.funds')) {
-    const trendEl = flowTrends[hist ? 'hist' : 'live'];
-    if (trendEl && trendEl.el.parentNode === box) {
-      // Keep the chart in place so its bars can animate.
-      const tpl = document.createElement('template');
-      tpl.innerHTML = html;
-      const slot = document.createElement('div');
-      slot.id = trendEl.el.id;
-      tpl.content.insertBefore(slot, tpl.content.childNodes[Array.from(box.childNodes).indexOf(trendEl.el)] || null);
-      patchFundChildren(box, tpl.content);
-    } else patchFundHtml(box, html, false);
-  } else {
-    box.innerHTML = html;
-    fitFundNameColumn(box.querySelector('table.funds'));
-  }
+  flRender(hist, fundTimelineHtml(data, hist), html, poolsHtml, legend, !!patch || box.fundShape === shape);
   box.fundShape = shape;
   syncFlowTrend(box, data, hist, detailId);
+  const picked = flowTrends[hist ? 'hist' : 'live'];
+  if (picked && picked.horse) flMark(hist, picked.horse);
   box.fundArgs = [data, boardId, metaId, detailId];
   bindFundIndexControls(box, data, boardId, metaId, detailId, hist);
   loadFundRates();
@@ -3929,7 +3929,7 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
         sort.key = key;
         sort.dir = (key === 'horse' || key === 'name') ? 'asc' : 'desc';
       }
-      renderFundBoard(data, boardId, metaId, detailId);
+      renderFundBoard(data, boardId, metaId, detailId, true);
     };
   });
   bindFundTimeline(box, data, hist);
@@ -9079,8 +9079,8 @@ def serve(
 
 PAGE_HTML = PAGE_HTML.replace("<!--CHANGELOG_SECTION-->", render_changelog_html())
 PAGE_HTML = (PAGE_HTML.replace("<!--ALERT_HTML-->", live_alerts_ui.HTML)
-             .replace("/*CALC_CSS*/", live_alerts_ui.CSS + stake_calc_ui.CSS)
-             .replace("<!--CALC_HTML-->", stake_calc_ui.HTML).replace("/*CALC_JS*/", stake_calc_ui.JS + live_alerts_ui.JS))
+             .replace("/*CALC_CSS*/", live_alerts_ui.CSS + funds_layout_ui.CSS + stake_calc_ui.CSS)
+             .replace("<!--CALC_HTML-->", stake_calc_ui.HTML).replace("/*CALC_JS*/", stake_calc_ui.JS + live_alerts_ui.JS + funds_layout_ui.JS))
 
 
 def main() -> None:

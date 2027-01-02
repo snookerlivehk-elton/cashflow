@@ -22,6 +22,7 @@ BODY = r"""
       const nav = fundTimelineState(${page === 'history'});
       const tap = (s) => box.querySelector(s).click();
       const shown = () => Array.from(box.querySelectorAll('[data-fund-board]')).map((r) => r.dataset.fundBoard).join();
+      flChoose('list');
       const r = {start: shown()};
       tap('[data-fund-index-toggle]');
       r.overview = box.querySelector('.fund-index-menu').textContent.includes('總覽');

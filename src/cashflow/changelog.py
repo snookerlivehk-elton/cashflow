@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "7434335"
+LIVE_VERSION = "ba367aa"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-03"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,29 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-03",
+        "version": "ba367aa",
+        "pr": 113,
+        "title": "資金表改為固定時間軸和圖表／列表分頁",
+        "summary": "臨場和歷史資金表的時間軸精簡並固定在頂端，逐幀箭嘴並排。圖表和列表可左右滑動切換並保留所選節點，寬螢幕左右並排。說明收進「?」，入圍率點指數名稱才顯示，提醒從時間軸下方浮出。計分不變。",
+        "features": [
+            "固定在頂端的精簡時間軸",
+            "圖表／列表分頁與左右滑動",
+            "寬螢幕左右並排",
+        ],
+    },
+    {
+        "date": "2027-01-03",
+        "version": "96c3e34",
+        "pr": 112,
+        "title": "資金趨向指數的獨贏和位置權重改為各佔一半",
+        "summary": "資金趨向指數中獨贏和位置的權重由 60/40 改為 50/50，較貼近兩池實際金額。T10 前 6 名、P 標記和異動提醒沿用同一算法，分節點尺度不變。綜合指數計分不變。",
+        "features": [
+            "獨贏和位置權重改為 50/50",
+            "回放快照格式升至 8",
+        ],
+    },
     {
         "date": "2027-01-03",
         "version": "7434335",
@@ -1246,13 +1269,6 @@ RELEASES: list[dict[str, Any]] = [
 
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
-    {
-        "pr": 112,
-        "version": "",
-        "status": "未上線",
-        "title": "資金趨向指數的獨贏和位置權重改為各佔一半",
-        "summary": "資金趨向指數中獨贏和位置的權重由 60/40 改為 50/50，較貼近兩池實際金額。T10 前 6 名、P 標記和異動提醒沿用同一算法，分節點尺度不變。綜合指數計分不變。",
-    },
     {
         "pr": 82,
         "version": "940ae4d",

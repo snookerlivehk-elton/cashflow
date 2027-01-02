@@ -22,9 +22,10 @@ BODY = r"""
       ready = await run(`typeof setSectionTab === 'function' && (setSectionTab('${page}', 'money'), !!document.querySelector('#${id} table.funds'))`);
     }
     if (!ready) throw new Error(page + ' not loaded');
+    await run("flChoose('list')");
     const cols = () => run(`document.querySelector('#${id} thead tr').cells.length`);
     const r = {phone: await cols()};
-    r.fits = await run(`(() => { const w = document.querySelector('#${id} .fund-wrap'); return !w.textContent.includes("3'") && w.scrollWidth <= w.clientWidth && !!document.querySelector('#${id} .fund-pools'); })()`);
+    r.fits = await run(`(() => { const w = document.querySelector('#${id} .fund-wrap'); return !w.textContent.includes("3'") && w.scrollWidth <= w.clientWidth && (flOpen(fundLayout('${page}' === 'history'), 'help'), !!document.querySelector('#${id} .fund-pools')); })()`);
     r.sorted = await run(`(() => {
       const box = document.getElementById('${id}');
       box.querySelector('[data-fund-sort="odds_win"]').click();

@@ -185,7 +185,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let diff = 0;
     const snap = () => {
       const copy = box.cloneNode(true);
-      copy.querySelectorAll('#histFlowTrend').forEach((el) => el.remove());
+      copy.querySelectorAll('#histFlowTrend, .fl-tools, .fl-drop').forEach((el) => el.remove());
       copy.querySelectorAll('*').forEach((el) => Array.from(el.attributes)
         .sort((a, b) => a.name < b.name ? -1 : 1)
         .forEach((a) => { el.removeAttribute(a.name); el.setAttribute(a.name, a.value); }));

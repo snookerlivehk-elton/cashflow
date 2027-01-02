@@ -432,7 +432,7 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "var(--fund-name-col, calc(4em + 12px))" in PAGE_HTML
     assert "white-space: nowrap; overflow: visible; text-overflow: clip;" in PAGE_HTML
     assert "function fitFundNameColumn(table)" in PAGE_HTML
-    assert "fitFundNameColumn(box.querySelector('table.funds'))" in PAGE_HTML
+    assert "fitFundNameColumn(L.list.querySelector('table.funds'))" in PAGE_HTML
     assert "text-overflow: ellipsis" not in PAGE_HTML
     assert "table.funds .fund-odds { width: 4.55rem; }" in PAGE_HTML
     assert "function fmtFundOdds(n)" in PAGE_HTML

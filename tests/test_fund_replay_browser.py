@@ -128,12 +128,12 @@ function get(url) {{
   await send('Page.navigate', {{url: 'http://127.0.0.1:' + port + '/?page=history'}});
   await waitFor("typeof setSectionTab === 'function' ? 'ready' : ''", 20);
   await evalJs("setSectionTab('history', 'money')");
-  const histReady = await waitFor("(() => {{ const s = document.querySelector('#histMoneyListBoard [data-fund-replay]'); const t = document.querySelector('#histMoneyListBoard table.funds'); return s && t ? document.getElementById('histMoneyListMeta').textContent + '|' + t.innerText : ''; }})()", 40);
+  const histReady = await waitFor("(() => {{ const s = document.querySelector('#histMoneyListBoard [data-fund-replay]'); const t = document.querySelector('#histMoneyListBoard table.funds'); return s && t ? document.getElementById('histMoneyListMeta').textContent + '|' + t.textContent : ''; }})()", 40);
   await evalJs("(() => {{ document.querySelector('#histMoneyListBoard [data-fund-node=T-30]').click(); }})()");
-  const histEarly = await waitFor("(() => {{ const s = document.querySelector('#histMoneyListBoard [data-fund-replay]'); const t = document.querySelector('#histMoneyListBoard table.funds'); if (!s || !t || !s.querySelector('[data-fund-node=T-30].active')) return ''; const meta = document.getElementById('histMoneyListMeta').textContent; return meta.indexOf('回放') >= 0 ? meta + '|' + t.innerText : ''; }})()", 40);
+  const histEarly = await waitFor("(() => {{ const s = document.querySelector('#histMoneyListBoard [data-fund-replay]'); const t = document.querySelector('#histMoneyListBoard table.funds'); if (!s || !t || !s.querySelector('[data-fund-node=T-30].active')) return ''; const meta = document.getElementById('histMoneyListMeta').textContent; return meta.indexOf('回放') >= 0 ? meta + '|' + t.textContent : ''; }})()", 40);
   await send('Page.navigate', {{url: 'http://127.0.0.1:' + port + '/?scene=6'}});
   await evalJs("setSectionTab('live', 'money')");
-  const liveBefore = await waitFor("(() => {{ const t = document.querySelector('#moneyListBoard table.funds'); const live = document.querySelector('#moneyListBoard .fund-replay'); return t && live && live.textContent.indexOf('臨場即時更新') >= 0 ? document.getElementById('moneyListMeta').textContent + '|' + t.innerText : ''; }})()", 40);
+  const liveBefore = await waitFor("(() => {{ const t = document.querySelector('#moneyListBoard table.funds'); const live = document.querySelector('#moneyListBoard .fund-replay'); return t && live && live.textContent.indexOf('臨場即時更新') >= 0 ? document.getElementById('moneyListMeta').textContent + '|' + t.textContent : ''; }})()", 40);
   await evalJs("setSectionTab('live', 'interval')");
   const cumBase = await waitFor("(() => {{ const a = document.querySelector('#intervalCumBoard table'); return a && state.liveRankPoints && a.tBodies[0].rows.length === state.liveRankPoints.leaderboard.length && !document.querySelector('#liveSectionTabs [data-section=rank]') ? document.querySelector('#intervalCum h3').firstChild.textContent + document.getElementById('intervalCumTitle').textContent : ''; }})()", 40);
   await evalJs("document.querySelector('#intervalTopPanel [data-pool=WIN]').click()");
@@ -247,7 +247,7 @@ function get(url) {{
   }}
   await send('Page.navigate', {{url: 'http://127.0.0.1:' + port + '/?scene=6'}});
   await evalJs("setSectionTab('live', 'money')");
-  const liveAfter = await waitFor("(() => {{ const t = document.querySelector('#moneyListBoard table.funds'); const live = document.querySelector('#moneyListBoard .fund-replay'); return t && live && live.textContent.indexOf('臨場即時更新') >= 0 ? document.getElementById('moneyListMeta').textContent + '|' + t.innerText : ''; }})()", 40);
+  const liveAfter = await waitFor("(() => {{ const t = document.querySelector('#moneyListBoard table.funds'); const live = document.querySelector('#moneyListBoard .fund-replay'); return t && live && live.textContent.indexOf('臨場即時更新') >= 0 ? document.getElementById('moneyListMeta').textContent + '|' + t.textContent : ''; }})()", 40);
   console.log(JSON.stringify({{liveAfter}}));
   ws.close();
   child.kill();
