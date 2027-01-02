@@ -210,6 +210,9 @@ def test_http_endpoints(tmp_path):
         assert "參考用" in html
         assert "最近一段滾動時間窗" in html
         assert "封盤前最後一段時間窗" in html
+        assert "資金棒形圖" in html
+        assert "六項入圍率" in html
+        assert "時間軸可回看當時的資金棒形圖、區間資金和累計名次" in html
         assert "該區間" in html
         assert "晚窗起點到所選節點" in html
         assert "全彩池流入" in html

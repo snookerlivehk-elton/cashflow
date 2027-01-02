@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "ea0ae7b"
+LIVE_VERSION = "6a9b331"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,30 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-02",
+        "version": "6a9b331",
+        "pr": 103,
+        "title": "資金棒形圖移到區間資金指數頁並按分類顯示",
+        "summary": "每匹馬資金棒形圖由資金表移到區間資金指數頁。合併分頁顯示總資金，獨贏、位置、連贏、QP 分頁只顯示該分類金額。未封盤場次也可回看，歷史累計名次指數頁加入同樣的棒形圖和時間軸。計分不變。",
+        "features": [
+            "資金棒形圖移到區間資金指數頁",
+            "獨贏、位置、連贏、QP 各自的棒形圖",
+            "未封盤場次可回看",
+            "新增 /api/index-step",
+        ],
+    },
+    {
+        "date": "2027-01-02",
+        "version": "8c5cc4c",
+        "pr": 102,
+        "title": "資金表指數卡顯示 T-5 入圍率",
+        "summary": "資金表上方的指數卡顯示六項 T-5 入圍率，合計全部已結算賽日（含舊版計分），並註明場數和計分版本。累計資金參考沒有統計，留空。計分不變。",
+        "features": [
+            "指數卡顯示六項 T-5 入圍率",
+            "新增 /api/index-rates",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "ea0ae7b",

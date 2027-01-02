@@ -13,17 +13,24 @@ import time
 from bisect import bisect_right
 from typing import Any
 
+from .fund_bars import pack_bars
+from .fund_board import fund_timeline, snapshots_through
+from .index_cache import IndexCache, cached
 from .leaderboard import build_live_leaderboard
 from .models import OddsSnapshot
 from .pool_index import POOL_LABELS, build_pool_index
 from .rank_points import build_interval_rank_points
 from .ranking import window_seconds
+from .sampling import BASELINE_PENDING_ZH
+from .seal import resolve_seal
 
 CATEGORIES = ("", *POOL_LABELS)
 INTERVAL_KEYS = (
     "horse", "delta_investment_est", "share_of_delta_pool", "odds_t1", "odds_t2",
 )
 COMBINED_KEYS = INTERVAL_KEYS + ("delta_win", "delta_pla", "delta_combo", "shortened")
+# Frames asked for one at a time; kept apart so stepping cannot empty INDEX_CACHE.
+_STEP_CACHE = IndexCache(64)
 
 
 class _Table:
@@ -105,6 +112,7 @@ def build_index_frames(
     nodes: list[list[Any]] = []
     intervals = _Table()
     frames = []
+    bars = []
     for i, at in enumerate(times):
         began = time.monotonic()
         scope = scope_at(i)
@@ -114,6 +122,7 @@ def build_index_frames(
             len(nodes) - 1 if nodes else None,
             [intervals.add(iv) for iv in frame_intervals(scope)],
         ])
+        bars.append(pack_bars(scope))
         if duty < 1.0:
             time.sleep((time.monotonic() - began) * (1.0 / duty - 1.0))
     return {
@@ -126,4 +135,37 @@ def build_index_frames(
         "intervals": intervals.rows,
         "nodes": nodes,
         "frames": frames,
+        "bars": bars,
     }
+
+
+def build_index_step(snaps: list[OddsSnapshot], at: str | None = None) -> dict[str, Any]:
+    """One frame on demand, for an open race or before its frames are built.
+
+    Without ``at`` this is the latest bars and the timeline. With ``at`` it
+    adds the same boards ``/api/index-frames`` holds for that frame.
+    """
+    timeline = cached("fund_timeline", snaps, lambda: fund_timeline(snaps))
+    out: dict[str, Any] = {
+        "sealed": bool(snaps) and bool(resolve_seal(snaps).sealed),
+        "timeline": timeline,
+        "categories": list(CATEGORIES),
+        "interval_keys": list(COMBINED_KEYS),
+        "at": at or None,
+        "empty_reason": BASELINE_PENDING_ZH if snaps else "尚無快照",
+    }
+    if not at:
+        out["bars"] = _STEP_CACHE.get("bars", snaps, lambda: pack_bars(snaps))
+        return out
+    ordered = sorted(snaps, key=lambda s: s.fetched_at)
+    scope = snapshots_through(ordered, at)
+    out["bars"] = _STEP_CACHE.get("bars", scope, lambda: pack_bars(scope))
+    out["intervals"] = _STEP_CACHE.get("intervals", scope, lambda: frame_intervals(scope))
+    passed = [n for n in timeline["nodes"] if n.get("fetched_at") and n["fetched_at"] <= at]
+    out["node"] = None
+    if passed:
+        node = max(reversed(passed), key=lambda n: n["fetched_at"])
+        then = snapshots_through(ordered, node["fetched_at"])
+        out["node"] = [node["label"], node["fetched_at"],
+                       _STEP_CACHE.get("points", then, lambda: node_points(then))]
+    return out
