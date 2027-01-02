@@ -451,7 +451,18 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "/api/fund-board" in PAGE_HTML
     assert "1萬＝0.1分" in PAGE_HTML
     assert "fundSortHead('馬名', 'name', sort, 'horse-name')" in PAGE_HTML
-    assert "table.funds .horse-name { width: 12.5rem; min-width: 12.5rem;" in PAGE_HTML
+    assert "12.5rem" not in PAGE_HTML
+    assert "var(--fund-name-col, calc(4em + 12px))" in PAGE_HTML
+    assert "white-space: nowrap; overflow: visible; text-overflow: clip;" in PAGE_HTML
+    assert "function fitFundNameColumn(table)" in PAGE_HTML
+    assert "fitFundNameColumn(box.querySelector('table.funds'))" in PAGE_HTML
+    assert "text-overflow: ellipsis" not in PAGE_HTML
+    assert "table.funds .fund-odds { width: 4.55rem; }" in PAGE_HTML
+    assert "function fmtFundOdds(n)" in PAGE_HTML
+    assert "fmtFundOdds(odds)" in PAGE_HTML
+    assert "item.event_count + '次</span>'" in PAGE_HTML
+    assert "table.funds .score { width: 2.55rem; }" in PAGE_HTML
+    assert "table.funds .fund-horse { width: 4.15rem; }" in PAGE_HTML
     assert "<th>檔位</th>" not in PAGE_HTML
     assert "fundSortHead('熱錢', 'combined', sort)" in PAGE_HTML
     assert "<th>熱錢</th><th>獨贏</th><th>位置</th>" in PAGE_HTML
@@ -460,7 +471,10 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "熱錢＝已有分類估算投注額加總" in PAGE_HTML
     assert "綜合＝" not in PAGE_HTML
     assert "fund-summary-row" in PAGE_HTML
-    assert "綜合指數前 6" in PAGE_HTML
+    assert "fund-index-btn" in PAGE_HTML
+    assert "data-fund-index=\"overview\"" in PAGE_HTML
+    assert "各類指數前 6" in PAGE_HTML
+    assert "綜合指數" in PAGE_HTML
     assert "落飛指數" in PAGE_HTML
     assert "width: 2.55rem; height: 2.55rem" in PAGE_HTML
     assert "min-height: 3.35rem" in PAGE_HTML
@@ -470,8 +484,28 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "展示，非正式綜合指數" not in PAGE_HTML
     assert "fund-banner" not in PAGE_HTML
     assert "孖寶上" in PAGE_HTML and "孖寶下" in PAGE_HTML
-    assert "合計突發次數" in PAGE_HTML
-    assert "綜合指數前 6" in PAGE_HTML
+    assert "突發次數" in PAGE_HTML
+    assert "向上箭頭" not in PAGE_HTML
+    assert "累計分數上升" not in PAGE_HTML
+    assert "cell.rise" not in PAGE_HTML
+    assert '<span class="up">' not in PAGE_HTML
+    assert "綠色：異常" in PAGE_HTML
+    assert "棕色：非常異常" in PAGE_HTML
+    assert "升幅至少 20%" in PAGE_HTML
+    assert "升幅至少 30%" in PAGE_HTML
+    assert "升幅至少 80%" in PAGE_HTML
+    assert "上三角：落飛" in PAGE_HTML
+    assert "下三角：回飛" in PAGE_HTML
+    assert "「-」：持平" in PAGE_HTML
+    assert "深紅粗體數字：突發" in PAGE_HTML
+    assert "賠率3'" in PAGE_HTML
+    assert "熱錢3'" in PAGE_HTML
+    assert "橙色獨贏賠率：落飛" not in PAGE_HTML
+    assert "藍色位置賠率：位置追趕" not in PAGE_HTML
+    assert "馬號旁「突 N」：合計突發次數" not in PAGE_HTML
+    assert "fund-burst-n" in PAGE_HTML
+    assert "function fundMoveTag(move)" in PAGE_HTML
+    assert "按下總覽列出各類前 6" in PAGE_HTML
     assert "落飛指數" in PAGE_HTML
     assert "key: 'combined', dir: 'desc'" in PAGE_HTML
     assert "data-fund-sort" in PAGE_HTML

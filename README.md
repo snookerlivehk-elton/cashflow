@@ -52,7 +52,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
-Live board copy: **資金表（展示）** shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶; **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (獨贏側 + 位置, where 獨贏側 is WIN plus 孖寶, plus 連贏 and 位置Q when stored); **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
+Live board copy: **資金表（展示）** shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶; **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (獨贏側 + 位置, where 獨贏側 is WIN plus 孖寶, plus 連贏 and 位置Q when stored), with 累計名次指數 under the same page; **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
@@ -65,9 +65,12 @@ Live board copy: **資金表（展示）** shows each horse's estimated bets, an
 | `GET /api/results?scene=&date_id=` | Stored official finishing order for history boards (read only) |
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q half-share money (reference only; freezes at 封盤) |
-| `GET /api/fund-board?scene=&date_id=&at=` | Display-only funds table: one horse per row, category scores at 1萬＝0.1分. Includes stored horse name, draw, jockey and trainer when present. Combined score sums available category estimated amounts, then converts at 1萬＝0.1分. 孖寶 is not added yet. `at` reads that minute's stored snapshot cumulative amounts. Does not change official indices |
-| `GET /api/fund-horse?scene=&horse=&date_id=&at=` | One horse's category scores, raw amounts, odds, name, draw, jockey and trainer. `at` lists minute snapshots. Read only |
+| `GET /api/fund-board?scene=&date_id=&at=` | Display-only funds table: one horse per row, category scores at 1萬＝0.1分. Includes stored horse name, draw, jockey and trainer when present. Combined score sums available category estimated amounts, then converts at 1萬＝0.1分. 孖寶 is not added yet. `at` reads the stored snapshot cumulative amounts at that time. `timeline` lists steppable frames (snapshots whose odds or pools changed) and the T30, T15, T10, T5, T3, T2, T1 and 封盤 nodes. Does not change official indices |
+| `GET /api/fund-frames?scene=&date_id=` | Every timeline frame of a sealed race, precomputed in a low-priority background process and stored under `data/fund_frames/` (gzip). The page loads it once and steps locally. Returns `ready: false` until built, and the page keeps using `/api/fund-board`. Files are rebuilt when the code or the race's snapshots change. `FUND_FRAMES=0` turns it off |
+| `GET /api/fund-horse?scene=&horse=&date_id=&at=` | One horse's category scores, raw amounts, odds, name, draw, jockey and trainer. `at` lists minute snapshots plus that frame. Read only |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
+| `GET /api/pool-index?scene=&date_id=` | Display-only 區間資金 and 累計名次 for 獨贏, 位置, 連贏 and 位置Q separately, computed in one pass. Not part of 綜合指數. Read only. This and the existing index builders share a bounded in-memory cache (`index_cache.py`) |
+| `GET /api/index-frames?scene=&date_id=` | 區間資金 and 累計名次 (combined and per pool) for every timeline frame of a sealed race. Built with `/api/fund-frames` and kept in the same file under `data/fund_frames/` |
 | `GET /api/index-boards?scene=&date_id=` | 落飛 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |

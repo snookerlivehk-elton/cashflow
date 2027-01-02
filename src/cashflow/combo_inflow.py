@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from .attribution import interval_holding_deltas
 from .combo_store import ComboStore, default_combo_dir
 from .models import ComboMoney, OddsSnapshot
 
@@ -80,9 +81,11 @@ def combo_delta(t1: OddsSnapshot, t2: OddsSnapshot) -> tuple[dict[str, float], f
         after = b.money.get(pool)
         if not after:
             continue
-        delta_pool += b.pools[pool] - a.pools[pool]
-        for horse in before.keys() | after.keys():
-            out[horse] = out.get(horse, 0.0) + after.get(horse, 0.0) - before.get(horse, 0.0)
+        pool_delta = b.pools[pool] - a.pools[pool]
+        delta_pool += pool_delta
+        allocated = interval_holding_deltas(before, after, pool_delta)
+        for horse, amount in allocated.items():
+            out[horse] = out.get(horse, 0.0) + amount
     return out, delta_pool
 
 

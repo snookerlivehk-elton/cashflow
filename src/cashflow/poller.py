@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
@@ -116,6 +118,12 @@ class Poller:
         self.first_running_time: int | None = None
         self._rank_scenes: set[int] = set()
         self._rank_posts: dict[int, datetime] = {}
+        self._state_lock = threading.RLock()
+        self._needs_retry = False
+        # Failed scenes stay due, but retries still honor the snapshot floor.
+        self._retry_scenes: set[int] = set()
+        self._retry_after: dict[int, float] = {}
+        self._timely_retry_after = 0.0
 
     def _init_runtime(self, *, stagger: bool) -> None:
         now = self.clock()
@@ -147,6 +155,10 @@ class Poller:
         self.first_running_time = None
         self._rank_scenes = set()
         self._rank_posts = {}
+        self._needs_retry = False
+        self._retry_scenes = set()
+        self._retry_after = {}
+        self._timely_retry_after = 0.0
         self._init_runtime(stagger=True)
         self._apply_retention()
 
@@ -284,23 +296,27 @@ class Poller:
             except (TypeError, ValueError):
                 return
         scenes = rank.get("meeting_scenes") or []
-        if scene_num in scenes:
-            self._rank_scenes = set(scenes)
         stamp = rank.get("post_time")
-        if not stamp or stamp <= 0 or scene_num in self.schedule:
-            return
-        try:
-            post = datetime.fromtimestamp(stamp, tz=HKT)
-        except (OverflowError, OSError, ValueError):
-            return
-        if self.race_date and post.date().isoformat() != self.race_date:
-            return
-        first, last = self.first_running_time, self.last_running_time
-        if first and stamp < first - 3600:
-            return
-        if isinstance(last, int) and last > 0 and stamp > last + 3600:
-            return
-        self._rank_posts[scene_num] = post
+        post = None
+        if stamp and stamp > 0 and scene_num not in self.schedule:
+            try:
+                post = datetime.fromtimestamp(stamp, tz=HKT)
+            except (OverflowError, OSError, ValueError):
+                post = None
+            if post is not None:
+                if self.race_date and post.date().isoformat() != self.race_date:
+                    post = None
+                else:
+                    first, last = self.first_running_time, self.last_running_time
+                    if first and stamp < first - 3600:
+                        post = None
+                    elif isinstance(last, int) and last > 0 and stamp > last + 3600:
+                        post = None
+        with self._state_lock:
+            if scene_num in scenes:
+                self._rank_scenes = set(scenes)
+            if post is not None:
+                self._rank_posts[scene_num] = post
 
     def meeting_race_date(self) -> str | None:
         """This meeting's race date from timely or its post times."""
@@ -332,8 +348,37 @@ class Poller:
             return False
         return rt.polled or self._cadence_minutes(scene_num) is None
 
+    def _mark_retry(self, scene_num: int | None = None) -> None:
+        """A failed request should be retried on the snapshot floor, not cadence."""
+        now = self.clock()
+        floor = self._snapshot_floor_sec()
+        with self._state_lock:
+            self._needs_retry = True
+            if scene_num is None:
+                self._timely_retry_after = now + floor
+                return
+            self._retry_scenes.add(int(scene_num))
+            self._retry_after[int(scene_num)] = now + floor
+
+    def _clear_scene_retry(self, scene_num: int) -> None:
+        with self._state_lock:
+            self._retry_scenes.discard(int(scene_num))
+            self._retry_after.pop(int(scene_num), None)
+            if not self._retry_scenes and self._timely_retry_after <= self.clock():
+                self._needs_retry = False
+
+    def _scene_retry_ready(self, scene_num: int, *, now: float | None = None) -> bool:
+        stamp = self.clock() if now is None else now
+        ready_at = self._retry_after.get(int(scene_num), 0.0)
+        return stamp >= ready_at
+
     def next_sleep_seconds(self) -> float:
         """How long the outer loop should wait before the next poll_once."""
+        if self._needs_retry:
+            # Retry failed requests as soon as the existing 2 s floor allows.
+            # Successful scenes still wait their own cadence inside poll_once.
+            floor = self._snapshot_floor_sec()
+            return floor if floor > 0 else 0.0
         if not self.meeting_active:
             return float(self.config.off_meeting_sleep_sec)
 
@@ -373,12 +418,14 @@ class Poller:
         timely / rank / odds for one frame are not spaced by this floor.
         """
         floor = self._snapshot_floor_sec()
+        stamp = self.clock() if now is None else now
+        if scene_num in self._retry_scenes and not self._scene_retry_ready(scene_num, now=stamp):
+            return False
         if floor <= 0:
             return True
         rt = self.runtime[scene_num]
         if rt.last_poll_at <= 0:
             return True
-        stamp = self.clock() if now is None else now
         return (stamp - rt.last_poll_at) >= floor
 
     def _throttle(self) -> None:
@@ -423,9 +470,17 @@ class Poller:
 
     def poll_once(self) -> list[OddsSnapshot]:
         self._throttle()
-        timely_raw = self.client.fetch_timely()
+        try:
+            timely_raw = self.client.fetch_timely()
+        except Exception as exc:  # noqa: BLE001 — retry soon; do not invent snapshots
+            log.warning("timely fetch failed: %s", exc)
+            self.ops.record("timely_fail", str(exc), date_id=self.date_id)
+            self.ops.mark_poll(ok=False)
+            self._mark_retry()
+            return []
         timely = parse_timely(timely_raw)
         self._last_global_poll = self.clock()
+        self._timely_retry_after = 0.0
 
         running = timely.get("running_status")
         try:
@@ -539,6 +594,9 @@ class Poller:
                     continue
 
             due = (now - rt.last_poll_at) >= cad
+            retry_due = scene_num in self._retry_scenes and self._scene_retry_ready(
+                scene_num, now=now
+            )
             focus_hot = focus == scene_num and life in {
                 Lifecycle.LATE,
                 Lifecycle.NEAR,
@@ -549,7 +607,7 @@ class Poller:
             # inside the per-scene snapshot floor.
             if not self._scene_snapshot_ready(scene_num, now=now):
                 continue
-            if not (due or focus_hot):
+            if not (due or focus_hot or retry_due):
                 continue
 
             item = (scene_num, cad)
@@ -584,26 +642,55 @@ class Poller:
         # scene on its own interval. One sparse scene per cycle made 11 open
         # scenes update about every 56 min. Keep the one-sparse cap only while
         # a scene is on the denser late cadence (≤30 min), so late polls stay tight.
+        due_items = candidates_dense + candidates_sparse
         if self._dense_cadence_active():
             candidates = candidates_dense + candidates_sparse[:1]
         else:
-            candidates = candidates_dense + candidates_sparse
+            candidates = list(due_items)
+        seen = {n for n, _ in candidates}
+        for item in due_items:
+            if item[0] in self._retry_scenes and item[0] not in seen:
+                candidates.append(item)
+                seen.add(item[0])
 
-        for scene_num, _ in candidates:
+        focus_scene = focus if isinstance(focus, int) else None
+        focus_type_i = focus_type if isinstance(focus_type, int) else None
+        result_scene_i = result_scene if isinstance(result_scene, int) else None
+        # Until the meeting's race list is known, poll in candidate order so a
+        # rank payload can drop scenes that are not on this card.
+        if self.meeting_scenes() is None:
+            for scene_num, _ in candidates:
+                known = self.meeting_scenes()
+                if known is not None and scene_num not in known:
+                    continue
+                snap = self._poll_scene(
+                    scene_num,
+                    focus_scene=focus_scene,
+                    focus_type=focus_type_i,
+                    result_scene=result_scene_i,
+                )
+                if snap is not None:
+                    written.append(snap)
+        else:
+            to_poll: list[int] = []
             known = self.meeting_scenes()
-            if known is not None and scene_num not in known:
-                continue
-            snap = self._poll_scene(
-                scene_num,
-                focus_scene=focus if isinstance(focus, int) else None,
-                focus_type=focus_type if isinstance(focus_type, int) else None,
-                result_scene=result_scene if isinstance(result_scene, int) else None,
+            for scene_num, _ in candidates:
+                if known is not None and scene_num not in known:
+                    continue
+                to_poll.append(scene_num)
+            written.extend(
+                self._poll_scenes(
+                    to_poll,
+                    focus_scene=focus_scene,
+                    focus_type=focus_type_i,
+                    result_scene=result_scene_i,
+                )
             )
-            if snap is not None:
-                written.append(snap)
 
         self.polls_done += 1
-        self.ops.mark_poll(ok=True)
+        if not self._retry_scenes:
+            self._needs_retry = False
+        self.ops.mark_poll(ok=not self._needs_retry)
         return written
 
     def refresh_scene(self, scene_num: int) -> OddsSnapshot | None:
@@ -646,13 +733,14 @@ class Poller:
         self.focus_scene = focus if isinstance(focus, int) else None
         focus_type = timely.get("focus_type")
         result_scene = _scene_int(timely.get("result_scene"))
-        return self._poll_scene(
+        snap = self._poll_scene(
             scene_num,
             focus_scene=focus if isinstance(focus, int) else None,
             focus_type=focus_type if isinstance(focus_type, int) else None,
             result_scene=result_scene if isinstance(result_scene, int) else None,
             force_odds=True,
         )
+        return snap
 
     def _wall_now(self) -> datetime:
         wall = self.wall_clock()
@@ -718,6 +806,7 @@ class Poller:
                 scene_num=scene_num,
                 date_id=date_id,
             )
+            self._mark_retry(scene_num)
             return False
         usable = odds_are_usable(snap, date_id=date_id)
         log.info(
@@ -853,6 +942,45 @@ class Poller:
                 out.append(snap)
         return out
 
+    def _poll_scenes(
+        self,
+        scene_nums: list[int],
+        *,
+        focus_scene: int | None,
+        focus_type: int | None,
+        result_scene: int | None,
+    ) -> list[OddsSnapshot]:
+        """Poll due scenes together so one rank/odds timeout cannot stall the rest."""
+        if not scene_nums:
+            return []
+        kwargs = {
+            "focus_scene": focus_scene,
+            "focus_type": focus_type,
+            "result_scene": result_scene,
+        }
+        if len(scene_nums) == 1:
+            snap = self._poll_scene(scene_nums[0], **kwargs)
+            return [snap] if snap is not None else []
+
+        written: dict[int, OddsSnapshot] = {}
+        lock = threading.Lock()
+
+        def _one(scene_num: int) -> None:
+            try:
+                snap = self._poll_scene(scene_num, **kwargs)
+            except Exception as exc:  # noqa: BLE001 — one scene must not abort others
+                log.exception("scene poll failed scene=%s: %s", scene_num, exc)
+                self._mark_retry(scene_num)
+                return
+            if snap is not None:
+                with lock:
+                    written[scene_num] = snap
+
+        workers = min(len(scene_nums), 11)
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cashflow-scene") as pool:
+            list(pool.map(_one, scene_nums))
+        return [written[n] for n in scene_nums if n in written]
+
     def _poll_scene(
         self,
         scene_num: int,
@@ -880,7 +1008,10 @@ class Poller:
                 scene_num=scene_num,
                 date_id=self.date_id,
             )
-            rank = {"scene_status": None, "time_bar": {}}
+            # Do not treat a failed rank as SKIP, and do not advance last_poll_at.
+            # Other scenes keep sampling; this scene retries after the snapshot floor.
+            self._mark_retry(scene_num)
+            return None
 
         status = rank.get("scene_status")
         if status is not None and status >= 5:
@@ -906,7 +1037,6 @@ class Poller:
             )
         )
         rt.lifecycle = pre.value
-        rt.last_poll_at = self.clock()
 
         final_frame = (
             pre == Lifecycle.CLOSED
@@ -917,8 +1047,12 @@ class Poller:
             if pre == Lifecycle.SKIP and rt.ever_at_post and rt.last_pool_win is not None:
                 pre = Lifecycle.AT_POST
             if not should_poll_odds(pre) and pre != Lifecycle.SEALED:
+                rt.last_poll_at = self.clock()
+                self._clear_scene_retry(scene_num)
                 return None
             if pre == Lifecycle.CLOSED:
+                rt.last_poll_at = self.clock()
+                self._clear_scene_retry(scene_num)
                 return None
 
         try:
@@ -933,7 +1067,10 @@ class Poller:
                 scene_num=scene_num,
                 date_id=self.date_id,
             )
+            self._mark_retry(scene_num)
             return None
+        rt.last_poll_at = self.clock()
+        self._clear_scene_retry(scene_num)
 
         snap = parse_odds_response(
             odds_raw,
@@ -1041,17 +1178,14 @@ class Poller:
             log.warning("combo odds save failed scene=%s: %s", snap.scene_num, exc)
 
     def run_forever(self) -> None:
-        backoff = self.config.global_min_interval
         while True:
             try:
                 self.poll_once()
-                backoff = self.config.global_min_interval
             except Exception as exc:  # noqa: BLE001
                 log.exception("poll cycle failed: %s", exc)
                 self.ops.record("poll_cycle_fail", str(exc), date_id=self.date_id)
                 self.ops.mark_poll(ok=False)
-                self.sleep_fn(backoff)
-                backoff = min(backoff * 2, 60.0)
+                self._mark_retry()
             if self.config.max_polls is not None and self.polls_done >= self.config.max_polls:
                 log.info("reached max_polls=%s", self.config.max_polls)
                 return

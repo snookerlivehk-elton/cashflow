@@ -43,6 +43,7 @@ def test_results_payload_reads_stored_finish(tmp_path):
     race = {"finish": [{"place": 1, "horse": "7"}]}
     state.results.save(571, {"races": {"5": race}})
     assert state.results_payload(5, date_id=571)["finish"] == [{"horse": "7", "place_zh": "1"}]
+    assert state.results_payload(5, date_id=571)["places"] == {"7": 1}
     race["runners"] = [{"horse": "7", "place_zh": "1", "odds_win": 99.0}]
     state.results.save(571, {"races": {"5": race}})
     payload = state.results_payload(5, date_id=571)
