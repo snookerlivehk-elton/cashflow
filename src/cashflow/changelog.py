@@ -1064,6 +1064,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 100,
+        "version": "",
+        "status": "未上線",
+        "title": "收斂資金表指數卡片高度",
+        "summary": "減少資金表上方指數卡片的內距、間距和選擇按鈕佔位，適度縮小馬號圓圈，W、P、Q 標記完整顯示。只改樣式，指數計算不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",
