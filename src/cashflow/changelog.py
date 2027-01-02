@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "ea0ae7b"
+LIVE_VERSION = "8c5cc4c"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,17 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-02",
+        "version": "8c5cc4c",
+        "pr": 102,
+        "title": "資金表指數卡顯示 T-5 入圍率",
+        "summary": "資金表上方的指數卡顯示六項 T-5 入圍率，合計全部已結算賽日（含舊版計分），並註明場數和計分版本。累計資金參考沒有統計，留空。計分不變。",
+        "features": [
+            "指數卡顯示六項 T-5 入圍率",
+            "新增 /api/index-rates",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "ea0ae7b",
@@ -1129,13 +1140,6 @@ RELEASES: list[dict[str, Any]] = [
 
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
-    {
-        "pr": 102,
-        "version": "",
-        "status": "未上線",
-        "title": "資金表指數卡顯示 T-5 入圍率",
-        "summary": "資金表上方的指數卡顯示六項 T-5 入圍率，合計全部已結算賽日（含舊版計分），並註明場數和計分版本。累計資金參考沒有統計，留空。計分不變。",
-    },
     {
         "pr": 82,
         "version": "940ae4d",
