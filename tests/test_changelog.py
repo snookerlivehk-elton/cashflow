@@ -74,8 +74,8 @@ def test_changelog_lists_current_main_and_real_commits():
         assert "尚未部署到伺服器" not in item["summary"]
     assert MERGED_NOT_DEPLOYED == []
     assert payload["merged_not_deployed"] == []
-    assert "scoring_version 為 4" in SCORING_VERSION_NOTE
-    assert "572–575" in SCORING_VERSION_NOTE
+    assert "scoring_version 為 5" in SCORING_VERSION_NOTE
+    assert "572–576" in SCORING_VERSION_NOTE
     assert "重建" in SCORING_VERSION_NOTE
     assert "連贏和位置Q" in SCORING_VERSION_NOTE
     assert payload["scoring_note"] == SCORING_VERSION_NOTE
@@ -170,8 +170,8 @@ def test_versions_page_and_api(tmp_path):
         assert "2026-12-30 · 4c63276 · PR 54 · 已上線" in page
         assert "2026-12-30 · 22ff6b9 · PR 53 · 已上線" in page
         assert "2026-12-30 · c5df581 · PR 52 · 已上線" in page
-        assert "scoring_version 為 4" in page
-        assert "572–575" in page
+        assert "scoring_version 為 5" in page
+        assert "572–576" in page
         assert "市場熱門對照" in page
         assert "模擬投注" in page
         assert "落飛" in page

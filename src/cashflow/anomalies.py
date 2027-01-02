@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from .attribution import attribute_pla_delta, attribute_win_side_delta
+from .attribution import attribute_pla_delta, attribute_win_delta
 from .combo_inflow import combo_delta, combo_ready
 from .index_cache import interval_cached
 from .leaderboard import race_state_for
@@ -181,7 +181,7 @@ def _interval_rows(
     life = attribution_lifecycle(t2.lifecycle or t1.lifecycle)
     if not should_attribute(life):
         return None
-    win_d = attribute_win_side_delta(t1, t2, skip_unchanged=False)
+    win_d = attribute_win_delta(t1, t2, skip_unchanged=False)
     pla_d = attribute_pla_delta(t1, t2, skip_unchanged=False)
     if win_d is None and pla_d is None:
         return None

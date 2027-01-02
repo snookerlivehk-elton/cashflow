@@ -5,7 +5,7 @@ from cashflow.web import PAGE_HTML
 
 
 def test_money_list_bars_use_approved_blue_family():
-    assert SCORING_VERSION == 4
+    assert SCORING_VERSION == 5
     assert ".pool-chart-legend { display: flex; flex-wrap: wrap; gap: 0.55rem; font-size: 0.72rem; color: var(--text);" in PAGE_HTML
     assert ".pool-key { color: var(--text); }" in PAGE_HTML
     assert ".pool-bar.pool-win, .pool-key.pool-win::before { background: #e7f4ff; }" in PAGE_HTML
