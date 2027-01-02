@@ -1178,6 +1178,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 106,
+        "version": "",
+        "status": "未上線",
+        "title": "臨場頁新增 J18 - 智識算",
+        "summary": "選膽、選腳並輸入本金，按連贏和位置Q 賠率把本金分到各組合，令預計派彩盡量一致。按下計算時鎖定賠率，可重新計算。非賽馬日用最近一場有組合賠率的資料試算。只作模擬計算，計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

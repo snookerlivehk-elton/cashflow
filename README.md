@@ -55,6 +55,7 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | Route | Purpose |
 | --- | --- |
 | `GET /` | SPA: 臨場 / 歷史 / 運維 |
+| `GET /api/stake-calc?scene=&date_id=&pool=QIN\|QPL\|BOTH&banker=&legs=1,2&budget=&at=&include=` | J18 - 智識算. Latest 連贏 and 位置Q odds of a race; with `pool`, stakes that even out the payout. Falls back to the latest race with combination odds. Read only |
 | `GET /api/health` | Health check |
 | `GET /api/leaderboard?scene=&window=` | Live rank over a rolling time window (`window` is ignored) |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
