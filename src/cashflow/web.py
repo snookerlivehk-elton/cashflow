@@ -27,7 +27,7 @@ from .api import (
     wrap_ops,
     wrap_replay,
 )
-from .index_cache import cached_anomaly_boards, cached_index_boards, cached_rank_points
+from .index_cache import cached, cached_anomaly_boards, cached_index_boards, cached_rank_points
 from .pool_index import cached_pool_index
 from .client import J18Client
 from .checkpoint_stats import (
@@ -613,6 +613,53 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-now { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.3; font-variant-numeric: tabular-nums; }
   .fund-now strong { color: var(--text); font-size: 1.05rem; }
   .fund-now span, .fund-replay-note { font-size: 0.74rem; }
+  .fund-bars { max-width: 52rem; margin: 0 0 0.8rem; padding: 0.5rem 0.35rem; background: #141b23; border: 1px solid var(--line); border-radius: 8px; }
+  .fund-bars-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; padding: 0 0.2rem; font-size: 0.9rem; }
+  .fund-bars-head span { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+  .fund-bars-head button { margin: 0 0 0 auto; padding: 0.3rem 0.6rem; background: none; border: 1px solid #3a4858; border-radius: 6px; color: var(--text); font: inherit; font-size: 0.78rem; cursor: pointer; }
+  .fund-bars-plot { display: flex; gap: 2px; margin-top: 0.5rem; }
+  .fund-bar-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 0; margin: 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .fund-bar-track { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; width: 100%; height: 190px; margin-top: 1.1rem; border-bottom: 1px solid #3a4858; }
+  .fund-bar-total { font-size: 0.72rem; font-weight: 700; line-height: 1.1rem; white-space: nowrap; letter-spacing: -0.02em; }
+  .fund-bar { display: flex; flex-direction: column-reverse; width: 78%; max-width: 2.4rem; flex: 0 0 auto; height: 0; overflow: hidden; border-radius: 3px 3px 0 0; transition: height var(--bar-time, 380ms) cubic-bezier(0.22, 1, 0.36, 1) var(--bar-delay, 0ms); }
+  .fund-bar i { display: block; flex-basis: 0; flex-shrink: 1; min-height: 0; transition: flex-grow var(--bar-time, 380ms) cubic-bezier(0.22, 1, 0.36, 1) var(--bar-delay, 0ms), border-color 250ms; }
+  .fund-bars-plot.entering .fund-bar { --bar-time: 650ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(2) .fund-bar { --bar-delay: 30ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(3) .fund-bar { --bar-delay: 60ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(4) .fund-bar { --bar-delay: 90ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(5) .fund-bar { --bar-delay: 120ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(6) .fund-bar { --bar-delay: 150ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(7) .fund-bar { --bar-delay: 180ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(8) .fund-bar { --bar-delay: 210ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(9) .fund-bar { --bar-delay: 240ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(10) .fund-bar { --bar-delay: 270ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(11) .fund-bar { --bar-delay: 300ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(12) .fund-bar { --bar-delay: 330ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(13) .fund-bar { --bar-delay: 360ms; }
+  .fund-bars-plot.entering .fund-bar-col:nth-child(14) .fund-bar { --bar-delay: 390ms; }
+  .fund-bar.still, .fund-bar.still i { transition: none; }
+  @media (prefers-reduced-motion: reduce) { .fund-bar, .fund-bar i { transition: none; } }
+  .fund-bar-base { background: #4a90d9; }
+  .fund-bar-add { border: 2px solid #f0c14a; background: transparent; }
+  .fund-bar .fund-bar-add { min-height: 6px; flex-shrink: 0; border-radius: 3px 3px 0 0; }
+  .fund-bar .fund-bar-add.none { min-height: 0; border-width: 0; }
+  .fund-bar-add.anom { border-color: #3cc24c; background: rgba(60, 194, 76, 0.18); }
+  .fund-bar-add.severe { border-color: #e8893a; border-width: 3px; background: rgba(232, 137, 58, 0.25); }
+  .fund-bar-no { margin-top: 0.2rem; font-size: 0.85rem; font-weight: 700; color: #8fc1f5; }
+  .fund-bar-col em { font-style: normal; font-size: 0.68rem; color: var(--muted); white-space: nowrap; letter-spacing: -0.03em; }
+  .fund-bar-col em.up { color: #f0c14a; }
+  .fund-bar-name { font-size: 0.72rem; color: var(--muted); white-space: nowrap; max-width: 100%; overflow: hidden; }
+  .fund-bars-key { margin: 0.5rem 0.2rem 0; gap: 0.3rem 0.8rem; }
+  .fund-bars-note { margin: 0.25rem 0.2rem 0; font-size: 0.72rem; color: var(--muted); }
+  @media (max-width: 640px) {
+    .fund-bars { padding: 0.45rem 0.15rem; }
+    .fund-bars-plot { gap: 1px; }
+    .fund-bar-track { height: 170px; }
+    .fund-bar { width: 82%; }
+    .fund-bar-total { font-size: 0.64rem; }
+    .fund-bar-col em { font-size: 0.58rem; }
+    .fund-bar-name { display: none; }
+  }
   .fund-detail { margin-top: 0.85rem; }
   .fund-detail table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
   .fund-detail th, .fund-detail td { border-bottom: 1px solid var(--line); padding: 0.3rem 0.35rem; text-align: right; }
@@ -1719,6 +1766,13 @@ function renderSectionTabs(page) {
 }
 
 function redrawSectionCharts(page, tab) {
+  ['moneyListBoard', 'histMoneyListBoard'].forEach((id) => {
+    const box = $(id);
+    if (!box) return;
+    const chart = box.querySelector('.fund-bars');
+    if (!chart || !chart.offsetParent) delete fundBarsMotion[id];
+    else if (!fundBarsMotion[id]) animateFundBars(box, true);
+  });
   if (page === 'live' && tab === 'rankcurve') applyNodeReplay(false);
   if (page === 'live' && tab === 'curve') {
     drawCurve('curveCanvas', 'curveLegend', state.curve, state.replayIndex);
@@ -3235,8 +3289,9 @@ function patchFundNode(from, to) {
     return;
   }
   if (from.isEqualNode(to)) return;
+  const moving = from.classList.contains('fund-bar') || (from.parentElement && from.parentElement.classList.contains('fund-bar'));
   for (const attr of Array.from(from.attributes)) {
-    if (attr.name === 'style' && from.nodeName === 'TABLE') continue;
+    if (attr.name === 'style' && (from.nodeName === 'TABLE' || moving)) continue;
     if (!to.hasAttribute(attr.name)) from.removeAttribute(attr.name);
   }
   for (const attr of Array.from(to.attributes)) {
@@ -3390,6 +3445,98 @@ function fundCompactTable(rows, sort, combos) {
   });
   return html + '</tbody></table></div>';
 }
+function fundScoreText(score) {
+  const one = Math.round(Math.abs(score) * 10 + 1e-9) / 10;
+  return one < 10 ? one.toFixed(1) : String(Math.round(Math.abs(score)));
+}
+// Vertical stacked bars: solid 熱錢 at the comparison frame below, hollow gain since then on top.
+function fundBarsHtml(data, rows, hist) {
+  const closed = !!(state.fundBarsClosed && state.fundBarsClosed[hist ? 'hist' : 'live']);
+  const span = String(data.ref_rule_zh || '').indexOf('30 秒') >= 0 ? '近 30 秒' : '近 3 分鐘';
+  let html = '<div class="fund-bars" data-race="' + fundFramesKey(data) + '"><div class="fund-bars-head"><b>每匹馬總資金</b>'
+    + '<span>' + (data.ref_at ? shortTime(data.ref_at) + ' → ' + shortTime(data.as_of) : '尚無對照幀') + '</span>'
+    + '<button type="button" data-fund-bars-toggle aria-expanded="' + !closed + '">' + (closed ? '展開' : '收起') + '</button></div>';
+  if (closed) return html + '</div>';
+  const list = fundSortedRows(rows.filter((row) => row.combined), { key: 'horse', dir: 'asc' });
+  const max = Math.max(0, ...list.map((row) => row.combined.score));
+  html += '<div class="fund-bars-plot">';
+  list.forEach((row) => {
+    const now = Math.max(0, row.combined.score);
+    const ref = row.combined_ref ? Math.max(0, row.combined_ref.score) : null;
+    const diff = ref == null ? null : now - ref;
+    const added = diff != null && diff >= 0.05 ? diff : 0;
+    const mark = row.combined.mark === 'large' ? ' severe' : row.combined.mark === 'burst' ? ' anom' : '';
+    let change = '<em>—</em>';
+    if (added) change = '<em class="up">+' + fundScoreText(added) + '</em>';
+    else if (diff != null && diff <= -0.05) change = '<em class="down">-' + fundScoreText(diff) + '</em>';
+    else if (diff != null) change = '<em>0</em>';
+    const name = String(row.name || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const total = row.combined.score_text || '—';
+    html += '<button type="button" class="fund-bar-col" data-fund-horse="' + row.horse + '" title="' + row.horse + ' ' + name + '"'
+      + ' data-h="' + (max > 0 ? (now / max * 100).toFixed(2) : '0') + '" data-a="' + (added ? (added / now * 100).toFixed(2) : '0') + '">'
+      + '<span class="fund-bar-track"><span class="fund-bar-total">' + total + '</span>'
+      + '<span class="fund-bar"><i class="fund-bar-base"></i>'
+      + '<i class="fund-bar-add' + (added ? mark : ' none') + '"></i>'
+      + '</span></span><span class="fund-bar-no">' + row.horse + '</span>' + change
+      + '<span class="fund-bar-name">' + name + '</span></button>';
+  });
+  return html + '</div><div class="fund-legend fund-bars-key">'
+    + '<span><i class="fund-swatch fund-bar-base"></i>之前累計</span>'
+    + '<span><i class="fund-swatch fund-bar-add"></i>' + span + '新增</span>'
+    + '<span><i class="fund-swatch fund-bar-add anom"></i>異常</span>'
+    + '<span><i class="fund-swatch fund-bar-add severe"></i>非常異常</span></div>'
+    + '<div class="fund-bars-note">柱頂為總熱錢，馬號下為增減。小額新增至少畫一小段，減少時只畫實心。</div></div>';
+}
+// Heights live outside the markup so a redraw carries on from where each bar is now.
+const fundBarsMotion = {};
+function fundBarsCalm() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function fundBarsApply(col, h, a) {
+  const bar = col.querySelector('.fund-bar');
+  bar.style.height = h.toFixed(2) + '%';
+  bar.firstElementChild.style.flexGrow = Math.max(0, 100 - a).toFixed(2);
+  bar.lastElementChild.style.flexGrow = a.toFixed(2);
+}
+function animateFundBars(box, enter) {
+  const chart = box && box.querySelector('.fund-bars');
+  const plot = chart && chart.querySelector('.fund-bars-plot');
+  if (!plot) { delete fundBarsMotion[box.id]; return; }
+  if (!plot.offsetParent) { delete fundBarsMotion[box.id]; return; }
+  const prev = fundBarsMotion[box.id];
+  const race = chart.getAttribute('data-race');
+  const fresh = enter || !prev || prev.race !== race;
+  const calm = fundBarsCalm();
+  const mem = fundBarsMotion[box.id] = { race: race, bars: {} };
+  const moves = [];
+  Array.from(plot.children).forEach((col, i) => {
+    const horse = col.getAttribute('data-fund-horse');
+    const h = Number(col.getAttribute('data-h')), a = Number(col.getAttribute('data-a'));
+    const bar = col.querySelector('.fund-bar');
+    const old = fresh ? null : prev.bars[horse];
+    let from = old ? [old.h, old.a] : [0, a];
+    if (old && old.el === bar && old.el.isConnected) {
+      const track = bar.parentElement.clientHeight - 1;
+      const full = bar.getBoundingClientRect().height;
+      if (track > 0) from = [full / track * 100, full > 0 && old.a > 0 ? bar.lastElementChild.getBoundingClientRect().height / full * 100 : 0];
+    }
+    mem.bars[horse] = { h: h, a: a, el: bar };
+    if (calm) { fundBarsApply(col, h, a); return; }
+    if (Math.abs(from[0] - h) < 0.01 && Math.abs(from[1] - a) < 0.01) { fundBarsApply(col, h, a); return; }
+    moves.push([col, bar, from, h, a, i]);
+  });
+  moves.forEach(([col, bar, from]) => {
+    bar.classList.add('still');
+    fundBarsApply(col, from[0], from[1]);
+  });
+  if (!moves.length) return;
+  void plot.offsetHeight;
+  plot.classList.toggle('entering', !!fresh);
+  moves.forEach(([col, bar, , h, a]) => {
+    bar.classList.remove('still');
+    fundBarsApply(col, h, a);
+  });
+}
 function renderFundBoard(data, boardId, metaId, detailId, patch) {
   const box = $(boardId || 'moneyListBoard');
   const meta = $(metaId || 'moneyListMeta');
@@ -3419,12 +3566,13 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
       + '<p class="empty">' + ((data && data.empty_reason) || '尚無資金資料') + '</p>';
     if (keepNav) bindFundTimeline(box, data, hist);
     box.fundShape = '';
+    delete fundBarsMotion[box.id];
     return;
   }
   const combos = !!data.has_combos;
   const sort = fundSortState(hist);
   const sorted = fundSortedRows(rows, sort);
-  let html = fundTimelineHtml(data, hist);
+  let html = fundTimelineHtml(data, hist) + fundBarsHtml(data, rows, hist);
   html += '<div class="fund-pools">'
     + fundPoolText('獨贏', pools.WIN)
     + fundPoolText('位置', pools.PLA)
@@ -3487,8 +3635,16 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     fitFundNameColumn(box.querySelector('table.funds'));
   }
   box.fundShape = shape;
+  animateFundBars(box, false);
   box.fundArgs = [data, boardId, metaId, detailId];
   bindFundIndexControls(box, data, boardId, metaId, detailId, hist);
+  const barsToggle = box.querySelector('[data-fund-bars-toggle]');
+  if (barsToggle) barsToggle.onclick = () => {
+    const key = hist ? 'hist' : 'live';
+    if (!state.fundBarsClosed) state.fundBarsClosed = {};
+    state.fundBarsClosed[key] = !state.fundBarsClosed[key];
+    renderFundBoard(data, boardId, metaId, detailId);
+  };
   box.querySelectorAll('[data-fund-horse]').forEach((btn) => {
     btn.onclick = () => openFundHorse(btn.getAttribute('data-fund-horse'), data, detailId);
   });
@@ -7057,7 +7213,7 @@ def fund_board_payload(
 ) -> dict[str, Any]:
     """Display-only funds table. Does not write files or change official scores."""
     snaps, date_id = _scene_snaps(store, scene=scene, date_id=date_id)
-    payload = build_fund_board(snaps, at=at)
+    payload = cached("fund_board", snaps, lambda: build_fund_board(snaps, at=at), at)
     payload["scene_num"] = scene
     payload["date_id"] = date_id
     if at:

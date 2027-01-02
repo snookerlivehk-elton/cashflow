@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "9029eb1"
+LIVE_VERSION = "4dca866"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,17 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-02",
+        "version": "4dca866",
+        "pr": 92,
+        "title": "資金表新增每匹馬總資金棒形圖",
+        "summary": "資金表時間軸下方新增直向棒形圖。下方實心是之前累計的熱錢，上方空心是對照窗內（3 分鐘或 30 秒）新增的部分，跟隨時間軸平滑過渡。計分不變。",
+        "features": [
+            "每匹馬總資金直向棒形圖",
+            "跟隨時間軸平滑過渡",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "9029eb1",
