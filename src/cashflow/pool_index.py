@@ -1,6 +1,6 @@
 """Display-only 區間資金 and 累計名次 boards for each pool on its own.
 
-Same method as the combined boards: the latest changed adjacent pair for
+Same method as the combined boards: the rolling window for
 區間資金, and fixed time buckets scored 8 down to 1 for 累計名次. All four
 pools are computed in one pass. Nothing here feeds 綜合指數 or is stored.
 """
@@ -21,7 +21,12 @@ from .ranking import (
     ranking_sort_key,
     window_seconds,
 )
-from .sampling import BASELINE_PENDING_ZH, sample_grid
+from .sampling import (
+    BASELINE_PENDING_ZH,
+    rolling_start_index,
+    rolling_window_sec,
+    sample_grid,
+)
 from .seal import effective_lifecycle, sealed_view
 
 POOL_LABELS = {"WIN": "獨贏", "PLA": "位置", "QIN": "連贏", "QPL": "位置Q"}
@@ -33,7 +38,7 @@ HINT_ZH = (
     "只計這一個彩池，算法與合併指數相同，只作展示，不計入綜合指數。"
     "獨贏只計獨贏池，不含孖寶。連贏和位置Q 每個組合的估算金額由兩匹馬平分，"
     "999 賠率不計，缺少組合賠率的間隔略過。"
-    "該彩池和賠率都沒變的間隔不計；累計名次只計有正流入的時間格。"
+    "區間資金取到該彩池最近一次變動為止的滾動時間窗；累計名次只計有正流入的時間格。"
 )
 
 
@@ -86,24 +91,31 @@ def _odds(snap: OddsSnapshot, pool: str) -> dict[str, float]:
     return snap.pla if pool == "PLA" else snap.win
 
 
-def _interval(snaps: list[OddsSnapshot], end: int, pool: str) -> dict[str, Any]:
+def _has_pool(snap: OddsSnapshot, pool: str) -> bool:
+    return pool not in COMBO_POOLS or (snap.combo is not None and bool(snap.combo.money.get(pool)))
+
+
+def _interval(snaps: list[OddsSnapshot], end: int, pool: str, post_dt) -> dict[str, Any]:
     for i in range(end, 0, -1):
-        t1, t2 = snaps[i - 1], snaps[i]
-        if not pool_changed(t1, t2, pool):
+        t2 = snaps[i]
+        if not pool_changed(snaps[i - 1], t2, pool):
             continue
+        seconds = rolling_window_sec(t2, post_dt)
+        t1 = snaps[rolling_start_index(snaps, i, seconds, lambda s: _has_pool(s, pool))]
         field = _field(snaps, end)
         return interval_cached(
-            "pool_interval", t1, t2, lambda: _interval_board(t1, t2, pool, field), (pool, tuple(field))
+            "pool_interval", t1, t2, lambda: _interval_board(t1, t2, pool, field, seconds),
+            (pool, tuple(field), seconds),
         )
     return {"window": None, "delta_pool": 0.0, "empty_reason": NO_CHANGE_ZH, "leaderboard": []}
 
 
-def _interval_board(t1, t2, pool, field) -> dict[str, Any]:
+def _interval_board(t1, t2, pool, field, seconds) -> dict[str, Any]:
     flows, delta_pool = pool_flows(t1, t2, pool)
     duration = window_seconds(t1.fetched_at, t2.fetched_at, fallback=5.0)
     o1, o2 = _odds(t1, pool), _odds(t2, pool)
     return {
-        "window": {"t1": t1.fetched_at, "t2": t2.fetched_at, "kind": "adjacent"},
+        "window": {"t1": t1.fetched_at, "t2": t2.fetched_at, "kind": f"rolling_{seconds}s"},
         "delta_pool": round(delta_pool, 2),
         "empty_reason": None,
         "leaderboard": [
@@ -140,7 +152,7 @@ def _bucket_top(snaps, t1, t2, end) -> dict[str, list[str]]:
     return out
 
 
-def build_pool_index(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
+def build_pool_index(snapshots: list[OddsSnapshot], *, with_points: bool = True) -> dict[str, Any]:
     """區間資金 and 累計名次 of 獨贏, 位置, 連贏 and 位置Q in one pass."""
     snaps, seal = sealed_view(snapshots)
     life = effective_lifecycle(snaps, seal)
@@ -154,7 +166,7 @@ def build_pool_index(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
     totals: dict[str, dict[str, int]] = {p: {} for p in POOL_LABELS}
     late: dict[str, dict[str, int]] = {p: {} for p in POOL_LABELS}
     used = {p: 0 for p in POOL_LABELS}
-    for start, point in grid.intervals():
+    for start, point in grid.intervals() if with_points else ():
         t1, t2 = snaps[start], snaps[point.index]
         in_late = is_late_bucket(t2, cutoff)
         top = interval_cached(
@@ -186,7 +198,7 @@ def build_pool_index(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
             }
             continue
         rows: list[dict[str, Any]] = []
-        if grid.start is not None:
+        if grid.start is not None and with_points:
             for horse in field:
                 totals[pool].setdefault(horse, 0)
             ranked = sorted(
@@ -206,7 +218,7 @@ def build_pool_index(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
         pools[pool] = {
             "label": label,
             "available": True,
-            "interval": _interval(snaps, end, pool),
+            "interval": _interval(snaps, end, pool, grid.post_dt),
             "rank_points": {
                 "usable_intervals": used[pool],
                 "frozen": frozen,

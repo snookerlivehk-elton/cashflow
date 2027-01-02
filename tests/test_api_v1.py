@@ -656,6 +656,7 @@ def test_j18_docs_cover_anomaly_pull():
     assert "/api/v1/consensus" in text
     assert "/api/v1/picks" in text
     assert "排序保持上一轮" in text
+    assert "滚动时间窗" in text
     assert "count_board" in text
     assert "live_board" in text
     assert "突发流入指数" in text

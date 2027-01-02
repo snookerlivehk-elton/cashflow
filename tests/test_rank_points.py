@@ -257,9 +257,9 @@ def test_live_leaderboard_payload_stays_latest_interval(tmp_path):
     for snap in snaps:
         store.append(snap)
     live = leaderboard_payload(store, scene=5, min_delta_i=1, min_delta_p=1)
-    assert live["window"]["kind"] == "adjacent"
+    assert live["window"]["kind"] == "rolling_60s"
     assert live["window"]["t2"] == snaps[-2].fetched_at
-    assert live["delta_pool_win"] == 20_000
+    assert live["delta_pool_win"] == 100_000
     points = rank_points_payload(store, scene=5)
     assert points["usable_intervals"] == 2
     assert points["is_reference"] is True
@@ -378,7 +378,7 @@ def test_rank_points_http_and_ui_copy(tmp_path):
 
         conn.request("GET", "/api/leaderboard?scene=5")
         live = json.loads(conn.getresponse().read())
-        assert live["window"]["kind"] == "adjacent"
+        assert live["window"]["kind"] == "rolling_60s"
         assert "points" not in live["leaderboard"][0]
     finally:
         httpd.shutdown()

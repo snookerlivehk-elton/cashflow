@@ -208,8 +208,8 @@ def test_http_endpoints(tmp_path):
         assert 'id="cumBoard"' not in html
         assert 'id="cumCpBoard"' in html
         assert "參考用" in html
-        assert "最近一次有變動的相鄰幀" in html
-        assert "封盤前最後一個有變動的間隔" in html
+        assert "最近一段滾動時間窗" in html
+        assert "封盤前最後一段時間窗" in html
         assert "該區間" in html
         assert "晚窗起點到所選節點" in html
         assert "全彩池流入" in html
@@ -220,7 +220,7 @@ def test_http_endpoints(tmp_path):
         assert "資金陰陽燭" in html
         assert "點一筆會跳到該馬在資金表的位置" in html
         assert "不進入正式綜合指數" in html
-        assert "該間隔<strong>全彩池流入</strong>合計" in html
+        assert "該時間窗<strong>全彩池流入</strong>合計" in html
         assert "基準幀到現在，直至封盤" in html
         assert "突發次數" in html
         assert "最新一個固定時間格" in html
@@ -475,7 +475,7 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert 'id="statsSectionTabs"' in PAGE_HTML
     assert 'id="opsSectionTabs"' in PAGE_HTML
     assert 'id="versionsSectionTabs"' in PAGE_HTML
-    assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' }" in PAGE_HTML
+    assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'monitor', versions: 'current' }" in PAGE_HTML
     assert "defaultTab: 'overview'" in PAGE_HTML
     assert "{ id: 'overview', title: '總覽' }" in PAGE_HTML
     assert "{ id: 'money', title: '資金表（展示）' }" in PAGE_HTML

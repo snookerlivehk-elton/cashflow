@@ -539,7 +539,7 @@ def test_history_page_has_candle_tab():
 
 
 def test_official_scoring_constants_unchanged():
-    assert SCORING_VERSION == 5
+    assert SCORING_VERSION == 6
     assert WEIGHTS == {
         "interval": 30,
         "rank_points": 15,

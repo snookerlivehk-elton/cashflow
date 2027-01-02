@@ -1,4 +1,4 @@
-"""Live ranking follows each adjacent snapshot interval, not a 60s sum."""
+"""Live ranking covers a rolling window whose length follows the time to post."""
 
 from __future__ import annotations
 
@@ -31,11 +31,11 @@ def _snap(
     )
 
 
-def test_live_rank_uses_latest_adjacent_interval_not_sixty_second_sum():
+def test_live_rank_covers_the_rolling_window():
     snaps = [
-        _snap("2026-12-16T20:17:00+08:00", pool_win=1_000_000, pool_pla=400_000),
+        _snap("2026-12-16T19:50:00+08:00", pool_win=1_000_000, pool_pla=400_000),
         _snap(
-            "2026-12-16T20:17:20+08:00",
+            "2026-12-16T19:57:00+08:00",
             pool_win=1_080_000,
             pool_pla=430_000,
             win={"1": 2.8, "2": 6.1, "7": 4.6},
@@ -54,10 +54,10 @@ def test_live_rank_uses_latest_adjacent_interval_not_sixty_second_sum():
 
     board = build_live_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
     assert board is not None
-    assert board.window["kind"] == "adjacent"
+    assert board.window["kind"] == "rolling_1200s"
     assert board.window["t1"] == snaps[1].fetched_at
     assert board.window["t2"] == snaps[2].fetched_at
-    # Last interval pool delta is 20k+10k, not the 100k+40k two-step sum.
+    # The window starts at the latest frame at least 20 minutes back.
     assert board.delta_pool_win == 20_000
     assert board.delta_pool_pla == 10_000
     assert board.delta_pool == 30_000
@@ -66,13 +66,13 @@ def test_live_rank_uses_latest_adjacent_interval_not_sixty_second_sum():
 def test_leaderboard_payload_ignores_rolling_window_query(tmp_path):
     store = JsonlSnapshotStore(tmp_path / "s.jsonl")
     for snap in [
-        _snap("2026-12-16T20:17:00+08:00", pool_win=1_000_000, pool_pla=400_000),
-        _snap("2026-12-16T20:17:20+08:00", pool_win=1_080_000, pool_pla=430_000),
+        _snap("2026-12-16T19:50:00+08:00", pool_win=1_000_000, pool_pla=400_000),
+        _snap("2026-12-16T19:57:00+08:00", pool_win=1_080_000, pool_pla=430_000),
         _snap("2026-12-16T20:17:40+08:00", pool_win=1_100_000, pool_pla=440_000),
     ]:
         store.append(snap)
     payload = leaderboard_payload(store, scene=5, window=60, min_delta_i=1, min_delta_p=1)
-    assert payload["window"]["kind"] == "adjacent"
+    assert payload["window"]["kind"] == "rolling_1200s"
     assert payload["delta_pool_win"] == 20_000
     assert payload["leaderboard"]
     assert "cum_combined" not in payload["leaderboard"][0]
@@ -156,7 +156,7 @@ def test_sealed_live_board_keeps_last_interval_before_seal():
 
     board = build_live_leaderboard(snaps, min_abs_delta_i=1.0, min_delta_p=1.0)
     assert board is not None
-    assert board.window["kind"] == "adjacent"
+    assert board.window["kind"] == "rolling_1200s"
     assert board.window["t2"] == snaps[1].fetched_at
     assert board.delta_pool_win == 50_000
     assert board.delta_pool_pla == 20_000

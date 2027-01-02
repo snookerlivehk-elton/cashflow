@@ -5,6 +5,7 @@ Binds $PORT for Railway. Prefer JSONL store; optional live refresh + background 
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -80,11 +81,13 @@ from .return_store import (
 )
 from .lifecycle import ui_refresh_seconds
 from .ops import OpsEventLog, history_days_payload, ops_status_payload
-from .poller import Poller, PollerConfig
+from .fetch_monitor import MonitoredPoller, ReportCache, build_report
+from .poller import PollerConfig
 from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .combo_store import ComboStore, default_combo_dir
 from .form_store import default_form_dir
 from .fund_frames import FundFrames
+from .history_views import HistoryViews, ResponseCache, dir_stamp, file_stamp
 from .fund_board import finish_place, attach_fund_display, build_fund_board, build_fund_horse, minute_snapshots
 from .parse import parse_helper_title
 from .money_list import build_money_list
@@ -153,6 +156,16 @@ PAGE_HTML = """<!DOCTYPE html>
   .banner.sealed { border-color: var(--warn); color: var(--warn); }
   .banner.offday { border-color: var(--focus); color: var(--text); background: #152033; }
   .banner.info { color: var(--text); }
+  .data-delay { margin: 0 0 0.85rem; padding: 0.6rem 0.9rem; border: 1px solid var(--warn); border-radius: 6px; background: #2a2412; color: #f0c14a; font-size: 0.9rem; }
+  .mon-wrap { overflow-x: auto; }
+  .mon-table th, .mon-table td { white-space: nowrap; font-size: 0.82rem; }
+  .mon-row { cursor: pointer; }
+  .mon-row:hover td { background: #1f2a36; }
+  .mon-table .mon-detail td { white-space: normal; text-align: left; color: var(--muted); line-height: 1.7; background: #141b23; }
+  .mon-ok { color: #5fc48c; }
+  .mon-bad { color: #f08a7a; }
+  .mon-dim { color: var(--muted); }
+  .mon-note { font-size: 0.8rem; color: var(--muted); }
   .scene-nav {
     display: flex; flex-wrap: nowrap; gap: 0.4rem; margin-bottom: 0.65rem;
     overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0.1rem 0 0.35rem;
@@ -532,6 +545,7 @@ PAGE_HTML = """<!DOCTYPE html>
     color: #fff; font: inherit; font-weight: 800; font-size: 0.92rem;
   }
   .index-top6-tag { cursor: default; }
+  .index-node-note { color: #6b5a2a; font-size: 0.8rem; }
   .fund-index-btn .chev { font-size: 0.72rem; line-height: 1; }
   .fund-index-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; }
   .fund-index-note { color: var(--muted); font-size: 0.8rem; }
@@ -583,6 +597,29 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-burst-n {
     min-width: 1.35rem; color: #9b0f1a; font-size: 0.78rem; font-weight: 800; line-height: 1;
     white-space: nowrap;
+  }
+  .fund-summary:has(> .fund-index-bar) { gap: 0.25rem; margin-bottom: 0.5rem; }
+  .fund-index-bar .fund-index-btn {
+    min-height: 1.9rem; padding: 0.15rem 0.65rem; font-size: 0.85rem; line-height: 1.2;
+    touch-action: manipulation;
+  }
+  .fund-index-menu { gap: 0.25rem; padding: 0.3rem; }
+  .fund-index-menu button { min-height: 2.25rem; padding-top: 0.2rem; padding-bottom: 0.2rem; }
+  .fund-summary-row[data-fund-board] {
+    min-height: 0; gap: 0.3rem 0.7rem; padding: 0.35rem 0.6rem 0.25rem; border-radius: 8px;
+  }
+  .fund-summary-row[data-fund-board] .fund-index-label { line-height: 1.2; }
+  .fund-summary-row[data-fund-board] .fund-picks { gap: 0.35rem 0.45rem; }
+  .fund-summary-row[data-fund-board] .fund-pick {
+    width: 2.1rem; height: 2.1rem; min-width: 2.1rem; font-size: 0.98rem;
+  }
+  .fund-summary-row[data-fund-board] .fund-pick .mark {
+    top: -0.28rem; left: -0.32rem; min-width: 0.95rem; height: 0.95rem; padding: 0 0.08rem;
+  }
+  @media (max-width: 599px) {
+    .fund-summary-row[data-fund-board] { padding: 0.25rem 0.55rem; }
+    .fund-summary-row[data-fund-board] .fund-index-label { font-size: 0.82rem; }
+    .fund-summary-row[data-fund-board] .fund-pick { width: 2rem; height: 2rem; min-width: 2rem; font-size: 0.95rem; }
   }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
   table.funds thead .horse-name,
@@ -1078,7 +1115,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">最近一次有變動的間隔的全彩池流入排名。孖寶獨立，不計入；有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。節點回放封盤前從最新快照前 30 分鐘到封盤，封盤後從封盤前 30 分鐘到封盤</p>
+      <p class="sub">最近一段滾動時間窗內的全彩池流入排名。孖寶獨立，不計入；有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後停在封盤前最後一段時間窗。節點回放封盤前從最新快照前 30 分鐘到封盤，封盤後從封盤前 30 分鐘到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -1091,6 +1128,7 @@ PAGE_HTML = """<!DOCTYPE html>
 
   <section class="view" id="view-live">
     <div id="banner" class="banner"></div>
+    <div id="dataDelay" class="data-delay" role="status" hidden></div>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
     <div class="race-card" id="liveRaceCard" aria-label="本場資料"></div>
     <details class="header-pool" id="livePoolFold">
@@ -1121,7 +1159,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="intervalTopPanel" data-section-tab="interval" hidden>
       <h2>區間資金指數</h2>
-      <p class="hint help">顯示<strong>最近一次有變動的相鄰幀</strong>每一匹有可用賠率的馬的全彩池流入（獨贏＋位置，有組合賠率時加連贏和位置Q）、ΔWIN、ΔPLA，包括零與負流入。缺少組合賠率時合計仍是獨贏＋位置。孖寶獨立，不計入。時間窗是最近一次彩池或賠率有變動的相鄰兩張快照；新快照若池子和賠率都沒變，排序保持上一輪。<strong>封盤</strong>後只留封盤前最後一個有變動的間隔，不加總。已封盤場次可用時間軸回看當時的區間資金和累計名次。排名規則：按該間隔<strong>全彩池流入</strong>合計由大到小，名次 1 在最上。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。頁上可改看合併、獨贏、位置、連贏或 QP；各彩池只計該池，只作展示，不計入綜合指數。獨贏只計獨贏池，不含孖寶。</p>
+      <p class="hint help">顯示<strong>最近一段滾動時間窗</strong>內每一匹有可用賠率的馬的全彩池流入（獨贏＋位置，有組合賠率時加連贏和位置Q）、ΔWIN、ΔPLA，包括零與負流入。缺少組合賠率時合計仍是獨贏＋位置。孖寶獨立，不計入。時間窗以最新一幀為終點，每次更新都重算：T-120 前 20 分鐘，T-120 至 T-30 10 分鐘，T-30 至 T-5 1 分鐘，T-5 起 30 秒。新快照若池子和賠率都沒變，排序保持上一輪。<strong>封盤</strong>後停在封盤前最後一段時間窗。已封盤場次可用時間軸回看當時的區間資金和累計名次。排名規則：按該時間窗<strong>全彩池流入</strong>合計由大到小，名次 1 在最上。流入是時間窗兩端相減；彩池增加而某馬差額為負時，該馬計 0，正差額按比例分配彩池增量。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。頁上可改看合併、獨贏、位置、連贏或 QP；各彩池只計該池，只作展示，不計入綜合指數。獨贏只計獨贏池，不含孖寶。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
       <div class="interval-cum" id="intervalCum">
@@ -1409,7 +1447,12 @@ PAGE_HTML = """<!DOCTYPE html>
     <p class="hint">輪詢失誤、間隔缺口與錯誤事件（供協調／代理覆盤，非消費端資訊）</p>
     <div class="ops-grid" id="opsCards"></div>
     <nav class="section-tabs" id="opsSectionTabs" aria-label="運維分頁"></nav>
-    <section class="panel" id="opsGapsPanel" data-section-tab="gaps">
+    <section class="panel" id="opsMonitorPanel" data-section-tab="monitor">
+      <h2>數據更新監察</h2>
+      <div class="bar"><label>賽日 <select id="fetchMonDay"></select></label></div>
+      <div id="fetchMonitor"><p class="empty">載入中…</p></div>
+    </section>
+    <section class="panel" id="opsGapsPanel" data-section-tab="gaps" hidden>
       <h2>臨場間隔缺口</h2>
       <div id="opsGaps"><p class="empty">載入中…</p></div>
     </section>
@@ -1423,7 +1466,7 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="bar">
         <label>視窗
           <select id="window">
-            <option value="0" selected>相鄰幀</option>
+            <option value="0" selected>滾動窗</option>
           </select>
         </label>
         <label>自動刷新
@@ -1530,7 +1573,7 @@ const state = {
   statsTimer: null,
   liveDateId: null,
   raceDates: {},
-  sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'gaps', versions: 'current' },
+  sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'monitor', versions: 'current' },
   sectionMoreOpen: {},
   liveBoard: null,
   liveRankPoints: null,
@@ -1590,9 +1633,10 @@ const SECTION_PAGES = {
   },
   ops: {
     nav: 'opsSectionTabs',
-    defaultTab: 'gaps',
-    primary: ['gaps', 'events'],
+    defaultTab: 'monitor',
+    primary: ['monitor', 'gaps'],
     tabs: [
+      { id: 'monitor', title: '更新監察' },
       { id: 'gaps', title: '臨場間隔缺口' },
       { id: 'events', title: '最近事件' },
       { id: 'overrides', title: '進階覆寫' },
@@ -1829,6 +1873,7 @@ function applySectionTabs(page) {
   }
   renderSectionTabs(page);
   redrawSectionCharts(page, active);
+  if (page === 'history' && active === 'candles' && histCandlesDue) loadDueHistCandles();
 }
 
 function setSectionTab(page, tabId) {
@@ -1958,7 +2003,7 @@ function syncOverrideControls() {
 function paintLiveTune() {
   const el = $('liveTune');
   if (!el) return;
-  const winLabel = '相鄰幀';
+  const winLabel = '滾動窗';
   const mode = state.refreshMode;
   const armed = effectiveIntervalSec();
   let refreshLabel = 'Off';
@@ -2005,6 +2050,7 @@ async function boot() {
   paintLiveTune();
   bindSectionTabs();
   bindPoolIndex();
+  setInterval(checkDataDelay, 10000);
   $('pageNav').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-page]');
     if (btn) setPage(btn.getAttribute('data-page'));
@@ -2571,6 +2617,7 @@ function liveLoadCurrent(seq, scene) {
 }
 
 function clearLiveSceneView() {
+  if ($('dataDelay')) $('dataDelay').hidden = true;
   resetPoolIndex('live');
   state.fundReplayAt = null;
   $('board').innerHTML = '<p class="empty">載入中…</p>';
@@ -3217,7 +3264,7 @@ function fundTimelineHtml(data, hist) {
   html += '</div><div class="fund-replay-note">'
     + (live && !at ? '臨場即時更新 · ' : '')
     + (tl.anchor === 'scheduled' ? '封盤前節點按表定開跑時間 · ' : '')
-    + (hist === 'index' ? '顯示截至該時刻的區間資金和累計名次' : '顯示該時刻的累計投注額和分數') + '</div></div>';
+    + (hist === 'index' ? '區間資金逐幀更新，累計排名只在節點更新' : '顯示該時刻的累計投注額和分數') + '</div></div>';
   return html;
 }
 const FUND_FRAME_CELLS = ['combined_ref', 'combined', 'win', 'pla', 'qin', 'qpl'];
@@ -3248,14 +3295,25 @@ async function preloadFundFrames(data, hist) {
   st.loading = false;
   if (key) await fetchFundFrames(st, st.token, data);
 }
-async function fetchFundFrames(st, sig, data) {
+function requestFundFrames(dateId, scene) {
+  return fetch('/api/fund-frames?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId))
+    .then((res) => res.ok ? res.json() : null).catch(() => null);
+}
+function earlyFundFrames(dateId, scene) {
+  const st = fundFramesState.hist;
+  const key = dateId + ':' + scene;
+  if (st.key === key && (st.doc || st.loading)) return;
+  st.early = { key: key, p: requestFundFrames(dateId, scene) };
+}
+function fetchFundFrames(st, sig, data) {
+  st.wait = loadFundFrames(st, sig, data);
+  return st.wait;
+}
+async function loadFundFrames(st, sig, data) {
   st.loading = true;
-  let doc = null;
-  try {
-    const res = await fetch('/api/fund-frames?scene=' + encodeURIComponent(data.scene_num)
-      + '&date_id=' + encodeURIComponent(data.date_id));
-    if (res.ok) doc = await res.json();
-  } catch (e) { doc = null; }
+  const early = st.early && st.early.key === fundFramesKey(data) ? st.early.p : null;
+  st.early = null;
+  const doc = await (early || requestFundFrames(data.date_id, data.scene_num));
   if (st.token !== sig) return;
   st.loading = false;
   if (doc && doc.ready) {
@@ -3365,7 +3423,19 @@ function bindFundTimeline(box, data, hist) {
     if (hist === 'index') { indexFrames.at = at; showIndexFrame(idx); return; }
     if (hist) state.histFundReplayAt = at; else state.fundReplayAt = at;
     if (nav.busy) { nav.again = true; repaint(); return; }
-    const doc = fundFramesFor(data, hist);
+    let doc = fundFramesFor(data, hist);
+    const pre = fundFramesState[hist ? 'hist' : 'live'];
+    if (!doc && pre.loading && pre.wait && pre.key === fundFramesKey(data)) {
+      // Frames are on their way: wait for them before asking the server per frame.
+      nav.busy = true;
+      repaint();
+      await pre.wait;
+      nav.busy = false;
+      nav.again = false;
+      const target = fundReplayTarget(hist);
+      idx = fundTimelineIndex(frames, target);
+      doc = fundFramesFor(data, hist);
+    }
     if (doc) {
       const frame = unpackFundFrame(doc, idx);
       if (hist) {
@@ -3764,8 +3834,8 @@ async function loadHistMoneyList(seq, dateId, scene) {
     let q = '?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId);
     if (replayAt) q += '&at=' + encodeURIComponent(replayAt);
     const [moneyRes, boardRes] = await Promise.all([
-      fetch('/api/money-list?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId)),
-      fetch('/api/fund-board' + q),
+      histFetch('/api/money-list?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId)),
+      histFetch('/api/fund-board' + q),
     ]);
     const money = await moneyRes.json();
     const data = await boardRes.json();
@@ -4328,6 +4398,13 @@ function resetIndexFrames() {
   fundTimelineState('index').node = null;
   paintIndexTimeline();
 }
+function indexNodeNote() {
+  const f = indexFrames;
+  if (f.at) return f.view ? f.view.nodeNote : '';
+  const nodes = f.doc && f.doc.raw.nodes;
+  const last = nodes && nodes[nodes.length - 1];
+  return last ? last[0] + ' 節點（' + shortTime(last[1]) + '）' : '';
+}
 function indexReplayFrame() {
   return indexFrames.at ? indexFrames.view : null;
 }
@@ -4354,6 +4431,7 @@ async function fetchIndexFrames(token, scene, dateId) {
     f.doc = { timeline: doc.timeline, sealed: true, raw: doc };
     f.pending = false;
     paintIndexTimeline();
+    renderIntervalCum();
     return;
   }
   f.pending = !!(doc && doc.pending) && ++f.tries <= 20;
@@ -4375,11 +4453,13 @@ function paintIndexTimeline() {
 }
 function unpackIndexFrame(doc, idx) {
   const frame = doc.frames[idx];
-  const odds = doc.odds[frame[0]];
+  const node = frame[0] == null ? null : doc.nodes[frame[0]];
+  const first = doc.nodes.length ? doc.nodes[0][0] : 'T30';
   const out = {};
+  out.nodeNote = node ? node[0] + ' 節點（' + shortTime(node[1]) + '）' : '';
   doc.categories.forEach((cat, c) => {
-    const iv = doc.intervals[frame[1][c][0]];
-    const rp = doc.points[frame[1][c][1]];
+    const iv = doc.intervals[frame[1][c]];
+    const rp = node ? node[2][c] : [0, false, '累計排名由 ' + first + ' 節點開始顯示', []];
     out[cat] = {
       interval: {
         window: iv[0] ? { t1: iv[0], t2: iv[1] } : null, delta_pool: iv[2], empty_reason: iv[3],
@@ -4392,7 +4472,7 @@ function unpackIndexFrame(doc, idx) {
       },
       rank_points: {
         usable_intervals: rp[0], frozen: rp[1], empty_reason: rp[2],
-        leaderboard: rp[3].map((r, i) => ({ rank: i + 1, horse: r[0], points: r[1], late_points: r[2], odds_win: odds[r[0]] })),
+        leaderboard: rp[3].map((r, i) => ({ rank: i + 1, horse: r[0], points: r[1], late_points: r[2], odds_win: r[3] })),
       },
     };
   });
@@ -4437,7 +4517,13 @@ function paintIndexTop6(id) {
   const box = $(id);
   if (!box) return;
   const rows = indexPlaces.rows[id];
-  if (!rows) { box.innerHTML = ''; return; }
+  const frame = indexReplayFrame();
+  const part = frame && frame[poolIndexState.live.pool];
+  if (!rows) {
+    box.innerHTML = part && !frame.nodeNote
+      ? '<div class="fund-summary-row"><span class="index-node-note">' + part.rank_points.empty_reason + '</span></div>' : '';
+    return;
+  }
   const places = indexPlaces.places;
   const has = Object.keys(places).length > 0;
   const label = intervalPoolLabel(poolIndexState.live.pool);
@@ -4445,9 +4531,16 @@ function paintIndexTop6(id) {
     .map((r) => fundPickHtml({ horse: r.horse, finish_place: places[String(r.horse)] }, has, false)).join('')
     || '<span class="fund-pick">—</span>';
   box.innerHTML = '<div class="fund-summary-row"><span class="fund-index-btn index-top6-tag">' + label
-    + '排名指數</span><span class="fund-picks">' + picks + '</span></div>';
+    + '排名指數</span><span class="fund-picks">' + picks + '</span>'
+    + (indexNodeNote() ? '<span class="index-node-note">' + indexNodeNote() + '</span>' : '') + '</div>';
 }
 function renderIntervalCum() {
+  paintIntervalCum();
+  const meta = $('intervalCumMeta');
+  const note = indexNodeNote();
+  if (meta && note && meta.textContent) meta.textContent = note + ' · ' + meta.textContent;
+}
+function paintIntervalCum() {
   setIndexTop6('intervalCumTop6', null);
   const box = $('intervalCumBoard');
   if (!box) return;
@@ -4456,8 +4549,7 @@ function renderIntervalCum() {
   $('intervalCumTitle').textContent = '（' + label + '）';
   $('intervalCumMeta').textContent = '';
   const frame = indexReplayFrame();
-  if (frame && !st.pool) { renderRankPoints('intervalCumBoard', 'intervalCumMeta', frame[''].rank_points); return; }
-  if (!st.pool) {
+  if (!frame && !st.pool) {
     if (state.liveRankPoints) renderRankPoints('intervalCumBoard', 'intervalCumMeta', state.liveRankPoints);
     else box.innerHTML = st.baseError ? '<p class="err">累計名次指數載入失敗</p>' : '<p class="empty">載入中…</p>';
     return;
@@ -4470,7 +4562,8 @@ function renderIntervalCum() {
     return;
   }
   renderRankPoints('intervalCumBoard', 'intervalCumMeta', part);
-  $('intervalCumMeta').textContent = $('intervalCumMeta').textContent.replace('參考', '展示');
+  const meta = $('intervalCumMeta');
+  if (st.pool) meta.textContent = meta.textContent.replace('參考', '展示');
 }
 function renderPoolIndex(scope) {
   const st = poolIndexState[scope];
@@ -4514,7 +4607,7 @@ function renderPoolIndex(scope) {
       meta.textContent = pool.label + ' · ' + meta.textContent.replace('參考', '展示');
       return;
     }
-    meta.textContent = pool.label + ' · 相鄰幀 ' + shortTime(part.window.t1) + ' → ' + shortTime(part.window.t2)
+    meta.textContent = pool.label + ' · 滾動窗 ' + shortTime(part.window.t1) + ' → ' + shortTime(part.window.t2)
       + ' · 金額單位：萬 · 區間ΔP ' + moneyWan(part.delta_pool);
     let html = '<table><thead><tr><th>#</th><th>馬</th><th>' + pool.label + '流入</th><th>佔 ΔP</th><th>$/s</th><th>'
       + (combo ? '獨贏賠率' : '賠率') + '</th></tr></thead><tbody>';
@@ -4756,7 +4849,7 @@ async function loadConsensus(seq, scene) {
 async function loadHistConsensus(dateId, scene, seq) {
   if (!$('histConsensusBoard')) return;
   try {
-    const res = await fetch(
+    const res = await histFetch(
       '/api/consensus?scene=' + encodeURIComponent(scene)
       + '&date_id=' + encodeURIComponent(dateId)
     );
@@ -5052,7 +5145,7 @@ function frameByLabel(board, label) {
 }
 
 function renderLiveIntervalBoard() {
-  /* Live board is painted from the adjacent-frame leaderboard, not checkpoint nodes. */
+  /* Live board is painted from the rolling-window leaderboard, not checkpoint nodes. */
 }
 
 function rankingHorses(frame) {
@@ -5924,7 +6017,7 @@ function paintIntervalBoard(data, replay) {
   const win = data.window || {};
   if (metaBox) {
     if (win.t1 && win.t2) {
-      metaBox.textContent = '相鄰幀 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2)
+      metaBox.textContent = '滾動窗 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2)
         + ' · 金額單位：萬 · 區間ΔP ' + moneyWan(data.delta_pool);
     } else {
       metaBox.textContent = '';
@@ -6154,6 +6247,34 @@ async function loadHistory() {
   }
 }
 
+// History requests of the race being opened, started together and read once.
+const HIST_EARLY = ['money-list', 'fund-board', 'curves', 'checkpoints', 'rank-points', 'index-boards', 'anomalies', 'consensus'];
+var histEarly = {};
+var histCandlesDue = null;
+function startHistEarly(dateId, scene) {
+  histEarly = {};
+  const q = '?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId);
+  HIST_EARLY.forEach((name) => {
+    const url = '/api/' + name + q;
+    const p = fetch(url);
+    p.catch(() => {});
+    histEarly[url] = p;
+  });
+}
+function histFetch(url) {
+  const p = histEarly[url];
+  if (!p) return fetch(url);
+  delete histEarly[url];
+  return p;
+}
+function loadDueHistCandles() {
+  const due = histCandlesDue;
+  if (!due || state.sectionTab.history !== 'candles') return;
+  histCandlesDue = null;
+  if (!histLoadCurrent(due[0], due[1], due[2])) return;
+  if ($('histCandleMeta')) $('histCandleMeta').textContent = '載入中…';
+  loadHistCandles(due[0], due[1], due[2]);
+}
 async function loadHistScene() {
   const dateId = state.histDateId;
   const scene = state.histScene;
@@ -6162,14 +6283,16 @@ async function loadHistScene() {
   syncSceneNavActive('histSceneNav', scene);
   clearHistSceneView();
   paintHistMeta();
+  startHistEarly(dateId, scene);
+  earlyFundFrames(dateId, scene);
+  histCandlesDue = [seq, dateId, scene];
+  loadDueHistCandles();
   await loadHistFinish(dateId, scene, seq);
   if (!histLoadCurrent(seq, dateId, scene)) return;
   await loadHistMoneyList(seq, dateId, scene);
   if (!histLoadCurrent(seq, dateId, scene)) return;
-  await loadHistCandles(seq, dateId, scene);
-  if (!histLoadCurrent(seq, dateId, scene)) return;
   try {
-    const cres = await fetch(
+    const cres = await histFetch(
       '/api/curves?scene=' + encodeURIComponent(scene)
       + '&date_id=' + encodeURIComponent(dateId)
     );
@@ -6187,7 +6310,7 @@ async function loadHistScene() {
     paintHistMeta();
   }
   try {
-    const res = await fetch(
+    const res = await histFetch(
       '/api/checkpoints?scene=' + encodeURIComponent(scene)
       + '&date_id=' + encodeURIComponent(dateId)
     );
@@ -6222,7 +6345,7 @@ async function loadHistScene() {
     renderHistIntervalRail(null, null);
   }
   try {
-    const pres = await fetch(
+    const pres = await histFetch(
       '/api/rank-points?scene=' + encodeURIComponent(scene)
       + '&date_id=' + encodeURIComponent(dateId)
     );
@@ -6236,7 +6359,7 @@ async function loadHistScene() {
     if ($('histRankPointsMeta')) $('histRankPointsMeta').textContent = '';
   }
   try {
-    const ires = await fetch(
+    const ires = await histFetch(
       '/api/index-boards?scene=' + encodeURIComponent(scene)
       + '&date_id=' + encodeURIComponent(dateId)
     );
@@ -6251,7 +6374,7 @@ async function loadHistScene() {
     if ($('histIndexGapBoard')) $('histIndexGapBoard').innerHTML = '<p class="empty">尚無位置追趕指數</p>';
   }
   try {
-    const ares = await fetch(
+    const ares = await histFetch(
       '/api/anomalies?scene=' + encodeURIComponent(scene)
       + '&date_id=' + encodeURIComponent(dateId)
     );
@@ -6270,8 +6393,113 @@ async function loadHistScene() {
   }
 }
 
+const fetchMon = { day: '', timer: 0, open: new Set() };
+function monEsc(v) {
+  return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function monDur(sec) {
+  if (sec == null) return '—';
+  if (sec < 60) return (Math.round(sec * 10) / 10) + ' 秒';
+  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  return m + ' 分' + (s ? ' ' + s + ' 秒' : '');
+}
+function monRate(r) {
+  if (r == null) return '—';
+  return '<span class="' + (r < 0.95 ? 'mon-bad' : 'mon-ok') + '">' + (r * 100).toFixed(1) + '%</span>';
+}
+function monReasons(map) {
+  return Object.entries(map || {}).map(([k, v]) => monEsc(k) + ' ' + v).join('、');
+}
+function monFinal(f) {
+  if (!f) return '<span class="mon-dim">未封盤</span>';
+  const tag = (ok, label) => '<span class="' + (ok == null ? 'mon-dim' : ok ? 'mon-ok' : 'mon-bad') + '">'
+    + label + (ok == null ? ' —' : ok ? ' ✓' : ' ✗') + '</span>';
+  return tag(f.payouts_ok, '派彩') + ' ' + tag(f.win_ok, '獨贏') + ' ' + tag(f.combo_ok, '連贏/Q');
+}
+async function loadFetchMonitor() {
+  clearTimeout(fetchMon.timer);
+  const box = $('fetchMonitor');
+  if (!box) return;
+  try {
+    const res = await fetch('/api/fetch-monitor' + (fetchMon.day ? '?date_id=' + encodeURIComponent(fetchMon.day) : ''));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    const pick = $('fetchMonDay');
+    const opts = (data.days || []).map((d) => '<option value="' + d.date_id + '">' + monEsc((d.race_date || '') + ' · ' + d.date_id) + '</option>').join('');
+    if (pick.dataset.opts !== opts) { pick.innerHTML = opts; pick.dataset.opts = opts; }
+    if (data.date_id != null) pick.value = String(data.date_id);
+    pick.onchange = () => { fetchMon.day = pick.value; fetchMon.open.clear(); loadFetchMonitor(); };
+    renderFetchMonitor(box, data);
+  } catch (e) {
+    box.innerHTML = '<p class="err">監察資料載入失敗：' + monEsc(e.message || e) + '</p>';
+  }
+  if (state.page === 'ops') fetchMon.timer = setTimeout(() => { if (state.page === 'ops') loadFetchMonitor(); }, 15000);
+}
+function renderFetchMonitor(box, data) {
+  const scenes = data.scenes || [];
+  if (!scenes.length) { box.innerHTML = '<p class="empty">這個賽日尚無抓取紀錄</p>'; return; }
+  const t = data.total || {};
+  const gaps = scenes.reduce((a, s) => a + s.gaps.length, 0);
+  const gapSec = scenes.reduce((a, s) => a + s.gap_sec, 0);
+  const done = scenes.filter((s) => s.final);
+  const full = done.filter((s) => s.final.payouts_ok && s.final.win_ok !== false && s.final.combo_ok !== false).length;
+  const cards = [
+    ['狀態', data.live ? '進行中' : '已結束'],
+    ['抓取成功率', monRate(t.success_rate)],
+    ['失敗／重試救回', data.has_log ? t.failed + '／' + t.recovered : '—'],
+    ['空檔', gaps + ' 段 · ' + monDur(gapSec)],
+    ['最終資料收齊', done.length ? full + '／' + done.length + ' 場' : '—'],
+  ];
+  let html = '<div class="ops-grid">' + cards.map(([k, v]) => '<div class="ops-card"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>').join('') + '</div>';
+  if (!data.has_log) html += '<p class="mon-note">這個賽日沒有抓取紀錄，以下空檔和間隔由已存快照推算。</p>';
+  else {
+    const tm = data.timely || {};
+    html += '<p class="mon-note">共 ' + t.fetches + ' 次抓取，中位耗時 ' + (t.median_ms == null ? '—' : t.median_ms + ' 毫秒')
+      + '。timely 成功率 ' + monRate(tm.success_rate) + (t.failed ? '。失敗原因：' + monReasons(t.reasons) : '') + '</p>';
+  }
+  html += '<div class="mon-wrap"><table class="mon-table"><thead><tr><th>場</th><th>最後成功</th><th>成功率</th><th>失敗</th><th>空檔</th><th>臨場間隔</th><th>實際變動</th><th>最終資料</th></tr></thead><tbody>';
+  scenes.forEach((s) => {
+    const ph = s.phases.find((p) => p.key === 'final' && p.fetch_sec != null) || s.phases.slice().reverse().find((p) => p.fetch_sec != null) || {};
+    const live = s.gaps.some((g) => !g.to);
+    html += '<tr class="mon-row" data-mon="' + s.scene_num + '" tabindex="0"><td>' + s.scene_num + '</td><td>' + shortTime(s.last_ok) + '</td><td>' + monRate(s.success_rate)
+      + '</td><td>' + (data.has_log ? s.failed : '—') + '</td><td class="' + (s.gaps.length ? 'mon-bad' : '') + '">'
+      + (s.gaps.length ? s.gaps.length + ' 段 · ' + monDur(s.gap_sec) + (live ? '（持續中）' : '') : '0')
+      + '</td><td>' + monDur(ph.fetch_sec) + '</td><td>' + monDur(ph.change_sec) + '</td><td>' + monFinal(s.final) + '</td></tr>';
+    html += '<tr class="mon-detail" data-mon-detail="' + s.scene_num + '"' + (fetchMon.open.has(s.scene_num) ? '' : ' hidden') + '><td colspan="8">'
+      + '<div>' + s.phases.map((p) => p.label + '：抓取 ' + monDur(p.fetch_sec) + '／變動 ' + monDur(p.change_sec)).join('　') + '</div>'
+      + (s.failed ? '<div>失敗：' + monReasons(s.reasons) + '</div>' : '')
+      + (s.final && s.final.combo_mismatch.length ? '<div class="mon-bad">' + monEsc(s.final.combo_mismatch.join('；')) + '</div>' : '')
+      + '<div>' + (s.gaps.length ? s.gaps.map((g) => shortTime(g.from) + '–' + (g.to ? shortTime(g.to) : '現在') + '（' + monDur(g.sec) + '）').join('、') : '沒有空檔') + '</div></td></tr>';
+  });
+  box.innerHTML = html + '</tbody></table></div><p class="mon-note">點一列看明細。空檔指超過正常間隔 3 倍且至少 30 秒沒有新資料。間隔為中位數，列表顯示最接近開跑的階段。</p>';
+  box.querySelectorAll('.mon-row').forEach((row) => {
+    row.onclick = () => {
+      const n = Number(row.getAttribute('data-mon'));
+      if (fetchMon.open.has(n)) fetchMon.open.delete(n); else fetchMon.open.add(n);
+      row.nextElementSibling.hidden = !fetchMon.open.has(n);
+    };
+    row.onkeydown = (ev) => { if (ev.key === 'Enter') row.onclick(); };
+  });
+}
+async function checkDataDelay() {
+  const el = $('dataDelay');
+  if (!el || state.page !== 'live' || state.scene == null) return;
+  const scene = state.scene;
+  let text = '';
+  try {
+    const res = await fetch('/api/data-delay?scene=' + encodeURIComponent(scene));
+    const d = await res.json();
+    if (Number(scene) !== Number(state.scene)) return;
+    if (res.ok && d.delayed) text = '資料延遲：第 ' + scene + ' 場已 ' + monDur(d.age_sec) + '沒有更新（最後 ' + shortTime(d.last_at) + '），系統會繼續嘗試。';
+  } catch (e) {
+    if (state.pollerRunning) text = '暫時連不上伺服器，畫面可能不是最新資料。';
+  }
+  el.textContent = text;
+  el.hidden = !text;
+}
 async function loadOps() {
   syncOverrideControls();
+  loadFetchMonitor();
   try {
     const data = await (await fetch('/api/ops')).json();
     const sum = data.summary || {};
@@ -6282,7 +6510,7 @@ async function loadOps() {
       ['賽日', raceDayLabel(data.date_id)],
       ['會議', data.off_day ? '休市' : (data.meeting_active ? '進行中' : '休市')],
       ['Poller', data.poller_running ? 'on' : 'off'],
-      ['瀏覽器視窗', '相鄰幀'],
+      ['瀏覽器視窗', '滾動窗'],
       ['瀏覽器刷新', state.refreshMode === 'auto'
         ? ('自動 ' + (state.armedSec != null ? state.armedSec + 's' : '—'))
         : state.refreshMode],
@@ -7069,7 +7297,7 @@ def leaderboard_payload(
     running_status: int | None = None,
     date_id: int | None = None,
 ) -> dict[str, Any]:
-    del window  # Live ranking is always the latest adjacent interval.
+    del window  # Live ranking always uses the rolling window for the time to post.
     snaps = store.load_scene(scene, date_id=date_id)
     if date_id is None and snaps and snaps[-1].date_id is not None:
         latest_date = snaps[-1].date_id
@@ -7207,6 +7435,25 @@ def money_list_payload(
     payload["scene_num"] = scene
     payload["date_id"] = date_id
     return payload
+
+
+HISTORY_VIEWS = frozenset({
+    "money-list", "fund-board", "rank-points", "index-boards", "anomalies",
+    "pool-index", "checkpoints", "consensus", "curves",
+})
+
+
+def money_list_last_scene(state: "AppState", date_id: int | None) -> int | None:
+    poller_count = None
+    if (
+        date_id is not None
+        and state.poller.date_id is not None
+        and int(date_id) == int(state.poller.date_id)
+    ):
+        poller_count = state.poller.scene_count
+    return meeting_last_scene(
+        state.store, date_id, scene_count=poller_count, known_scenes=state.scenes,
+    )
 
 
 def _scene_snaps(
@@ -7872,7 +8119,8 @@ class AppState:
         self.api_key = (api_key.strip() if api_key else None) or None
         self.ops = OpsEventLog()
         self.client = J18Client(base_url=base_url)
-        self.poller = Poller(
+        self.monitor_cache = ReportCache()
+        self.poller = MonitoredPoller(
             self.client,
             self.store,
             PollerConfig(
@@ -7881,6 +8129,7 @@ class AppState:
                 global_min_interval=min_interval,
                 curve_dir=str(self.curves.directory),
                 retention_race_days=retention_race_days,
+                detach_slow_scenes=True,
             ),
             ops=self.ops,
         )
@@ -7890,6 +8139,8 @@ class AppState:
         self.finalize_thread: threading.Thread | None = None
         self._finalized_days: set[int] = set()
         self.fund_frames: FundFrames | None = None
+        self.responses = ResponseCache()
+        self._last_scenes: dict[int, tuple[Any, int | None]] = {}
         self._finalize_started = False
         self.last_retention: dict[str, Any] = self.run_retention()
         persist_sealed_display(
@@ -8005,6 +8256,27 @@ class AppState:
         payload["archived_days"] = archived
         payload["archived_date_ids"] = [day["date_id"] for day in archived]
         return payload
+
+    def fetch_monitor_payload(self, date_id: int | None = None) -> dict[str, Any]:
+        log_ = self.poller.fetch_log
+        days = sorted(set(self.store.date_ids()) | set(log_.days()), reverse=True)
+        listing = [{"date_id": d, "race_date": self.race_date_for(d)} for d in days]
+        if date_id is None:
+            date_id = days[0] if days else None
+        if date_id is None:
+            return {"days": [], "date_id": None, "scenes": []}
+        live = bool(self.poller_running and self.poller.meeting_active and self.poller.date_id == date_id)
+        report = self.monitor_cache.get(
+            (date_id, live),
+            lambda: build_report(self.store, self.poller.combos, self.results, log_, date_id, live=live),
+        )
+        return {**report, "days": listing}
+
+    def data_delay_payload(self, scene: int) -> dict[str, Any]:
+        if not self.poller_running or self.poller.date_id is None:
+            return {"scene_num": scene, "delayed": False}
+        snaps = self.store.load_scene(scene, date_id=self.poller.date_id)
+        return self.poller.delay_status(scene, snaps[-1] if snaps else None)
 
     def ops_payload(self, *, date_id: int | None = None) -> dict[str, Any]:
         payload = ops_status_payload(
@@ -8277,9 +8549,7 @@ class AppState:
                         date_id=self.poller.date_id,
                     )
                     self.ops.mark_poll(ok=False)
-                    self.poller._mark_retry()
                 # Honor minutes-to-post / off-meeting sleep from poller.
-                # After a failed request this is the snapshot floor, not cadence.
                 self._stop.wait(self.poller.next_sleep_seconds())
             self.poller_running = False
             log.info("background poller stopped")
@@ -8336,7 +8606,73 @@ class AppState:
             return True, live_meeting_date_id(self)
 
         self.fund_frames = FundFrames(self.store, live_meeting=live_meeting)
+        self.attach_history_views()
         self.fund_frames.start()
+
+        def warm() -> None:
+            try:
+                self.history_body()
+                self.returns_body(
+                    pool="WIN", date_id=None, date_from=None, date_to=None,
+                    checkpoint=None, current_only=False, exclude_incomplete=False,
+                )
+            except Exception:  # noqa: BLE001
+                log.exception("history warm-up failed")
+
+        threading.Thread(target=warm, name="cashflow-history-warm", daemon=True).start()
+
+    def attach_history_views(self) -> None:
+        if self.fund_frames is not None and self.fund_frames.views is None:
+            self.fund_frames.views = HistoryViews(
+                self.fund_frames, self, self._last_scene_of
+            )
+
+    def _last_scene_of(self, date_id: int) -> int | None:
+        stamp = (file_stamp(self.store.path), self.poller.date_id, self.poller.scene_count)
+        hit = self._last_scenes.get(date_id)
+        if hit is None or hit[0] != stamp:
+            hit = self._last_scenes[date_id] = (stamp, money_list_last_scene(self, date_id))
+        return hit[1]
+
+    def _data_stamp(self, *dirs: Path) -> tuple[Any, ...]:
+        from .retention import default_archive_dir
+
+        archive = default_archive_dir(self.store.path)
+        archived = tuple(sorted(p.name for p in archive.iterdir())) if archive.is_dir() else ()
+        return (
+            file_stamp(self.store.path), archived, self.poller.date_id,
+            self.poller.meeting_race_date() if self.poller.date_id is not None else None,
+            *(dir_stamp(d) for d in dirs),
+        )
+
+    def history_body(self) -> bytes:
+        stamp = self._data_stamp(
+            self.curves.directory, self.checkpoints.directory, self.results.directory,
+            self.returns.directory, self.checkpoint_returns.directory,
+            default_form_dir(str(self.store.path)),
+        )
+        return self.responses.get("history", stamp, self.history_payload)
+
+    def returns_body(self, **query: Any) -> bytes:
+        def build() -> dict[str, Any]:
+            payload = evaluate_hypothetical_returns(
+                self.store, self.results, self.returns, fetch=False, force_fetch=False,
+                checkpoint_returns=self.checkpoint_returns, checkpoints=self.checkpoints, **query,
+            )
+            ids = {
+                row.get("date_id")
+                for key in ("meetings", "unsettled", "incomplete")
+                for row in payload.get(key) or []
+                if row.get("date_id") is not None
+            }
+            payload["race_dates"] = {str(did): self.race_date_for(did) for did in sorted(ids)}
+            return payload
+
+        stamp = self._data_stamp(
+            self.results.directory, self.returns.directory,
+            self.checkpoint_returns.directory, self.checkpoints.directory,
+        )
+        return self.responses.get(("returns", tuple(sorted(query.items()))), stamp, build)
 
     def stop_poller(self) -> None:
         self._stop.set()
@@ -8359,7 +8695,46 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
 
         def _json(self, code: int, payload: dict[str, Any]) -> None:
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            if code == 200 and len(raw) > 4096 and self._gzip_ok() and not self.path.startswith("/api/v1/"):
+                self._send_gzip(gzip.compress(raw, 5))
+                return
             self._send(code, raw, "application/json; charset=utf-8")
+
+        def _gzip_ok(self) -> bool:
+            return "gzip" in (self.headers.get("Accept-Encoding") or "")
+
+        def _send_gzip(self, body: bytes) -> None:
+            if not self._gzip_ok():
+                self._send(200, gzip.decompress(body), "application/json; charset=utf-8")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _history_view(self, path: str, qs: dict[str, list[str]]) -> bool:
+            """Answer a history request from its precomputed snapshot."""
+            views = getattr(state.fund_frames, "views", None)
+            name = path[5:]
+            if views is None or name not in HISTORY_VIEWS or not qs.get("date_id") or qs.get("at"):
+                return False
+            try:
+                scene = int((qs.get("scene") or [state.default_scene])[0])
+                date_id = self._optional_date_id(qs)
+            except (TypeError, ValueError):
+                return False
+            try:
+                body = views.get(name, scene, date_id)
+            except Exception:  # noqa: BLE001
+                log.exception("history view lookup failed")
+                return False
+            if body is None:
+                return False
+            self._send_gzip(body)
+            return True
 
         def _v1_authorized(self, qs: dict[str, list[str]]) -> bool:
             """Gate /api/v1/* when AppState.api_key is set. UI /api/* stays open."""
@@ -8737,6 +9112,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     return
                 self._json(200, _leaderboard_for(state, scene=scene, window=window))
                 return
+            if self._history_view(path, qs):
+                return
             if path == "/api/curves":
                 try:
                     scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -8762,15 +9139,15 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 except (TypeError, ValueError):
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
-                self._json(
-                    200,
-                    candles_payload(
-                        state.candles,
-                        scene=scene,
-                        date_id=request_date_id(state, date_id),
-                        store=state.store,
-                    ),
+                resolved = request_date_id(state, date_id)
+                build = lambda: candles_payload(  # noqa: E731
+                    state.candles, scene=scene, date_id=resolved, store=state.store,
                 )
+                stamp = file_stamp(state.candles._path(scene, resolved)) if resolved is not None else None
+                if stamp is not None and state.store.has_date(int(resolved)):
+                    self._send_gzip(state.responses.get(("candles", resolved, scene), stamp, build))
+                else:
+                    self._json(200, build())
                 return
             if path == "/api/checkpoints":
                 try:
@@ -8826,23 +9203,11 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(400, {"error": "invalid scene/date_id"})
                     return
                 resolved_date = request_date_id(state, date_id)
-                poller_count = None
-                if (
-                    resolved_date is not None
-                    and state.poller.date_id is not None
-                    and int(resolved_date) == int(state.poller.date_id)
-                ):
-                    poller_count = state.poller.scene_count
                 self._json(200, money_list_payload(
                     state.store,
                     scene=scene,
                     date_id=resolved_date,
-                    last_scene=meeting_last_scene(
-                        state.store,
-                        resolved_date,
-                        scene_count=poller_count,
-                        known_scenes=state.scenes,
-                    ),
+                    last_scene=money_list_last_scene(state, resolved_date),
                 ))
                 return
             if path == "/api/fund-board":
@@ -8878,18 +9243,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 if body is None:
                     self._json(200, {"ready": False, "pending": state.fund_frames is not None})
                     return
-                if "gzip" not in (self.headers.get("Accept-Encoding") or ""):
-                    import gzip
-
-                    self._send(200, gzip.decompress(body), "application/json; charset=utf-8")
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Encoding", "gzip")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
+                self._send_gzip(body)
                 return
             if path == "/api/fund-horse":
                 try:
@@ -8965,7 +9319,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._json(200, scenes_status_payload(state))
                 return
             if path == "/api/history":
-                self._json(200, state.history_payload())
+                self._send_gzip(state.history_body())
                 return
             if path == "/api/hypothetical-returns":
                 pool = (qs.get("pool") or ["WIN"])[0]
@@ -8983,34 +9337,12 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 if checkpoint and normalize_checkpoint_label(checkpoint) is None:
                     self._json(400, {"error": "invalid checkpoint"})
                     return
-                returns_payload = evaluate_hypothetical_returns(
-                    state.store,
-                    state.results,
-                    state.returns,
-                    pool=pool,
-                    date_id=date_id,
-                    date_from=date_from,
-                    date_to=date_to,
-                    fetch=False,
-                    force_fetch=False,
-                    checkpoint=checkpoint,
-                    checkpoint_returns=state.checkpoint_returns,
-                    checkpoints=state.checkpoints,
-                    current_only=str((qs.get("current_only") or ["0"])[0]).strip().lower()
-                    in {"1", "true", "yes", "on"},
-                    exclude_incomplete=str((qs.get("exclude_incomplete") or ["0"])[0]).strip().lower()
-                    in {"1", "true", "yes", "on"},
-                )
-                ids = {
-                    row.get("date_id")
-                    for key in ("meetings", "unsettled", "incomplete")
-                    for row in returns_payload.get(key) or []
-                    if row.get("date_id") is not None
-                }
-                returns_payload["race_dates"] = {
-                    str(did): state.race_date_for(did) for did in sorted(ids)
-                }
-                self._json(200, returns_payload)
+                flag = lambda name: str((qs.get(name) or ["0"])[0]).strip().lower() in {"1", "true", "yes", "on"}  # noqa: E731
+                self._send_gzip(state.returns_body(
+                    pool=pool, date_id=date_id, date_from=date_from, date_to=date_to,
+                    checkpoint=checkpoint, current_only=flag("current_only"),
+                    exclude_incomplete=flag("exclude_incomplete"),
+                ))
                 return
             if path == "/api/stats":
                 try:
@@ -9032,6 +9364,22 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     self._json(400, {"error": "invalid date_id"})
                     return
                 self._json(200, state.ops_payload(date_id=date_id))
+                return
+            if path in {"/api/fetch-monitor", "/api/data-delay"}:
+                try:
+                    date_id = self._optional_date_id(qs)
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                try:
+                    body = (state.fetch_monitor_payload(date_id) if path == "/api/fetch-monitor"
+                            else state.data_delay_payload(scene))
+                except Exception:  # noqa: BLE001
+                    log.exception("fetch monitor failed")
+                    self._json(500, {"error": "monitor unavailable"})
+                    return
+                self._json(200, body)
                 return
             if path == "/api/changelog":
                 self._json(200, changelog_payload())
