@@ -64,15 +64,30 @@ def test_race_choice(tmp_path):
     assert not race_odds(JsonlSnapshotStore(tmp_path / "s.jsonl"), live_date=None, live=False)[0]["available"]
     store = _store(tmp_path)
     live, _ = race_odds(store, live_date=571, live=True, scene=5)
-    assert live["available"] and not live["fallback"] and len(live["horses"]) == 3
+    assert live["available"] and not live["trial"] and len(live["horses"]) == 3
     off, _ = race_odds(store, live_date=572, live=False, scene=1)
-    assert (off["date_id"], off["scene_num"], off["fallback"]) == (571, 5, True)
+    assert (off["date_id"], off["scene_num"], off["trial"]) == (571, 5, True)
     combos = ComboStore(default_combo_dir(store.path))
     first = combos.load_scene(571, 5)[0]
     locked, _ = race_odds(store, live_date=571, live=True, date_id=571, scene=5, at=first["fetched_at"])
     assert locked["fetched_at"] == first["fetched_at"]
     combos.compress_days([571])
     assert race_odds(store, live_date=None, live=False)[0]["fetched_at"] == live["fetched_at"]
+
+
+def test_new_meeting_never_serves_old_odds(tmp_path):
+    store = _store(tmp_path)
+    for day in (572, None):
+        for ask in ({"scene": 5}, {"date_id": 571, "scene": 5}):
+            body, row = race_odds(store, live_date=day, live=True, **ask)
+            assert row is None and not body["available"] and body["stale"] == ("date_id" in ask)
+    combos = ComboStore(default_combo_dir(store.path))
+    combos.append({"fetched_at": "2027-01-04T12:00:00+08:00", "date_id": 572, "scene_num": 2, "qin": {"1_2": 5.0}})
+    body, _ = race_odds(store, live_date=572, live=True, scene=5)
+    assert not body["available"] and body["scenes"] == [2]
+    assert race_odds(store, live_date=572, live=True, date_id=571, scene=5)[0]["stale"]
+    assert race_odds(store, live_date=572, live=True, scene=2)[0]["date_id"] == 572
+    assert race_odds(store, live_date=572, live=False, date_id=571, scene=5)[0]["stale"]
 
 
 def _with_combos(tmp_path):
@@ -92,7 +107,7 @@ def test_endpoint(tmp_path):
     try:
         state.poller.meeting_active = False
         body = json.loads(_get(url + "?scene=5")[1])
-        assert body["fallback"] and body["scene_num"] == 6 and body["scenes"] == [5, 6]
+        assert body["trial"] and body["scene_num"] == 6 and body["scenes"] == [5, 6]
         body = json.loads(_get(url + "?date_id=571&scene=5&pool=QIN&banker=1&legs=2,3&budget=600")[1])
         assert [r["stake"] for r in body["result"]["pools"][0]["rows"]] == [400, 200]
         with pytest.raises(urllib.error.HTTPError):
@@ -129,6 +144,13 @@ BODY = r"""
     r.short = q('#calcOut').textContent.includes('本金不足');
     tap('[data-calc=clear]');
     r.cleared = q('[data-calc=run]').disabled;
+    tap('[data-calc-horse="1"]'); tap('[data-calc-horse="2"]'); await go();
+    await fetch('/_newday');
+    await calcWatch(); await until(() => calc.data);
+    r.moved = !calc.result && !calc.data.available && !calc.legs.length && q('#calcBody').textContent.includes('暫時未有組合賠率');
+    await fetch('/_odds');
+    await calcWatch();
+    r.arrived = calc.data.available && calc.data.date_id === 572 && !calc.data.trial;
     return r;
   })()`)));
   child.kill(); process.exit(0);
@@ -142,6 +164,20 @@ def test_browser(tmp_path):
         return
     httpd, state, port = _with_combos(tmp_path)
     state.poller.meeting_active = False
+    base = httpd.RequestHandlerClass
+
+    class Handler(base):
+        def do_GET(self):
+            if self.path == "/_newday":
+                state.poller.date_id, state.poller.meeting_active = 572, True
+            elif self.path == "/_odds":
+                ComboStore(default_combo_dir(state.store.path)).append(
+                    {"fetched_at": "2027-01-04T12:00:00+08:00", "date_id": 572, "scene_num": 5, "qin": {"1_2": 5.0}})
+            else:
+                return super().do_GET()
+            self._json(200, {})
+
+    httpd.RequestHandlerClass = Handler
     try:
         script = tmp_path / "c.js"
         script.write_text(BROWSER[: BROWSER.index("  await send('Page.navigate'")] + BODY, encoding="utf-8")

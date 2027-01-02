@@ -8253,8 +8253,12 @@ def stake_calc_payload(app: "AppState", qs: dict[str, list[str]]) -> dict[str, A
     if mode and mode not in stake_calc.MODES:
         raise ValueError("pool")
     live = bool(app.poller.meeting_active)
+    # Before its first poll the poller does not know the meeting; never guess.
+    live_date = live_meeting_date_id(app)
+    if live and app.poller_running and app.poller.date_id is None:
+        live_date = None
     payload, row = stake_calc.race_odds(
-        app.store, live_date=live_meeting_date_id(app), live=live, date_id=date_id, scene=scene,
+        app.store, live_date=live_date, live=live, date_id=date_id, scene=scene,
         at=arg("at") or None,
     )
     if row is None:
@@ -8264,7 +8268,7 @@ def stake_calc_payload(app: "AppState", qs: dict[str, list[str]]) -> dict[str, A
     for h in payload["horses"]:
         h["name"] = names.get(h["horse"])
     payload["delayed"] = bool(
-        not payload["fallback"] and app.data_delay_payload(payload["scene_num"]).get("delayed")
+        live and app.data_delay_payload(payload["scene_num"]).get("delayed")
     )
     if mode:
         if banker and banker not in present:

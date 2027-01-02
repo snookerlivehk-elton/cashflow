@@ -51,7 +51,7 @@ HTML = r"""    <section class="panel" id="calcPanel" data-section-tab="calc" hid
 
 JS = r"""
 const calc = { data: null, mode: 'QIN', banker: null, legs: [], budget: 5000, include: [], result: null,
-  lock: null, dirty: false, newer: false, busy: false, error: '', seq: 0, opened: false, notice: '' };
+  lock: null, dirty: false, newer: false, busy: false, error: '', seq: 0, opened: false, want: null, moved: '', sealedNow: false, scenes: [], notice: '' };
 const CALC_MODES = [['QIN', '連贏'], ['QPL', '位置Q'], ['BOTH', '連贏＋位置Q']];
 const calcMoney = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const calcRange = (a, b) => Math.round(a) === Math.round(b) ? calcMoney(a) : calcMoney(a) + '–' + Math.round(b).toLocaleString('en-US');
@@ -63,26 +63,35 @@ async function calcFetch(params) {
   if (!res.ok) throw new Error('HTTP ' + res.status);
   return res.json();
 }
-function calcReset() { calc.banker = null; calc.legs = []; calc.include = []; calc.result = null; calc.lock = null; calc.dirty = false; calc.newer = false; calc.error = ''; calc.notice = ''; }
+function calcReset() { calc.sealedNow = false; calc.banker = null; calc.legs = []; calc.include = []; calc.result = null; calc.lock = null; calc.dirty = false; calc.newer = false; calc.error = ''; calc.notice = ''; }
 async function calcLoad(params) {
   const seq = ++calc.seq;
-  calcReset(); calc.data = null; calc.busy = false;
+  calcReset(); calc.data = null; calc.busy = false; calc.want = params.scene != null ? Number(params.scene) : null;
   $('calcBody').innerHTML = '<p class="empty">載入中…</p>';
   try {
     const data = await calcFetch(params);
     if (seq !== calc.seq) return;
-    calc.data = data;
+    if (data.stale) return calcMove();
+    calcTake(data);
   } catch (e) {
     if (seq !== calc.seq) return;
     $('calcBody').innerHTML = '<p class="err">讀取賠率失敗。</p><button type="button" class="calc-btn" data-calc="retry">重試</button>';
+    calcArm();
     return;
   }
   calcRender();
+  calcArm();
+}
+function calcTake(data) { calc.data = data; calc.scenes = data.scenes || []; calc.sealedNow = !!data.sealed; if (data.scene_num != null) calc.want = data.scene_num; }
+function calcFresh(n) { return n != null ? { scene: n } : {}; }
+function calcMove() {
+  calc.moved = '賽日已更新，舊的選擇和計算結果已清除。';
+  return calcLoad(calcFresh(state.scene));
 }
 function calcOpen(force) {
-  if (!force && calc.opened) { if (calc.data) calcRender(); return; }
+  if (!force && calc.opened) { if (calc.data) calcRender(); calcWatch(); return; }
   calc.opened = true;
-  calcLoad(state.scene != null ? { scene: state.scene } : {});
+  calcLoad(calcFresh(force ? calc.want : state.scene));
 }
 function calcCount() { const n = calc.legs.length; return calc.banker ? n : n * (n - 1) / 2; }
 function calcPickText() {
@@ -122,8 +131,9 @@ async function calcRun(keepLock) {
     const data = await calcFetch(params);
     if (seq !== calc.seq) return;
     calc.busy = false;
+    if (data.stale) { await calcMove(); return; }
     if (!data.available) { calc.error = '暫時讀不到這場的組合賠率。'; calcRender(); return; }
-    calc.data = data;
+    calcTake(data); calc.moved = '';
     calc.notice = calcPrune(data);
     if (data.result.error) { calc.error = data.result.error; calc.result = null; calc.lock = null; }
     else { calc.result = data.result; calc.lock = data.fetched_at; calc.lockSig = JSON.stringify([data.qin, data.qpl]); calc.delayed = !!data.delayed; }
@@ -133,21 +143,40 @@ async function calcRun(keepLock) {
     if (calc.result && !keepLock && window.innerWidth < 820) $('calcOut').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (e) {
     if (seq !== calc.seq) return;
-    calc.busy = false; calc.error = '計算失敗，請再試一次。'; calcRender();
+    calc.busy = false; calc.error = '計算失敗，請再試一次。'; calcRender(); calcArm();
   }
 }
 function calcArm() {
   clearTimeout(calc.timer);
-  if (calc.result && !calc.newer && calc.data && !calc.data.sealed) calc.timer = setTimeout(async () => { await calcWatch(); calcArm(); }, 10000);
+  calc.timer = setTimeout(async () => { await calcWatch(); calcArm(); }, 10000);
 }
+function calcVisible() { return state.page === 'live' && sectionTabOf('live') === 'calc'; }
 async function calcWatch() {
-  if (!calc.result || calc.newer || calc.busy || !calc.data || calc.data.sealed || document.hidden) return;
-  if (state.page !== 'live' || sectionTabOf('live') !== 'calc') return;
-  const seq = calc.seq;
+  if (!calc.opened || calc.busy || document.hidden || !calcVisible()) return;
+  const seq = calc.seq, old = calc.data;
+  if (!old) { calcLoad(calcFresh(calc.want)); return; }
   try {
-    const data = await calcFetch({ date_id: calc.data.date_id, scene: calc.data.scene_num });
-    if (seq === calc.seq && data.available && JSON.stringify([data.qin, data.qpl]) !== calc.lockSig) { calc.newer = true; calcRenderOut(); }
-  } catch (e) { /* keep the locked result */ }
+    const data = await calcFetch(old.available ? { date_id: old.date_id, scene: old.scene_num } : calcFresh(calc.want));
+    if (seq !== calc.seq || calc.busy) return;
+    if (data.stale || (!old.available && !!data.live !== !!old.live)) { calcMove(); return; }
+    const typing = document.activeElement && ['calcBudget', 'calcScene'].includes(document.activeElement.id);
+    if (!old.available) { if (data.available || String(data.scenes) !== String(old.scenes)) { calcTake(data); calcRender(); } return; }
+    if (!data.available) return;
+    const changed = String(data.scenes) !== String(calc.scenes) || (!!data.sealed && !calc.sealedNow) || !!data.live !== !!old.live;
+    if (data.live !== old.live) { old.live = data.live; old.trial = data.trial; }
+    calc.scenes = data.scenes; calc.sealedNow = calc.sealedNow || !!data.sealed;
+    if (!calc.result) {
+      if (typing) return;
+      if (changed || JSON.stringify([data.qin, data.qpl, data.horses]) !== JSON.stringify([old.qin, old.qpl, old.horses])) {
+        calcTake(data); calc.notice = calcPrune(data) || calc.notice; calcRender();
+      }
+      return;
+    }
+    const newer = !calc.newer && JSON.stringify([data.qin, data.qpl]) !== calc.lockSig;
+    if (newer) calc.newer = true;
+    if (changed && !typing) calcRender();
+    else if (newer) calcRenderOut();
+  } catch (e) { /* keep what is shown */ }
 }
 function calcPoolHtml(p) {
   const r = calc.result;
@@ -180,6 +209,7 @@ function calcRenderOut() {
   if (!r) { out.innerHTML = h || '<p class="empty">選好馬匹和本金後按「計算」。</p>'; return; }
   h += '<div class="calc-bar"><span>已鎖定 ' + shortTime(calc.lock) + ' 的賠率' + (r.pools.length > 1 ? ' · 合計 ' + calcMoney(r.total) : '')
     + (r.left ? ' · 餘 ' + calcMoney(r.left) : '') + '</span><button type="button" class="calc-btn" data-calc="copy">複製清單</button></div>';
+  if (calc.sealedNow && !calc.data.sealed) h += '<div class="calc-msg">這場已封盤，下面是封盤前鎖定的結果。</div>';
   if (calc.dirty) h += '<div class="calc-msg info">選擇已更改，下面仍是上一次的結果。按「重新計算」更新。</div>';
   else if (calc.newer) h += '<div class="calc-msg info">有新賠率，按「重新計算」更新。</div>';
   if (calc.delayed) h += '<div class="calc-msg">資料延遲，這組賠率可能已過時。</div>';
@@ -190,11 +220,19 @@ function calcRenderOut() {
 function calcRender() {
   const d = calc.data, body = $('calcBody');
   if (!d) return;
-  if (!d.available) { body.innerHTML = '<p class="empty">暫時沒有組合賠率可供計算。</p>'; return; }
-  let h = '';
-  if (d.fallback || d.sealed) h += '<div class="calc-msg info">' + (d.fallback ? '目前沒有即時組合賠率，' : '這場已封盤，') + '用 ' + monEsc(d.race_date) + ' 第 ' + d.scene_num + ' 場最後記錄的賠率試算。</div>';
-  h += '<div class="calc-row"><label style="flex-direction:row;align-items:center;gap:.5rem">' + (d.fallback ? '試算場次' : '場次') + '<select id="calcScene">'
-    + d.scenes.map((s) => '<option value="' + s + '"' + (s === d.scene_num ? ' selected' : '') + '>第 ' + s + ' 場</option>').join('') + '</select></label></div>';
+  const moved = calc.moved ? '<div class="calc-msg info">' + calc.moved + '</div>' : '';
+  const scenes = calc.scenes.includes(d.scene_num) || d.scene_num == null ? calc.scenes : calc.scenes.concat(d.scene_num).sort((a, b) => a - b);
+  const picker = calc.scenes.length ? '<div class="calc-row"><label style="flex-direction:row;align-items:center;gap:.5rem">' + (d.live ? '場次' : '試算場次') + '<select id="calcScene">'
+    + scenes.map((s) => '<option value="' + s + '"' + (s === d.scene_num ? ' selected' : '') + '>第 ' + s + ' 場</option>').join('') + '</select></label></div>' : '';
+  if (!d.available) {
+    body.innerHTML = moved + picker + '<p class="empty">' + (d.live ? (d.scene_num != null ? '第 ' + d.scene_num + ' 場' : '本賽日') + '暫時未有組合賠率，有資料後會自動顯示。' : '暫時沒有組合賠率可供計算。') + '</p>';
+    return;
+  }
+  let h = moved;
+  if (d.trial) h += '<div class="calc-msg info">目前非賽馬時間，用 ' + monEsc(d.race_date) + ' 第 ' + d.scene_num + ' 場最後記錄的賠率試算。</div>';
+  else if (d.sealed) h += '<div class="calc-msg info">' + monEsc(d.race_date) + ' 第 ' + d.scene_num + ' 場已封盤，用最後記錄的賠率試算。</div>';
+  else h += '<p class="calc-foot" style="margin:0 0 .5rem">即時賠率 · ' + monEsc(d.race_date) + ' 第 ' + d.scene_num + ' 場 · ' + shortTime(d.fetched_at) + '</p>';
+  h += picker;
   h += '<div class="calc-grid"><div><div class="calc-row calc-pools">' + CALC_MODES.map(([m, t]) => '<button type="button" class="calc-btn" data-calc-mode="' + m + '" aria-pressed="' + (calc.mode === m) + '">' + t + '</button>').join('') + '</div>';
   h += '<div class="calc-pick"><b id="calcPick">' + calcPickText() + '</b><button type="button" class="calc-btn" data-calc="clear">清除</button></div>';
   const all = d.horses.concat((d.withdrawn || []).map((x) => ({ horse: x, out: true }))).sort((a, b) => a.calcHorse - b.horse);
@@ -247,13 +285,15 @@ function bindCalc() {
     body.querySelectorAll('[data-calc-budget]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.calcBudget) === calc.budget)));
     if (calc.result && !calc.dirty) { calc.dirty = true; calcRenderOut(); }
   });
-  body.addEventListener('change', (ev) => { if (ev.target.id === 'calcScene') calcLoad({ date_id: calc.data.date_id, scene: ev.target.value }); });
+  body.addEventListener('change', (ev) => { if (ev.target.id === 'calcScene') { calc.moved = ''; } if (ev.target.id === 'calcScene') calcLoad({ date_id: calc.data.date_id, scene: ev.target.value }); });
   // Only a race the user picks replaces the one being calculated.
   $('sceneNav').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-scene]');
     if (!b || !calc.opened) return;
     const n = Number(b.getAttribute('data-scene'));
-    if (calc.data && !calc.data.fallback && calc.data.scene_num === n) return;
+    if (calc.data && calc.data.live && calc.want === n) return;
+    if (calc.data && !calc.data.live) return;
+    calc.moved = '';
     calcLoad({ scene: n });
   });
 }

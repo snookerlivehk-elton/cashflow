@@ -191,28 +191,28 @@ def _changed_at(rows: list[dict[str, Any]]) -> str:
 def resolve_race(
     combos: ComboStore, *, live_date: int | None, live: bool, date_id: int | None, scene: int | None
 ) -> tuple[int, int, list[int], bool] | None:
-    """Race to calculate on, the races offered, and whether it is a fallback.
+    """Race to calculate on, the races offered, and whether it is a trial race.
 
-    During a meeting this follows the chosen race. Otherwise, or when the
-    meeting has no combination odds yet, it is the latest race that has them.
+    During a meeting only that meeting's odds are served, for exactly the race
+    asked. Otherwise the latest race with odds is offered for practice.
     """
-    stored = combos.list_scenes()
-    if not stored:
-        return None
     days: dict[int, list[int]] = {}
-    for d, s in stored:
+    for d, s in combos.list_scenes():
         days.setdefault(d, []).append(s)
-    if date_id is not None:
-        if scene not in days.get(date_id, []):
+    if live:
+        races = days.get(live_date, [])
+        if date_id is not None and date_id != live_date:
             return None
-        return date_id, scene, days[date_id], not (live and date_id == live_date)
-    if live and live_date in days:
-        races = days[live_date]
-        if scene in races:
-            return live_date, scene, races, False
-        return live_date, races[-1], races, True
+        if scene is None and races:
+            scene = races[0]
+        return (live_date, scene, races, False) if scene in races else None
+    if not days:
+        return None
     day = max(days)
-    return day, days[day][-1], days[day], True
+    races = days[day]
+    if date_id is None:
+        return day, races[-1], races, True
+    return (day, scene, races, True) if date_id == day and scene in races else None
 
 
 def race_odds(
@@ -221,11 +221,18 @@ def race_odds(
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Payload for the calculator and the raw row it was read from."""
     combos = ComboStore(default_combo_dir(store.path))
-    empty = {"available": False, "date_id": date_id, "scene_num": scene, "scenes": []}
+    stored = combos.list_scenes()
+    current = live_date if live else (stored[-1][0] if stored else None)
+    empty = {
+        "available": False, "live": live, "current_date_id": current,
+        "date_id": current if date_id is None else date_id, "scene_num": scene,
+        "scenes": [s for d, s in stored if d == current],
+        "stale": date_id is not None and date_id != current,
+    }
     found = resolve_race(combos, live_date=live_date, live=live, date_id=date_id, scene=scene)
     if found is None:
         return empty, None
-    day, race, races, fallback = found
+    day, race, races, trial = found
     rows = _rows_until(combos, day, race, at)
     if not rows:
         return empty, None
@@ -241,11 +248,13 @@ def race_odds(
     known = {h for s in snaps for h in (s.win or {})} | quoted
     payload = {
         "available": True,
+        "live": live,
+        "current_date_id": current,
         "date_id": day,
         "race_date": store.race_date_for(day) or stamp[:10],
         "scene_num": race,
         "scenes": races,
-        "fallback": fallback,
+        "trial": trial,
         "sealed": bool(store.scene_is_sealed(race, day)),
         "fetched_at": stamp,
         "changed_at": _changed_at(rows),
