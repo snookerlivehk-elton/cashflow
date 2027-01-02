@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from cashflow.anomalies import build_anomaly_boards
 from cashflow.checkpoints import build_checkpoint_board
+from cashflow.attribution import interval_holding_deltas
 from cashflow.combo_inflow import attach_combos, combo_delta, combo_horse_money, combo_money
 from cashflow.combo_store import ComboStore, default_combo_dir
 from cashflow.index_boards import build_index_boards
@@ -188,3 +189,35 @@ def test_load_scene_attaches_only_matching_combo_rows(tmp_path):
     assert loaded[1].combo is None
     rewritten = replace(loaded[0], combo=None)
     assert rewritten.to_dict().get("combo") is None
+
+
+def test_combo_delta_allocates_negative_half_share():
+    t1 = _snap("2026-12-30T12:00:00+08:00", win={"1": 5.0, "2": 7.0, "3": 9.0})
+    t2 = _snap("2026-12-30T12:00:30+08:00", win={"1": 5.0, "2": 7.0, "3": 9.0})
+    rows = {
+        t1.fetched_at: combo_money(_combo_row(
+            t1.fetched_at, qin_pool=200_000, qpl_pool=160_000,
+            qin={"1_2": 4.0, "1_3": 20.0, "2_3": 20.0},
+            qpl={"1_2": 4.0, "1_3": 20.0, "2_3": 20.0},
+        )),
+        t2.fetched_at: combo_money(_combo_row(
+            t2.fetched_at, qin_pool=220_000, qpl_pool=180_000,
+            qin={"1_2": 12.0, "1_3": 8.0, "2_3": 20.0},
+            qpl={"1_2": 12.0, "1_3": 8.0, "2_3": 20.0},
+        )),
+    }
+    attached = attach_combos([t1, t2], rows)
+    before = attached[0].combo.money["QIN"]
+    after = attached[1].combo.money["QIN"]
+    raw = {horse: after.get(horse, 0.0) - before.get(horse, 0.0) for horse in set(before) | set(after)}
+    assert min(raw.values()) < 0
+    allocated, pool_delta = combo_delta(attached[0], attached[1])
+    qin = interval_holding_deltas(before, after, 20_000)
+    qpl = interval_holding_deltas(
+        attached[0].combo.money["QPL"], attached[1].combo.money["QPL"], 20_000
+    )
+    assert abs(pool_delta - 40_000) < 1e-6
+    assert all(amount >= -1e-9 for amount in allocated.values())
+    assert abs(sum(allocated.values()) - pool_delta) < 1e-6
+    for horse in allocated:
+        assert abs(allocated[horse] - (qin.get(horse, 0.0) + qpl.get(horse, 0.0))) < 1e-6

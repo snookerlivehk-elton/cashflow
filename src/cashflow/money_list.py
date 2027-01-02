@@ -12,7 +12,8 @@ from bisect import bisect_right
 from typing import Any, Callable, Mapping
 
 from .anomalies import LARGE_INFLOW_MULTIPLE, bucket_interval
-from .attribution import implied_investments
+from .attribution import implied_investments, interval_holding_deltas
+from .combo_inflow import combo_horse_money
 from .index_boards import odds_above_one
 from .leaderboard import DISCLAIMER, race_state_for
 from .models import OddsSnapshot
@@ -62,7 +63,38 @@ def _combo_at(rows: list[Mapping[str, Any]], times: list[str], at: str) -> Mappi
     return rows[i] if i >= 0 else None
 
 
-def _combo_cell(before, after, key: str, pool: str, horse: str, threshold) -> dict[str, Any] | None:
+def _combo_half_money(row, key: str, pool: str) -> dict[str, float]:
+    if row is None:
+        return {}
+    total = (row.get("pool") or {}).get(pool)
+    if total is None or total == "":
+        return {}
+    return combo_horse_money(row.get(key), float(total))
+
+
+def _combo_allocated(before, after, key: str, pool: str) -> dict[str, float] | None:
+    if before is None or after is None or before is after:
+        return None
+    p0 = (before.get("pool") or {}).get(pool)
+    p1 = (after.get("pool") or {}).get(pool)
+    if not p0 or not p1:
+        return None
+    before_money = _combo_half_money(before, key, pool)
+    after_money = _combo_half_money(after, key, pool)
+    if not before_money or not after_money:
+        return None
+    return interval_holding_deltas(before_money, after_money, float(p1) - float(p0))
+
+
+def _combo_cell(
+    before,
+    after,
+    key: str,
+    pool: str,
+    horse: str,
+    threshold,
+    allocated: dict[str, float] | None,
+) -> dict[str, Any] | None:
     if after is None:
         return None
     now = after["_shares"][key].get(horse)
@@ -75,9 +107,9 @@ def _combo_cell(before, after, key: str, pool: str, horse: str, threshold) -> di
     if prev is None:
         return cell
     cell["change"] = now - prev
-    p0, p1 = (before.get("pool") or {}).get(pool), (after.get("pool") or {}).get(pool)
-    if p0 and p1:
-        cell["inflow"] = now * float(p1) - prev * float(p0)
+    if allocated is not None and horse in allocated:
+        # The page halves this figure. Store twice the allocated half-share inflow.
+        cell["inflow"] = allocated[horse] * 2.0
         cell["mark"] = inflow_mark(cell["inflow"], threshold)
     return cell
 
@@ -165,6 +197,8 @@ def build_money_list(
     out["has_combos"] = bool(after and (after["_shares"]["qin"] or after["_shares"]["qpl"]))
 
     flows = bucket[2]["horses"] if bucket else {}
+    qin_flows = _combo_allocated(before, after, "qin", "QIN")
+    qpl_flows = _combo_allocated(before, after, "qpl", "QPL")
     rows = []
     for horse in now.win:
         if odds_above_one(now.win.get(horse)) is None:
@@ -179,8 +213,8 @@ def build_money_list(
             "win": {"money": win_now.get(horse), "inflow": dw, "mark": inflow_mark(dw, threshold)},
             "pla": {"money": pla_now.get(horse), "inflow": dp, "mark": inflow_mark(dp, threshold)},
             "total": {"inflow": total, "mark": inflow_mark(total, threshold)},
-            "qin": _combo_cell(before, after, "qin", "QIN", horse, threshold),
-            "qpl": _combo_cell(before, after, "qpl", "QPL", horse, threshold),
+            "qin": _combo_cell(before, after, "qin", "QIN", horse, threshold, qin_flows),
+            "qpl": _combo_cell(before, after, "qpl", "QPL", horse, threshold, qpl_flows),
         })
     ranked = sorted(
         rows,

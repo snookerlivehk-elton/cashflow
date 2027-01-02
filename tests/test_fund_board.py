@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import timedelta
 
 from conftest import seal_tail
 from test_candidates import _series
@@ -10,12 +11,18 @@ from test_candidates import _series
 from cashflow.combo_store import ComboStore, default_combo_dir
 from cashflow.fund_board import (
     SCORE_DIVISOR,
+    attach_fund_display,
     build_fund_board,
     build_fund_horse,
+    comparison_lookback_sec,
     format_fund_score,
     minute_snapshots,
     money_to_score,
+    odds_move,
+    reference_snapshot,
+    rise_mark,
 )
+from cashflow.models import OddsSnapshot, parse_fetched_at
 from cashflow.scoring_version import SCORING_VERSION
 from cashflow.store import JsonlSnapshotStore
 from cashflow.form_store import save_helper_form
@@ -60,6 +67,10 @@ def test_board_one_row_per_horse_without_combo_split():
     assert "熱錢" in (out.get("hint_zh") or "")
     assert "綜合分數" not in (out.get("hint_zh") or "")
     assert "綜合指數" in (out.get("hint_zh") or "")
+    assert "向上箭頭" not in (out.get("hint_zh") or "")
+    assert "rise" not in row["combined"]
+    assert "rise" not in row["win"]
+    assert "rise" not in row["pla"]
     assert "DBL" not in out["pools"]
     assert SCORING_VERSION == 4
 
@@ -103,20 +114,230 @@ def test_horse_detail_lists_interval_scores():
     assert detail["intervals"][-1]["win"]["score_text"]
 
 
-def test_fly_and_chase_use_existing_boards():
-    snaps = _series()
-    # Shorten horse 2 and widen horse 1 place gap versus the first usable frame.
+def test_odds_move_triangles_and_flat():
+    assert odds_move(3.0, 3.2) == "fly"
+    assert odds_move(3.4, 3.2) == "back"
+    assert odds_move(3.2, 3.2) == "flat"
+    assert odds_move(999, 3.2) is None
+    assert odds_move(3.2, None) is None
+
+
+def _dense_series(*, minutes_before: float, count: int, step_sec: float, post: str = "2026-12-16T20:00:00+08:00"):
+    snaps = []
+    start = parse_fetched_at(post) - timedelta(minutes=minutes_before)
+    pool = 1_200_000.0
+    for i in range(count):
+        t = start + timedelta(seconds=i * step_sec)
+        win = {"1": 3.0 - i * 0.02, "2": 5.0 + (0.05 if i == count - 1 else 0.0), "3": 8.0}
+        snaps.append(
+            OddsSnapshot(
+                fetched_at=t.isoformat(),
+                date_id=571,
+                scene_num=5,
+                win=win,
+                pla={h: max(1.2, v / 2) for h, v in win.items()},
+                pool={"WIN": pool + i * 25_000, "PLA": pool + i * 25_000},
+                lifecycle="NEAR" if minutes_before <= 5 else "LATE",
+                scene_status=2 if minutes_before <= 5 else 1,
+                raw_meta={"post_time": post},
+            )
+        )
+    return snaps
+
+
+def test_reference_uses_three_minutes_before_t5_and_thirty_seconds_after():
+    early = _dense_series(minutes_before=20, count=40, step_sec=10)
+    early_board = build_fund_board(early)
+    assert comparison_lookback_sec(early[-1], early) == 180
+    assert early_board["ref_lookback_sec"] == 180
+    ref = reference_snapshot(early, early[-1], 180)
+    assert ref is not None
+    assert early_board["ref_at"] == ref.fetched_at
+    assert parse_fetched_at(ref.fetched_at) <= parse_fetched_at(early[-1].fetched_at) - timedelta(minutes=3)
+    later = [snap for snap in early if parse_fetched_at(snap.fetched_at) > parse_fetched_at(ref.fetched_at)]
+    if later:
+        assert parse_fetched_at(later[0].fetched_at) > parse_fetched_at(early[-1].fetched_at) - timedelta(minutes=3)
+
+    late = _dense_series(minutes_before=4.5, count=20, step_sec=5)
+    late_board = build_fund_board(late)
+    assert comparison_lookback_sec(late[-1], late) == 30
+    assert late_board["ref_lookback_sec"] == 30
+    late_ref = reference_snapshot(late, late[-1], 30)
+    assert late_ref is not None
+    assert late_board["ref_at"] == late_ref.fetched_at
+    gap = (parse_fetched_at(late[-1].fetched_at) - parse_fetched_at(late_ref.fetched_at)).total_seconds()
+    assert gap >= 30
+
+
+def test_missing_reference_shows_empty_columns():
+    snaps = _dense_series(minutes_before=20, count=8, step_sec=10)
+    out = build_fund_board(snaps)
+    assert out["rows"]
+    assert out["ref_at"] is None
+    assert all(row["odds_win_ref"] is None and row["combined_ref"] is None for row in out["rows"])
+    assert all(row["win_move"] is None and row["pla_move"] is None for row in out["rows"])
+
+
+def test_list_marks_fly_back_and_flat_against_reference():
+    snaps = _dense_series(minutes_before=20, count=40, step_sec=10)
+    out = build_fund_board(snaps)
+    by_horse = {row["horse"]: row for row in out["rows"]}
+    assert by_horse["1"]["odds_win_ref"] is not None
+    assert by_horse["1"]["combined_ref"] is not None
+    assert by_horse["1"]["win_move"] == "fly"
+    assert by_horse["2"]["win_move"] == "back"
+    assert by_horse["3"]["win_move"] == "flat"
+    assert by_horse["1"]["pla_move"] in {"fly", "back", "flat"}
+    assert "fly" not in by_horse["1"]
+    assert "chase" not in by_horse["1"]
+    assert "pla" + "_ref" not in by_horse["1"]
+
+
+def test_rise_mark_needs_percent_and_amount():
+    # 3-minute window: 20% abnormal, 80% very abnormal. Amount must meet threshold.
+    assert rise_mark(119_000, 100_000, 40_000, 180) is None
+    assert rise_mark(120_000, 100_000, 40_000, 180) is None  # 20% but only +20,000
+    assert rise_mark(140_000, 100_000, 40_000, 180) == "burst"
+    assert rise_mark(180_000, 100_000, 40_000, 180) == "large"
+    assert rise_mark(100_000, 100_000, 40_000, 180) is None
+    assert rise_mark(90_000, 100_000, 40_000, 180) is None
+    # 30-second window: 30% abnormal, 80% very abnormal.
+    assert rise_mark(129_000, 100_000, 40_000, 30) is None
+    assert rise_mark(130_000, 100_000, 60_000, 30) is None
+    assert rise_mark(160_000, 100_000, 60_000, 30) == "burst"
+    assert rise_mark(180_000, 100_000, 60_000, 30) == "large"
+    assert rise_mark(200_000, 100_000, None, 30) is None
+
+
+def test_period_threshold_does_not_use_twenty_thousand():
+    early = _dense_series(minutes_before=20, count=40, step_sec=10)
+    early_board = build_fund_board(early)
+    assert early_board["threshold"] == 40_000
+    assert early_board["threshold"] != 20_000
+    late = _dense_series(minutes_before=4.5, count=12, step_sec=5)
+    late_board = build_fund_board(late)
+    assert late_board["ref_lookback_sec"] == 30
+    assert late_board["threshold"] == 60_000
+    assert late_board["threshold"] != 20_000
+    close = _dense_series(minutes_before=4.5, count=20, step_sec=5)
+    close_board = build_fund_board(close)
+    assert close_board["threshold"] == 675_000
+    assert close_board["threshold"] != 20_000
+
+
+def test_alert_window_uses_reference_and_keeps_absolute_threshold():
+    snaps = _dense_series(minutes_before=20, count=40, step_sec=10)
+    # Large late jump on horse 1 versus the 3-minute reference.
     last = snaps[-1]
     snaps[-1] = replace(
         last,
-        win={"1": 3.1, "2": 3.2, "3": 8.0},
-        pla={"1": 1.2, "2": 2.5, "3": 4.0},
-        pool={"WIN": last.pool_win + 80_000, "PLA": last.pool_pla + 80_000},
+        win={"1": 1.8, "2": 6.5, "3": 12.0},
+        pla={"1": 1.15, "2": 3.2, "3": 5.5},
+        pool={"WIN": last.pool_win + 400_000, "PLA": last.pool_pla + 400_000},
     )
     out = build_fund_board(snaps)
-    by_horse = {row["horse"]: row for row in out["rows"]}
-    assert by_horse["2"]["fly"] is True
-    assert by_horse["1"]["chase"] is True
+    assert out["threshold"] == 40_000
+    assert out["threshold"] != 20_000
+    assert out["window"]["lookback_sec"] == 180
+    horse = next(row for row in out["rows"] if row["horse"] == "1")
+    ref_money = horse["combined_ref"]["money"]
+    now_money = horse["combined"]["money"]
+    assert horse["combined"]["mark"] == rise_mark(now_money, ref_money, out["threshold"], 180)
+    if now_money <= ref_money:
+        assert horse["combined"]["mark"] is None
+    marked = [row for row in out["rows"] if (row["combined"] or {}).get("mark")]
+    assert marked
+
+
+def test_gap_over_twelve_minutes_does_not_mark():
+    post = "2026-12-16T20:00:00+08:00"
+    first = _dense_series(minutes_before=40, count=4, step_sec=30, post=post)[0]
+    later_t = parse_fetched_at(first.fetched_at) + timedelta(minutes=13)
+    later = replace(
+        first,
+        fetched_at=later_t.isoformat(),
+        win={"1": 2.4, "2": 5.0, "3": 8.0},
+        pool={"WIN": first.pool_win + 800_000, "PLA": first.pool_pla + 800_000},
+    )
+    out = build_fund_board([first, later])
+    assert out["rows"]
+    assert out["ref_at"] == first.fetched_at
+    assert out["threshold"] is None
+    assert all((row["combined"] or {}).get("mark") is None for row in out["rows"])
+    assert all((row["win"] or {}).get("mark") is None for row in out["rows"])
+
+
+def test_reference_columns_keep_alerts_from_that_frame():
+    snaps = _dense_series(minutes_before=20, count=40, step_sec=10)
+    ref = reference_snapshot(snaps, snaps[-1], 180)
+    assert ref is not None
+    jump_i = next(i for i, snap in enumerate(snaps) if snap.fetched_at == ref.fetched_at)
+    jump_at = snaps[jump_i]
+    snaps[jump_i] = replace(
+        jump_at,
+        win={"1": 1.7, "2": 7.0, "3": 13.0},
+        pla={"1": 1.12, "2": 3.4, "3": 6.0},
+        pool={"WIN": jump_at.pool_win + 500_000, "PLA": jump_at.pool_pla + 500_000},
+    )
+    # Keep later frames quiet so the current window can cool off.
+    quiet_pool = snaps[jump_i].pool_win
+    quiet_win = dict(snaps[jump_i].win)
+    quiet_pla = dict(snaps[jump_i].pla)
+    for i in range(jump_i + 1, len(snaps)):
+        snaps[i] = replace(
+            snaps[i],
+            win=quiet_win,
+            pla=quiet_pla,
+            pool={"WIN": quiet_pool, "PLA": quiet_pool},
+        )
+    past = build_fund_board(snaps[: jump_i + 1])
+    now = build_fund_board(snaps)
+    assert now["ref_at"] == past["as_of"]
+    past_rows = {row["horse"]: row for row in past["rows"]}
+    now_rows = {row["horse"]: row for row in now["rows"]}
+    kept = False
+    for horse, row in now_rows.items():
+        past_row = past_rows[horse]
+        if past_row["combined"] and past_row["combined"].get("mark"):
+            assert row["combined_ref"]["mark"] == past_row["combined"]["mark"]
+            kept = True
+        assert row["odds_win_ref_move"] == past_row["win_move"]
+    assert kept
+
+
+def test_replay_reference_matches_live_at_same_snapshot():
+    snaps = _dense_series(minutes_before=20, count=40, step_sec=10)
+    mid = snaps[30]
+    live_then = build_fund_board([s for s in snaps if s.fetched_at <= mid.fetched_at])
+    replay = build_fund_board(snaps, at=mid.fetched_at)
+    assert replay["ref_at"] == live_then["ref_at"]
+    assert replay["ref_lookback_sec"] == live_then["ref_lookback_sec"]
+    live_rows = {row["horse"]: row for row in live_then["rows"]}
+    for row in replay["rows"]:
+        live = live_rows[row["horse"]]
+        assert row["odds_win_ref"] == live["odds_win_ref"]
+        assert row["combined_ref"]["score_text"] == live["combined_ref"]["score_text"]
+        assert row["win_move"] == live["win_move"]
+        assert row["pla_move"] == live["pla_move"]
+        assert (row["combined"] or {}).get("mark") == (live["combined"] or {}).get("mark")
+
+
+def test_sudden_index_picks_include_event_count(tmp_path):
+    snaps = seal_tail(_series())
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    store.extend(snaps)
+    out = attach_fund_display(
+        build_fund_board(snaps),
+        snaps,
+        store_path=str(store.path),
+        scene=5,
+        date_id=571,
+    )
+    sudden = next(board for board in out["index_summary"]["boards"] if board["key"] == "sudden")
+    assert sudden["picks"]
+    assert all("event_count" in item and item["event_count"] > 0 for item in sudden["picks"])
+    consensus = next(board for board in out["index_summary"]["boards"] if board["key"] == "consensus")
+    assert all("event_count" not in item for item in consensus["picks"])
 
 
 def test_rank_runners_keep_draw_and_skip_blank():
@@ -166,6 +387,26 @@ def test_fund_board_attaches_stored_horse_cards(tmp_path):
     assert detail["jockey"] == "乙騎" and detail["trainer"] == "丙練"
 
 
+def test_history_fund_replay_keeps_scene_seq():
+    from cashflow.web import PAGE_HTML
+
+    slider = PAGE_HTML[
+        PAGE_HTML.find("const slider = box.querySelector('[data-fund-replay]')")
+        : PAGE_HTML.find("function fundDetailScore")
+    ]
+    assert "loadHistMoneyList(null," not in PAGE_HTML
+    assert "loadHistMoneyList(state.histSceneSeq, state.histDateId, state.histScene)" in slider
+    assert "loadMoneyList(state.loadSeq, state.scene)" in slider
+    hist_fn = PAGE_HTML[
+        PAGE_HTML.find("function histMoneyListCurrent(")
+        : PAGE_HTML.find("function candlePoolSpec")
+    ]
+    assert "histLoadCurrent(seq, dateId, scene)" in hist_fn
+    assert "histMoneyListCurrent(seq, dateId, scene)" in hist_fn
+    assert "state.histFundReplayAt" in hist_fn
+    assert "&at=" in hist_fn
+
+
 def test_replay_minute_matches_live_cumulative_snapshot():
     snaps = _series()
     minutes = minute_snapshots(snaps)
@@ -194,6 +435,25 @@ def test_replay_minute_matches_live_cumulative_snapshot():
     assert detail["intervals"]
     assert detail["intervals"][-1]["fetched_at"] == replay["as_of"]
     assert detail["intervals"][-1]["win"]["money"] == live_rows["1"]["win"]["money"]
+
+
+def test_fund_board_payload_replay_at_minute_changes_scores(tmp_path):
+    snaps = seal_tail(_series())
+    store = JsonlSnapshotStore(tmp_path / "s.jsonl")
+    store.extend(snaps)
+    minutes = minute_snapshots(snaps)
+    early = fund_board_payload(store, scene=5, date_id=571, at=minutes[2]["fetched_at"])
+    late = fund_board_payload(store, scene=5, date_id=571, at=minutes[-3]["fetched_at"])
+    close = fund_board_payload(store, scene=5, date_id=571)
+    assert early["replay"] is True
+    assert early["as_of"] == minutes[2]["fetched_at"]
+    assert late["as_of"] == minutes[-3]["fetched_at"]
+    assert early["pools"]["WIN"] != late["pools"]["WIN"]
+    early_hot = {row["horse"]: row["combined"]["score_text"] for row in early["rows"]}
+    late_hot = {row["horse"]: row["combined"]["score_text"] for row in late["rows"]}
+    assert early_hot != late_hot
+    assert close["sealed"] is True
+    assert close["pools"]["WIN"] != early["pools"]["WIN"]
 
 
 def test_fund_board_payload_adds_display_fields_without_changing_scores(tmp_path):

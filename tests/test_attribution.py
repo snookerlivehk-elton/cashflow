@@ -1,4 +1,9 @@
-from cashflow.attribution import attribute_win_delta, implied_shares
+from cashflow.attribution import (
+    allocate_interval_from_floor,
+    attribute_win_delta,
+    implied_investments,
+    implied_shares,
+)
 from cashflow.models import OddsSnapshot
 from cashflow.parse import snapshot_from_flat
 
@@ -82,3 +87,97 @@ def test_normal_inflow_shortener_positive(load_fixture):
     # Favorite with unchanged odds still absorbs pool growth; shortener is not
     # always #1 in absolute ΔI — assert relative edge vs a static longshot.
     assert by_horse["1"].delta_investment_est > by_horse["3"].delta_investment_est
+
+
+def _win_snap(fetched_at: str, pool: float, win: dict[str, float]) -> OddsSnapshot:
+    return OddsSnapshot.from_dict(
+        {
+            "fetched_at": fetched_at,
+            "date_id": 571,
+            "scene_num": 1,
+            "win": win,
+            "pla": {},
+            "pool": {"WIN": pool},
+            "scene_status": 1,
+            "lifecycle": "LATE",
+            "time_bar": {},
+            "stagnant_win_frames": 0,
+        }
+    )
+
+
+def test_no_negative_delta_keeps_holding_difference():
+    t1 = _win_snap("2026-12-16T20:00:00+08:00", 1_000_000, {"1": 2.0, "2": 4.0})
+    t2 = _win_snap("2026-12-16T20:00:10+08:00", 1_200_000, {"1": 2.0, "2": 4.0})
+    delta = attribute_win_delta(t1, t2, skip_unchanged=False)
+    assert delta is not None
+    before = implied_investments(t1.win, t1.pool_win)
+    after = implied_investments(t2.win, t2.pool_win)
+    for horse in delta.horses:
+        raw = after[horse.horse] - before[horse.horse]
+        assert raw > 0
+        assert abs(horse.delta_investment_est - raw) < 1e-6
+        assert abs(horse.investment_t2 - after[horse.horse]) < 1e-6
+
+
+def test_negative_delta_uses_lowest_horse_as_baseline():
+    t1 = _win_snap(
+        "2026-12-16T20:00:00+08:00",
+        1_000_000,
+        {"1": 3.0, "2": 5.0, "3": 12.0},
+    )
+    t2 = _win_snap(
+        "2026-12-16T20:00:10+08:00",
+        1_100_000,
+        {"1": 3.4, "2": 5.6, "3": 6.0},
+    )
+    before = implied_investments(t1.win, t1.pool_win)
+    after = implied_investments(t2.win, t2.pool_win)
+    raw = {horse: after[horse] - before[horse] for horse in before}
+    assert min(raw.values()) < 0
+    assert abs(sum(raw.values()) - 100_000) < 1e-6
+
+    delta = attribute_win_delta(t1, t2, skip_unchanged=False)
+    assert delta is not None
+    by_horse = {horse.horse: horse for horse in delta.horses}
+    amounts = {horse: by_horse[horse].delta_investment_est for horse in by_horse}
+
+    assert all(amount >= -1e-9 for amount in amounts.values())
+    assert abs(sum(amounts.values()) - delta.delta_pool) < 1e-6
+    assert abs(delta.consistency_error or 0) < 1e-6
+
+    floor_horse = min(raw, key=raw.get)
+    assert abs(amounts[floor_horse]) < 1e-6
+    weights = {horse: raw[horse] - raw[floor_horse] for horse in raw}
+    weight_sum = sum(weights.values())
+    for horse, weight in weights.items():
+        expected = delta.delta_pool * weight / weight_sum
+        assert abs(amounts[horse] - expected) < 1e-6
+
+    # 當刻持份不是區間差額，分配後仍是本幀估算持份。
+    for horse in delta.horses:
+        assert abs(horse.investment_t1 - before[horse.horse]) < 1e-6
+        assert abs(horse.investment_t2 - after[horse.horse]) < 1e-6
+
+
+def test_allocate_interval_from_floor_leaves_non_negative_raw():
+    raw = {"1": 40_000.0, "2": 10_000.0, "3": 0.0}
+    assert allocate_interval_from_floor(raw, 50_000.0) == raw
+
+
+def test_confirmed_two_horse_example_allocates_pool_delta():
+    t1 = _win_snap("2026-12-16T20:00:00+08:00", 1_000_000, {"1": 2.5, "2": 12.0})
+    t2 = _win_snap("2026-12-16T20:00:10+08:00", 1_025_000, {"1": 3.0, "2": 10.0})
+    before = implied_investments(t1.win, t1.pool_win)
+    after = implied_investments(t2.win, t2.pool_win)
+    raw = {horse: after[horse] - before[horse] for horse in before}
+    assert abs(raw["1"] - (-39_124.67)) < 1.0
+    assert abs(raw["2"] - 64_124.67) < 1.0
+
+    delta = attribute_win_delta(t1, t2, skip_unchanged=False)
+    assert delta is not None
+    by_horse = {horse.horse: horse.delta_investment_est for horse in delta.horses}
+    assert abs(by_horse["1"]) < 1e-6
+    assert abs(by_horse["2"] - 25_000) < 1e-6
+    assert abs(sum(by_horse.values()) - 25_000) < 1e-6
+    assert all(horse.investment_t2 == after[horse.horse] for horse in delta.horses)

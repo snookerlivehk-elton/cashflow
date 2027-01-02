@@ -191,11 +191,14 @@ def test_short_slice_below_burst_threshold_does_not_set_wick():
 def test_negative_inflow_is_not_burst():
     snaps = _dense_series()
     board = build_candle_board(snaps, last_scene=9)
-    downs = [
+    drawn = [
         row
         for row in board["pools"]["WIN"]["horses"]["1"]
-        if row["horse_inflow"] is not None and row["horse_inflow"] < 0 and not row["blank"]
+        if row["horse_inflow"] is not None and not row["blank"]
     ]
+    assert drawn
+    assert all(row["horse_inflow"] >= -1e-6 for row in drawn)
+    downs = [row for row in drawn if row["horse_inflow"] < 0]
     assert all(row["mark"] != "burst" and row["mark"] != "large" for row in downs)
 
 
@@ -352,7 +355,7 @@ def test_missing_candle_file_is_not_built_on_request(tmp_path):
         state.stop_poller()
 
 
-def test_percent_above_100_comes_from_other_horses_negative_inflow():
+def test_allocated_candle_inflow_stays_within_pool():
     board = build_candle_board(_dense_series(burst=True), last_scene=9)
     rows = {
         horse: next(row for row in series if row["mark"] == "large")
@@ -361,13 +364,13 @@ def test_percent_above_100_comes_from_other_horses_negative_inflow():
     }
     assert "1" in rows
     burst = rows["1"]
-    assert burst["rel_pct"] > 1
+    assert burst["rel_pct"] is not None and burst["rel_pct"] <= 1 + 1e-6
     others = [
         next(row for row in series if row["t"] == burst["t"])
         for horse, series in board["pools"]["WIN"]["horses"].items()
         if horse != "1"
     ]
-    assert any(row["horse_inflow"] < 0 for row in others)
+    assert all((row["horse_inflow"] or 0) >= -1e-6 for row in others)
     total = burst["horse_inflow"] + sum(row["horse_inflow"] for row in others)
     assert abs(total - burst["pool_inflow"]) < 1.0
 
@@ -554,4 +557,4 @@ def test_official_scoring_constants_unchanged():
     assert candle_threshold(late, post_dt=parse_fetched_at(POST)) == 60_000.0
     sealish = _snap(1, win_pool=2_000_000, dbl=800_000, lifecycle="AT_POST")
     assert candle_threshold(sealish, post_dt=parse_fetched_at(POST)) == 675_000.0
-    assert CANDLE_VERSION == 6
+    assert CANDLE_VERSION == 7

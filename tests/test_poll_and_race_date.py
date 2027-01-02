@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -30,6 +31,7 @@ class NineRaceClient(J18Client):
         self.rank_time = rank_time
         self.rank_scenes: list[int] = []
         self.odds_scenes: list[int] = []
+        self._lock = threading.Lock()
 
     def fetch_timely(self):
         payload = {
@@ -55,7 +57,8 @@ class NineRaceClient(J18Client):
         }
 
     def fetch_rank(self, scene_num: int):
-        self.rank_scenes.append(scene_num)
+        with self._lock:
+            self.rank_scenes.append(scene_num)
         if scene_num > 9:
             return {"code": -1, "message": "服务器异常", "data": []}
         data = {"scene_status": 0, "date_id": 575, "time_bar": {"30": 0, "start": 0}}
@@ -65,14 +68,16 @@ class NineRaceClient(J18Client):
         return {"code": 0, "data": data}
 
     def fetch_odds(self, scene_num: int):
-        self.odds_scenes.append(scene_num)
+        with self._lock:
+            self.odds_scenes.append(scene_num)
+            odds_n = len(self.odds_scenes)
         return {
             "code": 0,
             "data": {
                 "date_id": 575,
                 "win": {"1": 3.0, "2": 4.0},
                 "pla": {"1": 1.5, "2": 1.8},
-                "pool": {"WIN": 100_000 + len(self.odds_scenes), "PLA": 80_000},
+                "pool": {"WIN": 100_000 + odds_n, "PLA": 80_000},
             },
         }
 
