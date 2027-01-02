@@ -134,7 +134,13 @@ function get(url) {{
   await send('Page.navigate', {{url: 'http://127.0.0.1:' + port + '/?scene=6'}});
   await evalJs("setSectionTab('live', 'money')");
   const liveBefore = await waitFor("(() => {{ const t = document.querySelector('#moneyListBoard table.funds'); const live = document.querySelector('#moneyListBoard .fund-replay'); return t && live && live.textContent.indexOf('臨場即時更新') >= 0 ? document.getElementById('moneyListMeta').textContent + '|' + t.innerText : ''; }})()", 40);
-  console.log(JSON.stringify({{histReady, histEarly, liveBefore, minutes: {len(minutes)}}}));
+  await evalJs("setSectionTab('live', 'interval')");
+  const cumBase = await waitFor("(() => {{ const a = document.querySelector('#intervalCumBoard table'); const b = document.querySelector('#rankPointsBoard table'); return a && b && a.textContent === b.textContent ? document.getElementById('intervalCumTitle').textContent : ''; }})()", 40);
+  await evalJs("document.querySelector('#intervalTopPanel [data-pool=WIN]').click()");
+  const cumWin = await waitFor("document.querySelector('#intervalCumBoard table') && document.getElementById('intervalCumMeta').textContent.indexOf('展示') >= 0 ? document.getElementById('intervalCumTitle').textContent : ''", 40);
+  await evalJs("document.querySelector('#intervalTopPanel [data-pool=QIN]').click()");
+  const cumQin = await evalJs("document.getElementById('intervalCumBoard').textContent");
+  console.log(JSON.stringify({{cumBase, cumWin, cumQin, histReady, histEarly, liveBefore, minutes: {len(minutes)}}}));
   ws.close();
   child.kill();
 }})().catch((err) => {{
@@ -163,6 +169,9 @@ function get(url) {{
         early_scores = payload["histEarly"].split("|", 1)[-1]
         assert ready_scores != early_scores
         assert payload["liveBefore"], "live funds table did not stay on live updates"
+        assert payload["cumBase"] == "累計名次指數（合併）"
+        assert payload["cumWin"] == "累計名次指數（獨贏）"
+        assert "沒有組合賠率" in payload["cumQin"]
 
         last = store.load_scene(6, date_id=571)[-1]
         store.append(

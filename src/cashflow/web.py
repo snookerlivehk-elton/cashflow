@@ -357,6 +357,9 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .pool-switch button.active { background: var(--accent); border-color: var(--accent); color: #04140c; }
   .pool-index { overflow-x: auto; }
+  .interval-cum { margin-top: 1.6rem; padding-top: 1rem; border-top: 1px solid #3a4858; overflow-x: auto; }
+  .interval-cum h3 { margin: 0 0 0.5rem; font-size: 1.05rem; }
+  #poolIntervalBase { overflow-x: auto; }
   .pool-note { margin: 0 0 0.4rem; font-size: 0.8rem; color: var(--muted); }
   @media (max-width: 640px) { .pool-index th, .pool-index td { padding: 0.45rem 0.3rem; } }
   .cp-meta { font-size: 0.78rem; color: var(--muted); margin-bottom: 0.5rem; }
@@ -3999,6 +4002,13 @@ function bindPoolIndex() {
     alt.innerHTML = '<p class="pool-note" id="' + view.prefix + 'Hint"></p><div class="cp-meta" id="'
       + view.prefix + 'Meta"></div><div id="' + view.prefix + 'Board"></div>';
     panel.append(bar, base, alt);
+    if (view.kind === 'interval') {
+      const cum = document.createElement('div');
+      cum.className = 'interval-cum';
+      cum.innerHTML = '<h3 id="intervalCumTitle"></h3><div class="cp-meta" id="intervalCumMeta"></div>'
+        + '<div id="intervalCumBoard"></div>';
+      panel.append(cum);
+    }
   });
   renderPoolIndex('live');
   renderPoolIndex('hist');
@@ -4006,6 +4016,7 @@ function bindPoolIndex() {
 function resetPoolIndex(scope) {
   const st = poolIndexState[scope];
   st.data = null; st.key = ''; st.error = ''; st.req += 1;
+  if (scope === 'live') { state.liveRankPoints = null; st.baseError = false; }
   renderPoolIndex(scope);
 }
 async function loadPoolIndex(scope) {
@@ -4029,8 +4040,31 @@ async function loadPoolIndex(scope) {
   }
   renderPoolIndex(scope);
 }
+function renderIntervalCum() {
+  const box = $('intervalCumBoard');
+  if (!box) return;
+  const st = poolIndexState.live;
+  const label = (POOL_INDEX_TABS.find(([key]) => key === st.pool) || ['', ''])[1];
+  $('intervalCumTitle').textContent = '累計名次指數（' + label + '）';
+  $('intervalCumMeta').textContent = '';
+  if (!st.pool) {
+    if (state.liveRankPoints) renderRankPoints('intervalCumBoard', 'intervalCumMeta', state.liveRankPoints);
+    else box.innerHTML = st.baseError ? '<p class="err">累計名次指數載入失敗</p>' : '<p class="empty">載入中…</p>';
+    return;
+  }
+  if (st.key !== poolIndexKey('live')) { box.innerHTML = '<p class="empty">載入中…</p>'; return; }
+  if (st.error) { box.innerHTML = '<p class="err">累計名次指數載入失敗</p>'; return; }
+  const part = st.data.pools[st.pool].rank_points;
+  if (!(part.leaderboard || []).length) {
+    box.innerHTML = '<p class="empty">' + (part.empty_reason || '尚無資料') + '</p>';
+    return;
+  }
+  renderRankPoints('intervalCumBoard', 'intervalCumMeta', part);
+  $('intervalCumMeta').textContent = $('intervalCumMeta').textContent.replace('參考', '展示');
+}
 function renderPoolIndex(scope) {
   const st = poolIndexState[scope];
+  if (scope === 'live') renderIntervalCum();
   POOL_INDEX_VIEWS.filter((view) => view.scope === scope).forEach((view) => {
     const base = $(view.prefix + 'Base');
     if (!base) return;
@@ -4094,10 +4128,14 @@ async function loadRankPoints(seq, scene) {
     if (!res.ok) throw new Error(data.error || res.statusText);
     state.liveRankPoints = data;
     renderRankPoints('rankPointsBoard', 'rankPointsMeta', data);
+    poolIndexState.live.baseError = false;
+    if (!poolIndexState.live.pool) renderIntervalCum();
     renderLiveOverview();
   } catch (e) {
     if (!liveLoadCurrent(seq, scene)) return;
     state.liveRankPoints = null;
+    poolIndexState.live.baseError = true;
+    if (!poolIndexState.live.pool) renderIntervalCum();
     $('rankPointsBoard').innerHTML = '<p class="err">' + (e.message || e) + '</p>';
     if ($('rankPointsMeta')) $('rankPointsMeta').textContent = '';
     renderLiveOverview();
