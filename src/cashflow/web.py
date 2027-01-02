@@ -472,7 +472,7 @@ PAGE_HTML = """<!DOCTYPE html>
     min-width: var(--fund-name-col, calc(4em + 12px));
     max-width: none; white-space: nowrap; overflow: visible; text-overflow: clip;
   }
-  table.funds .fund-odds { width: 3.7rem; }
+  table.funds .fund-odds { width: 4.15rem; }
   table.funds .score { width: 2.55rem; }
   table.funds .fund-dbl { width: 2.7rem; color: var(--muted); }
   table.funds .fund-sort {
@@ -533,6 +533,10 @@ PAGE_HTML = """<!DOCTYPE html>
     font-size: 0.62rem; line-height: 1; font-weight: 800;
     display: inline-flex; align-items: center; justify-content: center;
   }
+  .fund-pick-wrap { display: inline-flex; align-items: center; gap: 0.18rem; }
+  .fund-burst-n {
+    min-width: 1.05rem; color: #9b0f1a; font-size: 0.72rem; font-weight: 800; line-height: 1;
+  }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
   table.funds thead .horse-name,
   table.funds thead .horse-name .fund-sort { color: #fff; text-align: center; }
@@ -545,8 +549,8 @@ PAGE_HTML = """<!DOCTYPE html>
     cursor: pointer; padding: 0;
   }
   table.funds .odds.fly { color: #c05612; font-weight: 800; }
-  table.funds .odds.chase { color: #1e5bb8; font-weight: 800; }
-  table.funds .odds .tag { display: inline-block; margin-left: 3px; font-size: 0.7rem; font-weight: 800; }
+  table.funds .odds.back { color: #1e5bb8; font-weight: 800; }
+  table.funds .odds .tag { display: inline-block; margin-left: 3px; font-size: 0.72rem; font-weight: 800; }
   table.funds .score { font-weight: 700; }
   table.funds .score.anom { background: #2e9a3a !important; color: #fff; }
   table.funds .score.severe { background: #8a4b22 !important; color: #fff; }
@@ -976,7 +980,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
-      <p class="hint">展示用單場資金表，每匹馬一行，並顯示馬名。沒有資料就留空。分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。連贏、位置Q 沒有組合賠率時這兩類不加。孖寶上、孖寶下欄留空，未有每個節點組合賠率前不顯示、不估算。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。落飛標在獨贏賠率，位置追趕標在位置賠率。分類流入達到現行突發門檻時，數字用深紅粗體，並以綠色標異常；超過門檻 4 倍以棕色標非常異常。馬號旁的突是合計突發次數，0 次不顯示。表上方可用左邊指數選擇看綜合指數、落飛指數及其他指數前 6，按下總覽列出各類前 6，不計入分類分數。預設按熱錢由高至低，可點欄名改排。未開跑場次即時更新。即日已跑完場次可在同一介面以 1 分鐘快照回放，只顯示該分鐘已累計的投注額和分數，不重算區間。臨場和回放在同一時刻的累計數字相同。指數、突發、落飛、位置追趕仍按原來時間格。點馬號可看該馬分類分數和賠率。此表不進入正式綜合指數，也不改突發正式計分。</p>
+      <p class="hint">展示用單場資金表，每匹馬一行，並顯示馬名。沒有資料就留空。分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。連贏、位置Q 沒有組合賠率時這兩類不加。孖寶上、孖寶下欄留空，未有每個節點組合賠率前不顯示、不估算。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起對照不晚於 30 秒前的最後一幀。臨場和歷史時間軸用同一套快照時間。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：落飛用上三角，回飛用下三角，持平用「-」。位置不顯示位置賠率3'。分類流入和熱錢以這一段對照判斷；金額門檻和超過 4 倍仍用現行絕對門檻。達到門檻時數字用深紅粗體，並以綠色標異常；超過門檻 4 倍以棕色標非常異常。對照間隔超過 12 分鐘不標。對照欄那一幀在它自己的時刻已有警示時，賠率3' 和熱錢3' 保留那一刻的警示。落飛指數、位置追趕指數只在上方指數區。突發流入指數前 6 補上突發次數。表上方可用左邊指數選擇看綜合指數、落飛指數及其他指數前 6，按下總覽列出各類前 6，不計入分類分數。預設按熱錢由高至低，可點欄名改排。未開跑場次即時更新。即日已跑完場次可在同一介面以 1 分鐘快照回放，只顯示該分鐘已累計的投注額和分數。對照欄和標記跟著該時刻更新。臨場和回放在同一時刻的累計數字相同。點馬號可看該馬分類分數和賠率。此表不進入正式綜合指數，也不改突發正式計分。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
       <div class="fund-detail" id="fundHorseDetail" hidden></div>
@@ -1127,7 +1131,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
-      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。馬號旁的突是合計突發次數。表上方可用左邊指數選擇看各類指數前 6，按下總覽列出各類前 6。預設按熱錢由高至低，可點欄名改排。已跑完場次可用 1 分鐘快照回放，顯示該分鐘已累計的投注額和分數，不重算區間。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
+      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照 3 分鐘前，開跑前 5 分鐘起對照 30 秒前。落飛用上三角，回飛用下三角，持平用「-」。異常與非常異常按這段對照判斷。拖動時間軸時，對照欄和標記跟著該時刻更新。突發流入指數前 6 補上突發次數。表上方可用左邊指數選擇看各類指數前 6，按下總覽列出各類前 6。預設按熱錢由高至低，可點欄名改排。已跑完場次可用 1 分鐘快照回放，顯示該分鐘已累計的投注額和分數。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
       <div class="fund-detail" id="histFundHorseDetail" hidden></div>
@@ -2836,10 +2840,18 @@ function fundScoreCell(cell) {
   if (mark === 'burst' || mark === 'large') cls.push('burst');
   return '<td class="' + cls.join(' ') + '">' + (cell.score_text || '—') + '</td>';
 }
-function fundOddsCell(odds, flag, tag, kind) {
-  const cls = 'fund-odds ' + (flag ? ('odds ' + kind) : 'odds');
-  return '<td class="' + cls + '">' + fmtOdds(odds)
-    + (flag ? '<span class="tag">' + tag + '</span>' : '') + '</td>';
+function fundMoveTag(move) {
+  if (move === 'fly') return '▲';
+  if (move === 'back') return '▼';
+  if (move === 'flat') return '-';
+  return '';
+}
+function fundOddsCell(odds, move) {
+  const tag = fundMoveTag(move);
+  const kind = move === 'fly' || move === 'back' ? move : '';
+  const cls = 'fund-odds odds' + (kind ? (' ' + kind) : '');
+  return '<td class="' + cls + '">' + (odds == null || odds === '' ? '—' : fmtOdds(odds))
+    + (tag ? '<span class="tag">' + tag + '</span>' : '') + '</td>';
 }
 function fundSortState(hist) {
   const key = hist ? 'hist' : 'live';
@@ -2852,6 +2864,8 @@ function fundSortValue(row, key) {
   if (key === 'name') return row.name || '';
   if (key === 'odds_win') return row.odds_win;
   if (key === 'odds_pla') return row.odds_pla;
+  if (key === 'odds_win_ref') return row.odds_win_ref;
+  if (key === 'combined_ref') return row.combined_ref && row.combined_ref.score;
   const cell = row[key];
   if (cell && typeof cell === 'object') return cell.score;
   return cell;
@@ -2906,7 +2920,7 @@ function fundSortHead(label, key, sort, extraClass) {
   return '<th class="' + (extraClass || '') + '"><button type="button" class="fund-sort" data-fund-sort="'
     + key + '">' + label + mark + '</button></th>';
 }
-function fundPickHtml(item, hasResults) {
+function fundPickHtml(item, hasResults, showCount) {
   const horse = item && item.horse != null ? String(item.horse) : '';
   const place = hasResults && item ? item.finish_place : null;
   let cls = 'fund-pick ringed';
@@ -2915,7 +2929,10 @@ function fundPickHtml(item, hasResults) {
   else if (place === 2) { cls += ' p2'; mark = 'P'; }
   else if (place === 3) { cls += ' p3'; mark = 'Q'; }
   else if (place === 4) { cls += ' p4'; }
-  return '<span class="' + cls + '">' + (mark ? '<i class="mark">' + mark + '</i>' : '') + horse + '</span>';
+  const count = showCount && item && item.event_count != null
+    ? '<span class="fund-burst-n" title="突發次數">' + item.event_count + '</span>' : '';
+  return '<span class="fund-pick-wrap"><span class="' + cls + '">'
+    + (mark ? '<i class="mark">' + mark + '</i>' : '') + horse + '</span>' + count + '</span>';
 }
 function fundIndexBoards(summary) {
   const boards = (summary && summary.boards) || [];
@@ -2937,7 +2954,7 @@ function fundSummaryHtml(data, hist) {
   const boards = fundIndexBoards(summary);
   const view = fundIndexView(!!hist);
   const selected = boards.find((board) => board.key === view.selected) || boards[0] || { key: 'consensus', title: '綜合指數', picks: [] };
-  const picks = (rows) => (rows || []).map((item) => fundPickHtml(item, hasResults)).join('')
+  const picks = (rows, showCount) => (rows || []).map((item) => fundPickHtml(item, hasResults, showCount)).join('')
     || '<span class="fund-pick">—</span>';
   const scope = hist ? 'hist' : 'live';
   const label = view.overview ? '總覽' : (selected.title || '綜合指數');
@@ -2959,13 +2976,13 @@ function fundSummaryHtml(data, hist) {
     + '</div>'
     + (view.overview
       ? '<span class="fund-index-label">各類指數前 6</span>'
-      : '<span class="fund-picks">' + picks(selected.picks) + '</span>')
+      : '<span class="fund-picks">' + picks(selected.picks, selected.key === 'sudden') + '</span>')
     + '</div>';
   if (view.overview) {
     boards.forEach((board) => {
       html += '<div class="fund-summary-row">'
         + '<b class="fund-index-label">' + board.title + '</b>'
-        + '<span class="fund-picks">' + picks(board.picks) + '</span></div>';
+        + '<span class="fund-picks">' + picks(board.picks, board.key === 'sudden') + '</span></div>';
     });
   }
   return html + '</div>';
@@ -3009,6 +3026,8 @@ function renderFundBoard(data, boardId, metaId, detailId) {
       data && data.score_rule_zh ? data.score_rule_zh : '1萬＝0.1分',
       data && data.sealed ? '已封盤' : '臨場',
       data && data.as_of ? '快照 ' + shortTime(data.as_of) : '',
+      data && data.ref_at ? '對照 ' + shortTime(data.ref_at) : '',
+      data && data.ref_rule_zh ? data.ref_rule_zh : '',
       data && data.replay ? '回放該分鐘累計' : '',
       data && data.threshold ? '突發門檻沿用現行絕對金額' : '',
       win && !data.threshold ? '間隔過長，不標突發' : '',
@@ -3049,8 +3068,10 @@ function renderFundBoard(data, boardId, metaId, detailId) {
   html += '<div class="fund-wrap"><table class="funds"><thead><tr>'
     + fundSortHead('馬號', 'horse', sort, 'fund-horse')
     + fundSortHead('馬名', 'name', sort, 'horse-name')
+    + fundSortHead("賠率3'", "odds_win_ref", sort, "fund-odds")
     + fundSortHead('獨贏賠率', 'odds_win', sort, 'fund-odds')
     + fundSortHead('位置賠率', 'odds_pla', sort, 'fund-odds')
+    + fundSortHead("熱錢3'", "combined_ref", sort)
     + fundSortHead('熱錢', 'combined', sort)
     + fundSortHead('獨贏分數', 'win', sort)
     + fundSortHead('位置分數', 'pla', sort);
@@ -3060,14 +3081,14 @@ function renderFundBoard(data, boardId, metaId, detailId) {
   html += '<th class="fund-dbl">孖寶上</th><th class="fund-dbl">孖寶下</th>';
   html += '</tr></thead><tbody>';
   sorted.forEach((row) => {
-    const burst = Number(row.burst_count || 0);
     html += '<tr data-horse="' + row.horse + '"><td class="fund-horse">'
       + '<button type="button" class="horse-link" data-fund-horse="' + row.horse + '">' + row.horse + '</button>'
-      + (burst > 0 ? '<span class="fund-burst" title="合計突發次數">突 ' + burst + '</span>' : '')
       + '</td>'
       + '<td class="horse-name">' + (row.name || '') + '</td>'
-      + fundOddsCell(row.odds_win, row.fly, '落', 'fly')
-      + fundOddsCell(row.odds_pla, row.chase, '追', 'chase')
+      + fundOddsCell(row.odds_win_ref, row.odds_win_ref_move)
+      + fundOddsCell(row.odds_win, row.win_move)
+      + fundOddsCell(row.odds_pla, row.pla_move)
+      + fundScoreCell(row.combined_ref)
       + fundScoreCell(row.combined)
       + fundScoreCell(row.win)
       + fundScoreCell(row.pla);
@@ -3079,10 +3100,11 @@ function renderFundBoard(data, boardId, metaId, detailId) {
   html += '<div class="fund-legend">'
     + '<span><i class="fund-swatch green"></i>綠色：異常</span>'
     + '<span><i class="fund-swatch brown"></i>棕色：非常異常</span>'
-    + '<span>橙色獨贏賠率：落飛</span>'
-    + '<span>藍色位置賠率：位置追趕</span>'
+    + '<span>上三角：落飛</span>'
+    + '<span>下三角：回飛</span>'
+    + '<span>「-」：持平</span>'
     + '<span>深紅粗體數字：突發</span>'
-    + '<span>馬號旁「突 N」：合計突發次數</span>'
+    + "<span>賠率3'、熱錢3'：對照幀當時的賠率和熱錢</span>"
     + '<span>孖寶上、孖寶下：未有每個節點組合賠率，不顯示、不估算</span></div>';
   box.innerHTML = html;
   fitFundNameColumn(box.querySelector('table.funds'));
