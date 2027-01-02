@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "74a20d7"
+LIVE_VERSION = "9029eb1"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,17 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-02",
+        "version": "9029eb1",
+        "pr": 91,
+        "title": "資金表指數選單改為多選",
+        "summary": "資金表上方的指數選單改為可多選，並移除總覽。每個選中的指數各顯示一排前 6，內容跟隨時間軸。預設綜合指數，至少保留一個。計分不變。",
+        "features": [
+            "指數可多選",
+            "每個指數一排前 6",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "74a20d7",
