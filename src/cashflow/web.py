@@ -87,6 +87,7 @@ from .hit_rate import incomplete_odds, odds_baseline_ranks
 from .index_rates import build_index_rates
 from .combo_store import ComboStore, default_combo_dir
 from .form_store import default_form_dir
+from .flow_trend import trend_at
 from .fund_frames import FundFrames, horse_names
 from .index_frames import build_index_step
 from .history_views import HistoryViews, ResponseCache, dir_stamp, file_stamp
@@ -780,6 +781,67 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-bar-name { font-size: 0.72rem; color: var(--muted); white-space: nowrap; max-width: 100%; overflow: hidden; }
   .fund-bars-key { margin: 0.5rem 0.2rem 0; gap: 0.3rem 0.8rem; }
   .fund-bars-note { margin: 0.25rem 0.2rem 0; font-size: 0.72rem; color: var(--muted); }
+  .trend-card { max-width: 56rem; margin: 0 0 0.8rem; padding: 1rem 1.2rem; background: #fbfcfb; color: #1a1a1a; border-radius: 8px; font-variant-numeric: tabular-nums; }
+  .trend-title { font-size: 1.3rem; font-weight: 800; line-height: 1.3; }
+  .trend-sub { margin-top: 0.25rem; font-size: 0.85rem; color: #666; }
+  .trend-warn { color: #a8321f; }
+  .trend-grid, .trend-plot { display: flex; }
+  .trend-grid { margin-top: 2rem; }
+  .trend-axis { flex: 0 0 3.2rem; display: flex; flex-direction: column; }
+  .trend-plot { flex: 1 1 0; min-width: 0; }
+  .trend-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 0; margin: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  .trend-track { position: relative; display: flex; justify-content: center; align-items: flex-end; width: 100%; height: 418px; margin-bottom: 0.4rem; }
+  .trend-col .trend-track { background: linear-gradient(#e9ecea, #e9ecea) center / 1px 100% no-repeat, repeating-linear-gradient(to top, #e9ecea 0 1px, transparent 1px 38px); box-shadow: inset 0 1px #e9ecea; }
+  .trend-axis .trend-track span { position: absolute; right: 8px; transform: translateY(50%); font-size: 0.78rem; line-height: 1; color: #777; }
+  .trend-bar { --body: #f3e6cf; --top: #dcc39a; --edge: #c49a5c; position: relative; display: flex; flex-direction: column; width: 78%; max-width: 3.4rem; border: 1px solid var(--edge); transition: height 400ms ease-out; }
+  .trend-col.green .trend-bar { --body: #e3f1d9; --top: #9cc98a; --edge: #6c9a58; }
+  .trend-bar i { display: block; flex-basis: 0; min-height: 0; transition: flex-grow 400ms ease-out; }
+  .trend-top { background: var(--top); border-bottom: 1px solid var(--edge); }
+  .trend-base { background: var(--body); }
+  .trend-text { display: flex; flex-direction: column; align-items: center; font-size: 1rem; line-height: 1.2; color: #1a1a1a; }
+  .trend-text b { font-size: 1.2rem; font-weight: 700; }
+  .trend-bar .trend-text { position: absolute; left: 0; right: 0; bottom: 3px; }
+  .trend-over { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-bottom: 4px; transition: bottom 400ms ease-out; pointer-events: none; }
+  .trend-over .trend-text b { font-size: 0.95rem; }
+  @media (prefers-reduced-motion: reduce) { .trend-bar, .trend-bar i, .trend-over { transition: none; } }
+  .trend-dot { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 2.4rem; height: 2.4rem; border-radius: 50%; font-size: 0.95rem; border: 2px solid #1a1a1a; }
+  .trend-dot.white { background: #fff; color: #1a1a1a; }
+  .trend-dot.red { background: #a8321f; color: #fff; }
+  .trend-row { display: block; height: 1.7rem; line-height: 1.7rem; text-align: center; font-size: 1rem; white-space: nowrap; }
+  .trend-row.t-no { font-size: 1.1rem; font-weight: 700; }
+  .trend-row.t-from { font-size: 0.9rem; color: #777; }
+  .trend-axis .trend-row { text-align: right; padding-right: 8px; font-size: 0.82rem; font-weight: 400; color: #555; }
+  .trend-key { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.6rem; margin-top: 0.7rem; font-size: 0.82rem; color: #444; }
+  .trend-key span { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .trend-key i { display: inline-block; flex: 0 0 auto; width: 1.2rem; height: 0.95rem; border: 1px solid #c49a5c; }
+  .trend-key .trend-k1 { background: #f3e6cf; } .trend-key .trend-k2 { background: #dcc39a; } .trend-key .trend-k3 { background: #9cc98a; border-color: #6c9a58; }
+  .trend-key .trend-dot { width: 1.15rem; height: 1.15rem; border: 2px solid #1a1a1a; }
+  .trend-aside { margin-left: auto; color: #999; font-size: 0.74rem; }
+  @media (max-width: 640px) {
+    .trend-card { padding: 0.7rem 0.3rem; }
+    .trend-title, .trend-sub, .trend-key { padding: 0 0.3rem; }
+    .trend-title { font-size: 1rem; }
+    .trend-sub { font-size: 0.72rem; }
+    .trend-grid { margin-top: 1.4rem; }
+    .trend-axis { flex-basis: 1.75rem; }
+    .trend-track { height: 330px; }
+    .trend-col .trend-track { background-size: 1px 100%, auto; background-image: linear-gradient(#e9ecea, #e9ecea), repeating-linear-gradient(to top, #e9ecea 0 1px, transparent 1px 30px); }
+    .trend-axis .trend-track span { right: 3px; font-size: 0.6rem; }
+    .trend-bar { width: 84%; }
+    .trend-text { font-size: 0.56rem; letter-spacing: -0.05em; }
+    .trend-text b, .trend-over .trend-text b { font-size: 0.7rem; letter-spacing: -0.06em; }
+    .trend-bar .trend-text { bottom: 1px; }
+    .trend-over { gap: 2px; padding-bottom: 2px; }
+    .trend-dot { width: 1.4rem; height: 1.4rem; font-size: 0.58rem; letter-spacing: -0.08em; border-width: 1.5px; }
+    .trend-row { height: 1.25rem; line-height: 1.25rem; font-size: 0.68rem; letter-spacing: -0.04em; }
+    .trend-row.t-no { font-size: 0.8rem; }
+    .trend-row.t-from { font-size: 0.62rem; }
+    .trend-axis .trend-row { padding-right: 3px; font-size: 0.56rem; letter-spacing: -0.06em; }
+    .trend-key { gap: 0.3rem 0.8rem; margin-top: 0.5rem; font-size: 0.68rem; }
+    .trend-key i { width: 0.9rem; height: 0.75rem; }
+    .trend-key .trend-dot { width: 0.9rem; height: 0.9rem; border-width: 1.5px; }
+    .trend-aside { font-size: 0.64rem; }
+  }
   .fund-bars-detail { max-width: 52rem; max-height: 22rem; overflow: auto; margin: 0 0 0.8rem; }
   @media (max-width: 640px) {
     .fund-bars { padding: 0.7rem 0.25rem; }
@@ -1244,6 +1306,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
+      <p class="hint help">顯示每匹馬的<strong>資金趨向指數</strong>，只作展示，不計入綜合指數。棒身是目前獨贏和位置的基礎資金份額，獨贏權重 0.6、位置權重 0.4；棒頂是持續超額流入。時間窗：開跑前 30 分鐘之前只顯示基礎分；其後趨向由開跑前 30 分鐘起計，<strong>封盤</strong>後改由封盤時間倒數。有馬退出或變動時，趨向改由變動後起計。已過表定開跑而尚未封盤時，圓圈改由目前這一幀往回算。規則：分數＝基礎分＋趨向分，最高 100。趨向分 20 以上標綠色。連贏或位置Q 份額比起點升 25% 以上，標 Q 或 QP。白圈是開跑前或封盤前 5 分鐘起指數升 5 分以上，紅圈是 2 分鐘起升 5 分以上；同時符合時只顯示紅圈。柱子按當時獨贏賠率由熱到冷排列，不是按分數排名。點柱子可看該馬資金表詳情。</p>
       <p class="hint help">顯示每匹馬一行的<strong>資金表</strong>，包括馬名，只作展示，不進入正式綜合指數，也不改突發正式計分。時間窗是目前累計投注額，直至<strong>封盤</strong>。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤；封盤後節點由封盤時間倒數，封盤前由表定開跑時間倒數，未到達的節點不能按。左右箭頭每次移動一幀有變化的快照，只顯示該刻已累計的投注額和分數，對照欄和標記跟著該時刻更新。規則：分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。孖寶上、孖寶下欄留空。連贏和位置Q 沒有組合賠率時這兩類不加，也不顯示每匹馬拆分。列表另顯示獨贏賠率3' 和熱錢3'。開跑前 5 分鐘以前，對照取不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起，對照取不晚於 30 秒前的最後一幀。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：上三角：落飛，下三角：回飛，「-」：持平。熱錢和各資金類別以這一段對照判斷，持平或下降不標。3 分鐘窗升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。30 秒窗升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。對照間隔超過 12 分鐘不標。達到時數字用深紅粗體，綠色：異常，棕色：非常異常。正式突發流入指數和突發次數仍用現行絕對金額。突發流入指數前 6 補上突發次數。表上方可多選綜合指數、落飛指數及其他指數，每個選中的指數各列一排前 6，不計入分類分數。指數卡上的六項入圍率是該指數在 T-5 的歷史命中情況，只作對照。預設按熱錢由高至低，可點欄名改排。點馬號可看該馬分類分數和賠率。沒有資料就留空。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
@@ -1395,6 +1458,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
+      <p class="hint">資金趨向指數與臨場相同：只作展示，不計入綜合指數。封盤後由封盤時間倒數，趨向由封盤前 30 分鐘起計。柱子按當時獨贏賠率由熱到冷排列。分數＝基礎分＋趨向分，最高 100。</p>
       <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照 3 分鐘前，開跑前 5 分鐘起對照 30 秒前。落飛用上三角，回飛用下三角，持平用「-」。異常與非常異常按這段對照的升幅和現行絕對金額判斷。持平或下降不標。3 分鐘窗升幅至少 20% 標異常、至少 80% 標非常異常；30 秒窗升幅至少 30% 標異常、至少 80% 標非常異常。正式突發次數不變。切換時間軸時，對照欄和標記跟著該時刻更新。突發流入指數前 6 補上突發次數。表上方可多選指數，每個選中的指數各列一排前 6。預設按熱錢由高至低，可點欄名改排。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤（由封盤時間倒數），左右箭頭每次移動一幀有變化的快照，顯示該刻已累計的投注額和分數。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -3455,6 +3519,8 @@ async function loadFundFrames(st, sig, data) {
   st.loading = false;
   if (doc && doc.ready) {
     st.doc = fundFramesMatch(doc, data) ? doc : null;
+    const trend = flowTrends[st === fundFramesState.hist ? 'hist' : 'live'];
+    if (st.doc && trend && trend.data && trend.el.isConnected) syncFlowTrend(trend.el.parentNode, trend.data, trend.hist, trend.detailId);
     return;
   }
   if (doc) st.doc = null;
@@ -3493,6 +3559,7 @@ function unpackFundFrame(doc, idx) {
 }
 // Bring ``from`` in line with ``to``, touching only what changed.
 function patchFundNode(from, to) {
+  if (from.id === 'flowTrend' || from.id === 'histFlowTrend') return;
   if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) {
     from.replaceWith(to);
     return;
@@ -3903,6 +3970,158 @@ function animateFundBars(box, enter) {
     fundBarsApply(col, h, a, m);
   });
 }
+// 資金趨向指數: light body for base points, darker top for trend points.
+function flowTrendHtml(packed, names, src, final) {
+  const day = (state.raceDates && state.raceDates[String(src.date_id)]) || (packed ? String(packed[1]).slice(0, 10) : '');
+  let html = '<div class="trend-card" data-race="' + fundFramesKey(src) + '"><div class="trend-title">資金趨向指數　' + day + ' 第 ' + src.scene_num + ' 場</div>';
+  if (!packed) return html + '<div class="trend-sub">此刻沒有足夠的獨贏和位置賠率</div></div>';
+  const [start, end, flags, rows] = packed;
+  const has = (c) => flags.indexOf(c) >= 0;
+  const row = (cls, text) => '<span class="trend-row ' + cls + '">' + text + '</span>';
+  const pct = (v) => (v / 110 * 100).toFixed(2) + '%';
+  html += '<div class="trend-sub">' + (final ? '封盤 ' : '') + shortTime(end) + '（香港時間）　'
+    + (has('e') ? '開跑前 30 分鐘之前只顯示基礎分' : has('s') ? '趨向由此刻起計，暫只顯示基礎分' : '趨向由 ' + shortTime(start) + ' 起計') + '</div>';
+  if (has('w')) html += '<div class="trend-sub trend-warn">有馬匹退出或變動，趨向改由變動後起計</div>';
+  if (has('d')) html += '<div class="trend-sub trend-warn">已過表定開跑時間，圓圈改由目前這一幀往回算</div>';
+  let ticks = '';
+  for (let v = 0; v <= 110; v += 10) ticks += '<span style="bottom:' + pct(v) + '">' + v + '</span>';
+  html += '<div class="trend-grid"><div class="trend-axis" aria-hidden="true"><span class="trend-track">' + ticks + '</span>'
+    + row('t-no', '馬號') + row('t-odds', '獨贏') + row('t-from', has('w') ? '變動後' : '30分前')
+    + '</div><div class="trend-plot">';
+  rows.forEach(([horse, odds, before, base, trend, f, rise]) => {
+    const value = Math.min(100, base + trend);
+    const marks = (f.indexOf('q') >= 0 ? ['Q'] : []).concat(f.indexOf('p') >= 0 ? ['QP'] : []);
+    const color = f.indexOf('r') >= 0 ? 'red' : f.indexOf('w') >= 0 ? 'white' : '';
+    const name = String((names || {})[horse] || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const inside = value >= 7 + marks.length * 6;
+    const text = '<span class="trend-text">' + marks.map((m) => '<span>' + m + '</span>').join('') + '<b>' + Math.round(value) + '</b></span>';
+    const tip = horse + ' ' + name + '｜基礎 ' + base.toFixed(1) + ' ＋ 趨向 ' + trend.toFixed(1);
+    html += '<button type="button" class="trend-col' + (f.indexOf('g') >= 0 ? ' green' : '') + '" data-trend-horse="' + horse + '" title="' + tip + '">'
+      + '<span class="trend-track"><span class="trend-bar" style="height:' + pct(value) + '">'
+      + '<i class="trend-top" style="flex-grow:' + trend + (trend > 0 ? '' : ';border:0') + '"></i><i class="trend-base" style="flex-grow:' + base + '"></i>'
+      + (inside ? text : '') + '</span>'
+      + '<span class="trend-over" style="bottom:' + pct(value) + '">'
+      + (color ? '<span class="trend-dot ' + color + '">+' + Math.round(rise) + '</span>' : '')
+      + (inside ? '' : text) + '</span></span>'
+      + row('t-no', horse) + row('t-odds', fmtFundOddsShort(odds))
+      + row('t-from', has('e') ? '—' : fmtFundOddsShort(before)) + '</button>';
+  });
+  const when = (m) => has('d') ? '近 ' + m + ' 分鐘的升幅' : (src.sealed ? '封盤前 ' : '開跑前 ') + m + ' 分鐘起的升幅';
+  return html + '</div></div><div class="trend-key">'
+    + '<span><i class="trend-k1"></i>棒身：基礎資金份額</span>'
+    + '<span><i class="trend-k2"></i>棒頂：持續超額流入</span>'
+    + '<span><i class="trend-k3"></i>綠色：趨向分 20 以上</span>'
+    + '<span>Q／QP：連贏／位置Q 份額升 25% 以上</span></div><div class="trend-key">'
+    + '<span><i class="trend-dot white"></i>' + when(5) + '</span>'
+    + '<span><i class="trend-dot red"></i>' + when(2) + '（升 5 分以上才顯示）</span>'
+    + '<span class="trend-aside">獨立展示，不計入綜合指數</span></div></div>';
+}
+// Columns stay with their horse when the order changes, so each bar animates from its own height.
+function patchFlowTrend(box, html) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const next = tpl.content.firstChild;
+  const card = box.querySelector('.trend-card');
+  const plot = card && card.querySelector('.trend-plot');
+  const nextPlot = next.querySelector('.trend-plot');
+  if (plot && nextPlot && card.getAttribute('data-race') === next.getAttribute('data-race')) {
+    const byHorse = new Map(Array.from(plot.children).map((c) => [c.getAttribute('data-trend-horse'), c]));
+    Array.from(nextPlot.children).forEach((col, i) => {
+      const old = byHorse.get(col.getAttribute('data-trend-horse'));
+      const here = plot.children[i] || null;
+      if (old && old !== here) plot.insertBefore(old, here);
+      else if (!old) plot.insertBefore(col.cloneNode(true), here);
+    });
+    const grid = card.querySelector('.trend-grid');
+    while (grid.previousSibling && grid.previousSibling !== card.firstChild) grid.previousSibling.remove();
+    const nextGrid = next.querySelector('.trend-grid');
+    for (let n = next.firstChild.nextSibling; n !== nextGrid; n = n.nextSibling) card.insertBefore(n.cloneNode(true), grid);
+    patchFundNode(card, next);
+    return;
+  }
+  box.replaceChildren(next);
+  if (!nextPlot || fundBarsCalm() || !nextPlot.offsetParent) return;
+  const parts = Array.from(nextPlot.querySelectorAll('.trend-bar, .trend-over')).map((el) => {
+    const prop = el.classList.contains('trend-bar') ? 'height' : 'bottom';
+    const to = el.style[prop];
+    el.style.transition = 'none'; el.style[prop] = '0%';
+    return [el, prop, to];
+  });
+  void nextPlot.offsetHeight;
+  parts.forEach(([el, prop, to]) => { el.style.transition = 'height 600ms ease-out, bottom 600ms ease-out'; el.style[prop] = to; });
+}
+// 資金趨向指數 under the funds-table timeline. The element outlives redraws of the table.
+const flowTrends = {};
+function flowTrendState(hist) {
+  const key = hist ? 'hist' : 'live';
+  if (!flowTrends[key]) {
+    const el = document.createElement('div');
+    el.id = hist ? 'histFlowTrend' : 'flowTrend';
+    flowTrends[key] = { el: el, hist: !!hist, race: '', want: '', steps: {}, busy: false, data: null, detailId: '' };
+    const st = flowTrends[key];
+    el.onclick = (ev) => {
+      const col = ev.target.closest('[data-trend-horse]');
+      if (!col || !st.data) return;
+      openFundHorse(col.getAttribute('data-trend-horse'), st.data, st.detailId);
+      const detail = $(st.detailId || 'fundHorseDetail');
+      if (detail) detail.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    };
+  }
+  return flowTrends[key];
+}
+function syncFlowTrend(box, data, hist, detailId) {
+  if (typeof document.createElement !== 'function' || !box.querySelector || !box.insertBefore) return;
+  const st = flowTrendState(hist);
+  const nav = box.querySelector('.fund-replay');
+  const next = nav ? nav.nextSibling : box.firstChild;
+  if (next !== st.el) box.insertBefore(st.el, next);
+  const race = fundFramesKey(data);
+  if (race !== st.race) { st.race = race; st.steps = {}; st.el.replaceChildren(); st.el.shown = ''; }
+  st.data = data; st.detailId = detailId;
+  const at = data.replay ? data.replay_at : '';
+  st.want = at ? at : '@' + (data.as_of || '') + (data.sealed ? 's' : '');
+  const doc = fundFramesFor(data, hist);
+  if (doc && doc.trend) {
+    showFlowTrend(st, doc.trend[fundTimelineIndex(doc.timeline.frames, at)]);
+    return;
+  }
+  if (st.want in st.steps) { showFlowTrend(st, st.steps[st.want]); return; }
+  loadFlowTrend(st);
+}
+async function loadFlowTrend(st) {
+  if (st.busy) return;
+  st.busy = true;
+  try {
+    while (st.data && !(st.want in st.steps)) {
+      const want = st.want, race = st.race, data = st.data;
+      let url = '/api/flow-trend?scene=' + encodeURIComponent(data.scene_num);
+      if (data.date_id != null) url += '&date_id=' + encodeURIComponent(data.date_id);
+      if (data.replay && data.replay_at) url += '&at=' + encodeURIComponent(data.replay_at);
+      let got;
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(res.statusText);
+        got = (await res.json()).trend || null;
+      } catch (e) {
+        if (race === st.race && !st.el.shown) st.el.innerHTML = '<p class="err">資金趨向指數載入失敗</p>';
+        if (race === st.race) return;
+        continue;
+      }
+      if (race !== st.race) continue;
+      st.steps[want] = got;
+    }
+    if (st.data) showFlowTrend(st, st.steps[st.want]);
+  } finally { st.busy = false; }
+}
+function showFlowTrend(st, packed) {
+  const data = st.data;
+  const names = {};
+  (data.rows || []).forEach((r) => { names[r.horse] = r.name; });
+  const html = flowTrendHtml(packed, names, data, !!data.sealed && !data.replay);
+  if (st.el.shown === html) return;
+  st.el.shown = html;
+  patchFlowTrend(st.el, html);
+}
 function renderFundBoard(data, boardId, metaId, detailId, patch) {
   const box = $(boardId || 'moneyListBoard');
   const meta = $(metaId || 'moneyListMeta');
@@ -3994,12 +4213,22 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     + '<span>孖寶上、孖寶下：未有每個節點組合賠率，不顯示、不估算</span></div>';
   const shape = fundFramesKey(data) + '|' + compact + combos + '|' + rows.map((row) => row.horse + '=' + (row.name || '')).join(',');
   if (patch && box.fundShape === shape && box.querySelector('table.funds')) {
-    patchFundHtml(box, html, false);
+    const trendEl = flowTrends[hist ? 'hist' : 'live'];
+    if (trendEl && trendEl.el.parentNode === box) {
+      // Keep the chart in place so its bars can animate.
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      const slot = document.createElement('div');
+      slot.id = trendEl.el.id;
+      tpl.content.insertBefore(slot, tpl.content.childNodes[Array.from(box.childNodes).indexOf(trendEl.el)] || null);
+      patchFundChildren(box, tpl.content);
+    } else patchFundHtml(box, html, false);
   } else {
     box.innerHTML = html;
     fitFundNameColumn(box.querySelector('table.funds'));
   }
   box.fundShape = shape;
+  syncFlowTrend(box, data, hist, detailId);
   box.fundArgs = [data, boardId, metaId, detailId];
   bindFundIndexControls(box, data, boardId, metaId, detailId, hist);
   loadFundRates();
@@ -8019,6 +8248,18 @@ def pool_index_payload(
     return payload
 
 
+def flow_trend_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+    at: str | None = None,
+) -> dict[str, Any]:
+    """資金趨向指數 of one frame. Display only, read only."""
+    snaps, date_id = _scene_snaps(store, scene=scene, date_id=date_id)
+    return {"scene_num": scene, "date_id": date_id, "at": at or None, "trend": trend_at(snaps, at)}
+
+
 def index_step_payload(
     store: JsonlSnapshotStore,
     *,
@@ -9408,6 +9649,26 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     payload["api_version"] = API_VERSION
                     self._json(200, payload)
                     return
+                if path == "/api/v1/flow-trend":
+                    try:
+                        scene = int((qs.get("scene") or [state.default_scene])[0])
+                        date_id = self._optional_date_id(qs)
+                    except (TypeError, ValueError):
+                        self._json(400, {"error": "invalid scene/date_id", "api_version": API_VERSION})
+                        return
+                    at = (qs.get("at") or [None])[0]
+                    self._json(
+                        200,
+                        wrap_fund(
+                            flow_trend_payload(
+                                state.store,
+                                scene=scene,
+                                date_id=request_date_id(state, date_id),
+                                at=str(at) if at else None,
+                            )
+                        ),
+                    )
+                    return
                 if path == "/api/v1/fund-board":
                     try:
                         scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -9759,6 +10020,18 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     scene=scene,
                     date_id=request_date_id(state, date_id),
                     at=str(at) if at else None,
+                ))
+                return
+            if path == "/api/flow-trend":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                at = (qs.get("at") or [None])[0]
+                self._json(200, flow_trend_payload(
+                    state.store, scene=scene, date_id=request_date_id(state, date_id), at=str(at) if at else None,
                 ))
                 return
             if path == "/api/index-step":

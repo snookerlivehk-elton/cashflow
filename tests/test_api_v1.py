@@ -196,6 +196,13 @@ def test_v1_endpoints_without_auth(tmp_path):
         assert res.status == 200
         assert step["api_version"] == "v1"
 
+        conn.request("GET", "/api/v1/flow-trend?scene=5")
+        res = conn.getresponse()
+        trend = json.loads(res.read())
+        assert res.status == 200
+        assert trend["api_version"] == "v1"
+        assert "trend" in trend
+
         conn.request("GET", "/api/v1/pool-index?scene=5")
         res = conn.getresponse()
         pools = json.loads(res.read())
@@ -652,6 +659,7 @@ def test_j18_docs_cover_anomaly_pull():
     assert "/api/v1/fund-board" in text
     assert "/api/v1/pool-index" in text
     assert "/api/v1/index-step" in text
+    assert "/api/v1/flow-trend" in text
     assert "/api/v1/fund-frames" in text
     assert "/api/v1/fund-horse" in text
     assert "1万＝0.1分" in text

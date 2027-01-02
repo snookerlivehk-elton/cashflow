@@ -243,9 +243,14 @@ def test_http_endpoints(tmp_path):
         assert "相對<strong>基準幀</strong>" in html
         assert "只列最高的 6 匹" in html
         assert "落飛是獨贏賠率下跌，回飛是獨贏賠率上升" in html
-        money_help = html.split('id="moneyListPanel"', 1)[1].split("</p>", 1)[0]
-        assert 'class="hint help"' in money_help
-        assert "資金表" in money_help
+        money_panel = html.split('id="moneyListPanel"', 1)[1]
+        trend_help = money_panel.split("</p>", 1)[0]
+        assert 'class="hint help"' in trend_help
+        assert "資金趨向指數" in trend_help
+        assert "封盤" in trend_help
+        assert "不計入綜合指數" in trend_help
+        assert "由熱到冷排列" in trend_help
+        money_help = money_panel.split("資金表</strong>", 1)[1].split("</p>", 1)[0]
         assert "封盤" in money_help
         assert "1萬＝0.1分" in money_help
         assert "/api/anomalies" in html
