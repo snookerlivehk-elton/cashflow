@@ -10,11 +10,11 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "4dca866"
+LIVE_VERSION = "501de1d"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
-    "計分版本 scoring_version 為 5，孖寶不再併入獨贏。"
+    "線上計分版本 scoring_version 為 5，孖寶不再併入獨贏。"
     "572–576 已存的檢查點和模擬投注仍是計分版本 4，標為舊版計分，沒有重建。"
     "這四個賽日仍沒有連贏和位置Q 組合賠率的時間序列，576 起才有。"
     "PR 81 改了區間流入分配，已存的檢查點和模擬投注沒有重建。"
@@ -26,6 +26,17 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-02",
+        "version": "501de1d",
+        "pr": 93,
+        "title": "孖寶獨立，不再併入獨贏計分",
+        "summary": "區間資金、累計名次、累計資金參考、突發流入和檢查點的獨贏流入只計獨贏池，孖寶保持獨立，不納入正式指數。綜合指數權重不變，scoring_version 提高到 5。已存的檢查點和模擬投注保持原樣。",
+        "features": [
+            "孖寶不併入獨贏計分",
+            "scoring_version 提高到 5",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "4dca866",
@@ -1052,13 +1063,6 @@ RELEASES: list[dict[str, Any]] = [
 
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
-    {
-        "pr": 93,
-        "version": "",
-        "status": "未上線",
-        "title": "孖寶獨立，不再併入獨贏計分",
-        "summary": "區間資金、累計名次、累計資金參考、突發流入和檢查點的獨贏流入只計獨贏池，孖寶保持獨立，不納入正式指數。綜合指數權重不變，scoring_version 提高到 5。已存的檢查點和模擬投注保持原樣。",
-    },
     {
         "pr": 82,
         "version": "940ae4d",
