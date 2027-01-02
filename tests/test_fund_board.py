@@ -20,6 +20,7 @@ from cashflow.fund_board import (
     money_to_score,
     odds_move,
     reference_snapshot,
+    rise_mark,
 )
 from cashflow.models import OddsSnapshot, parse_fetched_at
 from cashflow.scoring_version import SCORING_VERSION
@@ -192,6 +193,38 @@ def test_list_marks_fly_back_and_flat_against_reference():
     assert "pla" + "_ref" not in by_horse["1"]
 
 
+def test_rise_mark_needs_percent_and_amount():
+    # 3-minute window: 20% abnormal, 80% very abnormal. Amount must meet threshold.
+    assert rise_mark(119_000, 100_000, 40_000, 180) is None
+    assert rise_mark(120_000, 100_000, 40_000, 180) is None  # 20% but only +20,000
+    assert rise_mark(140_000, 100_000, 40_000, 180) == "burst"
+    assert rise_mark(180_000, 100_000, 40_000, 180) == "large"
+    assert rise_mark(100_000, 100_000, 40_000, 180) is None
+    assert rise_mark(90_000, 100_000, 40_000, 180) is None
+    # 30-second window: 30% abnormal, 80% very abnormal.
+    assert rise_mark(129_000, 100_000, 40_000, 30) is None
+    assert rise_mark(130_000, 100_000, 60_000, 30) is None
+    assert rise_mark(160_000, 100_000, 60_000, 30) == "burst"
+    assert rise_mark(180_000, 100_000, 60_000, 30) == "large"
+    assert rise_mark(200_000, 100_000, None, 30) is None
+
+
+def test_period_threshold_does_not_use_twenty_thousand():
+    early = _dense_series(minutes_before=20, count=40, step_sec=10)
+    early_board = build_fund_board(early)
+    assert early_board["threshold"] == 40_000
+    assert early_board["threshold"] != 20_000
+    late = _dense_series(minutes_before=4.5, count=12, step_sec=5)
+    late_board = build_fund_board(late)
+    assert late_board["ref_lookback_sec"] == 30
+    assert late_board["threshold"] == 60_000
+    assert late_board["threshold"] != 20_000
+    close = _dense_series(minutes_before=4.5, count=20, step_sec=5)
+    close_board = build_fund_board(close)
+    assert close_board["threshold"] == 675_000
+    assert close_board["threshold"] != 20_000
+
+
 def test_alert_window_uses_reference_and_keeps_absolute_threshold():
     snaps = _dense_series(minutes_before=20, count=40, step_sec=10)
     # Large late jump on horse 1 versus the 3-minute reference.
@@ -204,15 +237,16 @@ def test_alert_window_uses_reference_and_keeps_absolute_threshold():
     )
     out = build_fund_board(snaps)
     assert out["threshold"] == 40_000
-    assert out["large_threshold"] == 160_000
+    assert out["threshold"] != 20_000
     assert out["window"]["lookback_sec"] == 180
+    horse = next(row for row in out["rows"] if row["horse"] == "1")
+    ref_money = horse["combined_ref"]["money"]
+    now_money = horse["combined"]["money"]
+    assert horse["combined"]["mark"] == rise_mark(now_money, ref_money, out["threshold"], 180)
+    if now_money <= ref_money:
+        assert horse["combined"]["mark"] is None
     marked = [row for row in out["rows"] if (row["combined"] or {}).get("mark")]
     assert marked
-    horse = next(row for row in out["rows"] if row["horse"] == "1")
-    assert horse["win"]["inflow"] is None or horse["win"]["mark"] in {None, "burst", "large"}
-    # Hot money mark follows the combined inflow against 熱錢3', not a category OR.
-    if horse["combined"]["inflow"] is not None and horse["combined"]["inflow"] >= out["threshold"]:
-        assert horse["combined"]["mark"] in {"burst", "large"}
 
 
 def test_gap_over_twelve_minutes_does_not_mark():

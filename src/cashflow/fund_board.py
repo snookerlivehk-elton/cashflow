@@ -16,7 +16,6 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from .anomalies import (
-    LARGE_INFLOW_MULTIPLE,
     LATE_BUCKET_THRESHOLDS,
     MAX_SHORT_INTERVAL_SEC,
     build_anomaly_boards,
@@ -66,9 +65,12 @@ HINT_ZH = (
     "臨場和歷史時間軸用同一套快照時間。沒有可對照幀時顯示「—」。"
     "獨贏、位置賠率以對照幀比較：落飛用上三角，回飛用下三角，持平用「-」。"
     "位置用同一對照規則，但不顯示位置賠率3'。"
-    "分類流入和熱錢以這一段對照判斷；金額門檻和超過 4 倍仍用現行絕對門檻。"
-    "達到門檻標突發；展示上同時以綠色標異常，超過門檻 4 倍以棕色標非常異常。"
-    "對照間隔超過 12 分鐘不標。其他資金類別用同一規則對照各自前值，但不展示前值。"
+    "熱錢和各資金類別以這一段對照判斷。持平或下降不標。"
+    "3 分鐘窗：升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。"
+    "30 秒窗：升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。"
+    "金額門檻沿用現行各時段絕對門檻。對照間隔超過 12 分鐘不標。"
+    "其他資金類別用同一規則對照各自前值，但不展示前值。"
+    "正式突發流入指數和突發次數仍用現行絕對金額。"
     "對照欄那一幀在它自己的時刻已有警示時，賠率3' 和熱錢3' 保留那一刻的警示。"
     "落飛指數、位置追趕指數和突發流入指數只在上方指數區；突發流入指數前 6 補上次數。"
     "孖寶上、孖寶下欄先留空，未有每個節點組合賠率前不顯示、不估算。"
@@ -81,6 +83,9 @@ HINT_ZH = (
 REF_EARLY_SEC = 180.0
 REF_LATE_SEC = 30.0
 REF_LATE_FROM_MIN = 5.0
+RISE_EARLY_ANOM = 0.20
+RISE_LATE_ANOM = 0.30
+RISE_SEVERE = 0.80
 
 CATEGORY_KEYS = ("win", "pla", "qin", "qpl")
 
@@ -167,11 +172,37 @@ def _inflows(before: OddsSnapshot, after: OddsSnapshot) -> dict[str, dict[str, f
     return {"win": win, "pla": pla, "qin": qin, "qpl": qpl}
 
 
+def rise_mark(
+    now_money: float | None,
+    ref_money: float | None,
+    threshold: float | None,
+    lookback_sec: float | None,
+) -> str | None:
+    """Display alert from holding rise. Flat or down stays unmarked."""
+    if threshold is None or now_money is None or ref_money is None:
+        return None
+    increase = float(now_money) - float(ref_money)
+    if increase <= 0 or increase < float(threshold):
+        return None
+    if float(ref_money) <= 0:
+        pct = float("inf")
+    else:
+        pct = increase / float(ref_money)
+    need = RISE_LATE_ANOM if lookback_sec is not None and float(lookback_sec) <= REF_LATE_SEC else RISE_EARLY_ANOM
+    if pct + 1e-12 < need:
+        return None
+    return "large" if pct + 1e-12 >= RISE_SEVERE else "burst"
+
+
+_MARK_UNSET = object()
+
+
 def _cell(
     money: float | None,
     *,
     inflow: float | None,
     threshold: float | None,
+    mark: Any = _MARK_UNSET,
 ) -> dict[str, Any] | None:
     if money is None:
         return None
@@ -181,7 +212,7 @@ def _cell(
         "score": score,
         "score_text": format_fund_score(score),
         "inflow": inflow,
-        "mark": inflow_mark(inflow, threshold),
+        "mark": inflow_mark(inflow, threshold) if mark is _MARK_UNSET else mark,
     }
 
 
@@ -354,11 +385,31 @@ def odds_move(now_odds: Any, ref_odds: Any) -> str | None:
 
 
 def _period_threshold(now: OddsSnapshot, grid) -> float | None:
-    """Current absolute fund-board threshold. Amount unchanged; window is separate."""
+    """Current absolute fund-board threshold. Amount unchanged; window is separate.
+
+    Uses the published period amounts. The 30-second board does not fall back
+    to the unscaled $20,000 nominal.
+    """
+    minutes = _minutes_to_post(now, grid.post_dt)
+    if minutes is None:
+        minutes = None
+    if minutes is not None:
+        if minutes > 120:
+            return 100_000.0
+        if minutes > 30:
+            return 100_000.0
+        if minutes > 5:
+            return 40_000.0
+        if minutes > 3:
+            return 60_000.0
+        return 675_000.0
     bucket_sec = float(grid.points[-1].bucket_sec) if grid.points else float(FAR_BUCKET_SEC)
     nominal = nominal_gap_sec(now, bucket_sec, post_dt=grid.post_dt)
     if bucket_sec == LATE_BUCKET_SEC and nominal in LATE_BUCKET_THRESHOLDS:
         return float(LATE_BUCKET_THRESHOLDS[nominal])
+    if bucket_sec == LATE_BUCKET_SEC:
+        # 30-second display window: scale the nominal up to 30 seconds, never leave $20,000.
+        return float(scaled_threshold(nominal, LATE_BUCKET_SEC))
     return float(scaled_threshold(nominal, bucket_sec))
 
 
@@ -405,6 +456,8 @@ def _frame_rows(
     now_hold = _holdings(now)
     split_now = _has_combo_split(now)
     flows = _inflows(ref, now) if ref is not None else {k: {} for k in CATEGORY_KEYS}
+    ref_hold = _holdings(ref) if ref is not None else None
+    ref_split = _has_combo_split(ref) if ref is not None else False
 
     past_by_horse: dict[str, dict[str, Any]] = {}
     if attach_ref_columns and ref is not None:
@@ -423,10 +476,12 @@ def _frame_rows(
         cells: dict[str, dict[str, Any] | None] = {}
         for key in CATEGORY_KEYS:
             money = _category_money(now_hold, key, horse, split_now)
+            ref_money = None if ref_hold is None else _category_money(ref_hold, key, horse, ref_split)
             cells[key] = _cell(
                 money,
                 inflow=(flows.get(key) or {}).get(horse),
                 threshold=threshold,
+                mark=rise_mark(money, ref_money, threshold, lookback),
             )
         combined_parts = [cells["win"], cells["pla"]]
         if split_now:
@@ -434,6 +489,14 @@ def _frame_rows(
         combined = _sum_cells(
             combined_parts, threshold=threshold, mark_from_inflow=True
         )
+        if combined is not None:
+            ref_combined = None if ref is None else _plain_combined(ref, horse)
+            combined["mark"] = rise_mark(
+                combined.get("money"),
+                None if ref_combined is None else ref_combined.get("money"),
+                threshold,
+                lookback,
+            )
         ref_win = None if ref is None else ref.win.get(horse)
         ref_pla = None if ref is None else ref.pla.get(horse)
         win_move = None if ref is None else odds_move(now.win.get(horse), ref_win)
@@ -533,7 +596,12 @@ def build_fund_board(
         "rows": rows,
         "window": meta["window"],
         "threshold": threshold,
-        "large_threshold": None if threshold is None else threshold * LARGE_INFLOW_MULTIPLE,
+        "large_threshold": None if threshold is None else threshold,
+        "rise_rule_zh": (
+            "30 秒窗升幅至少 30% 標異常，至少 80% 標非常異常"
+            if meta["lookback"] == REF_LATE_SEC
+            else "3 分鐘窗升幅至少 20% 標異常，至少 80% 標非常異常"
+        ),
         "has_combos": split_now,
         "empty_reason": None,
         "hint_zh": HINT_ZH,

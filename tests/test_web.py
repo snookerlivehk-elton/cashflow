@@ -485,6 +485,9 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert '<span class="up">' not in PAGE_HTML
     assert "綠色：異常" in PAGE_HTML
     assert "棕色：非常異常" in PAGE_HTML
+    assert "升幅至少 20%" in PAGE_HTML
+    assert "升幅至少 30%" in PAGE_HTML
+    assert "升幅至少 80%" in PAGE_HTML
     assert "上三角：落飛" in PAGE_HTML
     assert "下三角：回飛" in PAGE_HTML
     assert "「-」：持平" in PAGE_HTML
