@@ -275,6 +275,18 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .panel h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.3rem; }
   .panel .hint { color: var(--muted); font-size: 0.78rem; margin: 0 0 0.7rem; }
+  .board-help {
+    margin: 0 0 0.75rem; padding: 0.7rem 0.85rem;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(26,34,44,0.55);
+  }
+  .board-help h2 { font-size: 1.02rem; font-weight: 600; margin: 0 0 0.35rem; }
+  .board-help p {
+    margin: 0.28rem 0 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5;
+  }
+  .board-help strong { color: var(--text); font-weight: 600; }
+  .panel .hint.help { line-height: 1.5; font-size: 0.8rem; }
+  .panel .hint.help strong { color: var(--text); font-weight: 600; }
   .curve-tools {
     display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center;
     margin-bottom: 0.55rem;
@@ -1222,6 +1234,11 @@ PAGE_HTML = """<!DOCTYPE html>
     <div id="banner" class="banner"></div>
     <div id="dataDelay" class="data-delay" role="status" hidden></div>
     <div class="scene-nav" id="sceneNav" aria-label="場次"></div>
+    <div class="board-help" id="liveBoardHelp">
+      <h2>怎麼看這些表</h2>
+      <p><strong>資金表（展示）</strong>是臨場首頁。每匹馬一行，顯示馬名和各分類估算投注。熱錢是獨贏、位置、連贏、位置Q 的估算投注額加總後換算，孖寶先不加。列表另有獨贏「賠率3'」和「熱錢3'」，開跑前 5 分鐘以前對照約 3 分鐘前，之後對照約 30 秒前。這張表只供展示，不進入正式綜合指數。表下有異動列，以及資金趨向指數：棒身是基礎資金份額，棒頂是持續超額流入，獨立展示，不計入綜合指數。</p>
+      <p><strong>區間資金指數</strong>看<strong>最近一段滾動時間窗</strong>的資金變化，每次更新都重算。時間窗長度：T-120 前 20 分鐘，T-120 至 T-30 10 分鐘，T-30 至 T-5 1 分鐘，T-5 起 30 秒。全彩池流入是獨贏加位置，有組合賠率時再加連贏和位置Q。孖寶獨立，不計入。新快照若池子和賠率都沒變，保留上一輪排序。封盤後停在封盤前最後一段時間窗。這一頁可用來找剛剛突然湧入的冷馬，以及獨贏或位置哪一邊比較熱。可切換合併、獨贏、位置、連贏和 QP，QP 就是位置Q。累計名次指數在同一頁下方，只作參考。時間軸可回看當時的資金棒形圖、區間資金和累計名次，未封盤場次也可回看。柱子按當時獨贏賠率由熱到冷排列，並分成 T30 前累計、T30 後累計和本次流入。<strong>J18 - 智識算</strong>用目前賠率估算注碼，只在臨場頁。</p>
+    </div>
     <div class="race-card" id="liveRaceCard" aria-label="本場資料"></div>
     <details class="header-pool" id="livePoolFold">
       <summary>彩池與區間數字</summary>
@@ -1259,7 +1276,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="intervalTopPanel" data-section-tab="interval" hidden>
       <h2>區間資金指數</h2>
-      <p class="hint">按最近一段滾動時間窗內的流入排名，每次更新都重算。時間窗長度：T-120 前 20 分鐘，T-120 至 T-30 10 分鐘，T-30 至 T-5 1 分鐘，T-5 起 30 秒。全彩池流入＝獨贏＋位置，有組合賠率時再加連贏和位置Q。孖寶獨立，不計入。缺少組合賠率時仍按獨贏＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後停在封盤前最後一段時間窗。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。時間軸可回看當時的資金棒形圖、區間資金和累計名次，未封盤場次也可回看。棒形圖的新增沿用資金表對照窗：開跑前 5 分鐘以前 3 分鐘，之後 30 秒。柱子按當時獨贏賠率由熱到冷排列，下方另列上一個節點到目前這一幀的流入、佔比和傾向。</p>
+      <p class="hint help">按<strong>最近一段滾動時間窗</strong>內的流入排名，每次更新都重算。時間窗長度：T-120 前 20 分鐘，T-120 至 T-30 10 分鐘，T-30 至 T-5 1 分鐘，T-5 起 30 秒。全彩池流入＝獨贏＋位置，有組合賠率時再加連贏和位置Q。孖寶獨立，不計入。缺少組合賠率時仍按獨贏＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後停在封盤前最後一段時間窗。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。<strong>區間合計</strong>是該馬這一段時間窗的估算流入。頁頂 Δ合計是同一段的彩池增量。時間軸可回看當時的資金棒形圖、區間資金和累計名次，未封盤場次也可回看。棒形圖的新增沿用資金表對照窗：開跑前 5 分鐘以前 3 分鐘，之後 30 秒。柱子按當時獨贏賠率由熱到冷排列，下方另列上一個節點到目前這一幀的流入、佔比和傾向。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
       <div class="interval-cum" id="intervalCum">
@@ -1289,7 +1306,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="cumRefPanel" data-section-tab="cum" hidden>
       <h2>累計資金參考</h2>
-      <p class="hint">檢查點累計全彩池流入只作參考，不是臨場主排名。有組合賠率時累計包含連贏和位置Q；缺少組合賠率時仍是 ΔWIN＋ΔPLA。</p>
+      <p class="hint help">檢查點累計全彩池流入只作參考，不是臨場主排名。孖寶獨立，不計入；有組合賠率時累計包含連贏和位置Q，缺少組合賠率時仍是 ΔWIN＋ΔPLA。切換分頁可看從臨場窗起點累積到該節點的每馬流入。這段累積通常會大於最近一段滾動時間窗的區間合計，用來對照資金是整段累積，還是只在剛剛那一下湧入。</p>
       <div class="cp-tabs" id="cumCpTabs"></div>
       <div class="cp-meta" id="cumCpMeta"></div>
       <div id="cumCpBoard"></div>
@@ -1349,7 +1366,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCumRefPanel" data-section-tab="cum" hidden>
       <h2>累計資金參考</h2>
-      <p class="hint">檢查點累計全彩池流入只作參考，不是臨場主排名。有組合賠率時累計包含連贏和位置Q；缺少組合賠率時仍是 ΔWIN＋ΔPLA。</p>
+      <p class="hint help">從檢查點累積的全彩池流入只作參考，不是排序依據。孖寶獨立，不計入；有組合賠率時包含連贏和位置Q，缺少組合賠率時仍是 ΔWIN＋ΔPLA。可對照區間排名，看資金是整段累積，還是只在某一截湧入。</p>
       <div class="cp-tabs" id="histCumCpTabs"></div>
       <div class="cp-meta" id="histCumCpMeta"></div>
       <div id="histCumCpBoard"></div>

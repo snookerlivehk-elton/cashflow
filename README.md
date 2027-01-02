@@ -52,6 +52,8 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
+Live board copy: **資金表（展示）** is the live home tab. It shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶. The same tab holds the move list and **資金趨向指數**. **區間資金指數** is the money inflow of the latest rolling time window (WIN + PLA, plus 連贏 and 位置Q when stored; 孖寶 is separate and not scored), with bar charts and 累計名次指數 on the same page. **J18 - 智識算** estimates stakes from the current odds. **累計資金參考** keeps cumulative amounts as reference only.
+
 | Route | Purpose |
 | --- | --- |
 | `GET /` | SPA: 臨場 / 歷史 / 運維 |
