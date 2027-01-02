@@ -1,4 +1,4 @@
-"""History funds-table replay must refresh scores when the minute slider moves."""
+"""History funds-table replay must refresh scores when the timeline moves."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def _serve(tmp_path: Path):
     return httpd, state, store, httpd.server_address[1]
 
 
-def test_history_slider_and_live_refresh_in_browser(tmp_path):
+def test_history_timeline_and_live_refresh_in_browser(tmp_path):
     chrome = shutil.which("google-chrome") or shutil.which("google-chrome-stable")
     if not chrome:
         return
@@ -129,8 +129,8 @@ function get(url) {{
   await waitFor("typeof setSectionTab === 'function' ? 'ready' : ''", 20);
   await evalJs("setSectionTab('history', 'money')");
   const histReady = await waitFor("(() => {{ const s = document.querySelector('#histMoneyListBoard [data-fund-replay]'); const t = document.querySelector('#histMoneyListBoard table.funds'); return s && t ? document.getElementById('histMoneyListMeta').textContent + '|' + t.innerText : ''; }})()", 40);
-  await evalJs("(() => {{ const s = document.querySelector('#histMoneyListBoard [data-fund-replay]'); s.value = '0'; s.dispatchEvent(new Event('input', {{bubbles: true}})); }})()");
-  const histEarly = await waitFor("(() => {{ const s = document.querySelector('#histMoneyListBoard [data-fund-replay]'); const t = document.querySelector('#histMoneyListBoard table.funds'); if (!s || !t || s.value !== '0') return ''; const meta = document.getElementById('histMoneyListMeta').textContent; return meta.indexOf('回放') >= 0 ? meta + '|' + t.innerText : ''; }})()", 40);
+  await evalJs("(() => {{ document.querySelector('#histMoneyListBoard [data-fund-node=T-30]').click(); }})()");
+  const histEarly = await waitFor("(() => {{ const s = document.querySelector('#histMoneyListBoard [data-fund-replay]'); const t = document.querySelector('#histMoneyListBoard table.funds'); if (!s || !t || !s.querySelector('[data-fund-node=T-30].active')) return ''; const meta = document.getElementById('histMoneyListMeta').textContent; return meta.indexOf('回放') >= 0 ? meta + '|' + t.innerText : ''; }})()", 40);
   await send('Page.navigate', {{url: 'http://127.0.0.1:' + port + '/?scene=6'}});
   await evalJs("setSectionTab('live', 'money')");
   const liveBefore = await waitFor("(() => {{ const t = document.querySelector('#moneyListBoard table.funds'); const live = document.querySelector('#moneyListBoard .fund-replay'); return t && live && live.textContent.indexOf('臨場即時更新') >= 0 ? document.getElementById('moneyListMeta').textContent + '|' + t.innerText : ''; }})()", 40);
@@ -156,9 +156,9 @@ function get(url) {{
         assert proc.returncode == 0, proc.stderr + proc.stdout
         payload = json.loads(proc.stdout.strip().splitlines()[-1])
         assert payload["histReady"], "history funds table did not load"
-        assert payload["histEarly"], "history slider did not apply the first minute"
+        assert payload["histEarly"], "history timeline did not apply T30"
         assert payload["histReady"] != payload["histEarly"]
-        assert "回放該分鐘累計" in payload["histEarly"]
+        assert "回放該刻累計" in payload["histEarly"]
         ready_scores = payload["histReady"].split("|", 1)[-1]
         early_scores = payload["histEarly"].split("|", 1)[-1]
         assert ready_scores != early_scores

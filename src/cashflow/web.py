@@ -587,7 +587,22 @@ PAGE_HTML = """<!DOCTYPE html>
     display: flex; flex-wrap: wrap; gap: 0.45rem 0.8rem; align-items: center;
     margin: 0 0 0.55rem; font-size: 0.82rem; color: var(--muted);
   }
-  .fund-replay input { width: min(280px, 100%); }
+  .fund-replay[data-fund-replay] { flex-direction: column; align-items: stretch; max-width: 34rem; }
+  .fund-nodes { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
+  .fund-step { display: flex; gap: 0.5rem; align-items: center; }
+  .fund-replay button {
+    min-height: 2.5rem; padding: 0 0.1rem; margin: 0; font: inherit; font-weight: 600;
+    background: var(--panel); color: var(--text); border: 1px solid #3a4858; border-radius: 6px;
+    cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+  }
+  .fund-replay button:disabled { opacity: 0.35; cursor: default; }
+  .fund-nodes button.passed { border-color: var(--accent); color: #7fd3a6; }
+  .fund-nodes button.active { background: var(--accent); border-color: var(--accent); color: #04140c; }
+  .fund-step button { flex: 0 0 3.5rem; font-size: 1rem; }
+  .fund-step button.fund-live { flex: 0 0 auto; padding: 0 0.6rem; font-size: 0.82rem; border-color: var(--accent); }
+  .fund-now { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.3; font-variant-numeric: tabular-nums; }
+  .fund-now strong { color: var(--text); font-size: 1.05rem; }
+  .fund-now span, .fund-replay-note { font-size: 0.74rem; }
   .fund-detail { margin-top: 0.85rem; }
   .fund-detail table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
   .fund-detail th, .fund-detail td { border-bottom: 1px solid var(--line); padding: 0.3rem 0.35rem; text-align: right; }
@@ -1000,7 +1015,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
-      <p class="hint help">顯示每匹馬一行的<strong>資金表</strong>，包括馬名，只作展示，不進入正式綜合指數，也不改突發正式計分。時間窗是目前累計投注額，直至<strong>封盤</strong>；已跑完場次可用 1 分鐘快照回放，只顯示該分鐘已累計的投注額和分數，對照欄和標記跟著該時刻更新。規則：分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。孖寶上、孖寶下欄留空。連贏和位置Q 沒有組合賠率時這兩類不加，也不顯示每匹馬拆分。列表另顯示獨贏賠率3' 和熱錢3'。開跑前 5 分鐘以前，對照取不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起，對照取不晚於 30 秒前的最後一幀。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：上三角：落飛，下三角：回飛，「-」：持平。熱錢和各資金類別以這一段對照判斷，持平或下降不標。3 分鐘窗升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。30 秒窗升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。對照間隔超過 12 分鐘不標。達到時數字用深紅粗體，綠色：異常，棕色：非常異常。正式突發流入指數和突發次數仍用現行絕對金額。突發流入指數前 6 補上突發次數。表上方可用指數選擇看綜合指數、落飛指數及其他指數前 6，按下總覽列出各類前 6，不計入分類分數。預設按熱錢由高至低，可點欄名改排。點馬號可看該馬分類分數和賠率。沒有資料就留空。</p>
+      <p class="hint help">顯示每匹馬一行的<strong>資金表</strong>，包括馬名，只作展示，不進入正式綜合指數，也不改突發正式計分。時間窗是目前累計投注額，直至<strong>封盤</strong>。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤；封盤後節點由封盤時間倒數，封盤前由表定開跑時間倒數，未到達的節點不能按。左右箭頭每次移動一幀有變化的快照，只顯示該刻已累計的投注額和分數，對照欄和標記跟著該時刻更新。規則：分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。孖寶上、孖寶下欄留空。連贏和位置Q 沒有組合賠率時這兩類不加，也不顯示每匹馬拆分。列表另顯示獨贏賠率3' 和熱錢3'。開跑前 5 分鐘以前，對照取不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起，對照取不晚於 30 秒前的最後一幀。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：上三角：落飛，下三角：回飛，「-」：持平。熱錢和各資金類別以這一段對照判斷，持平或下降不標。3 分鐘窗升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。30 秒窗升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。對照間隔超過 12 分鐘不標。達到時數字用深紅粗體，綠色：異常，棕色：非常異常。正式突發流入指數和突發次數仍用現行絕對金額。突發流入指數前 6 補上突發次數。表上方可用指數選擇看綜合指數、落飛指數及其他指數前 6，按下總覽列出各類前 6，不計入分類分數。預設按熱錢由高至低，可點欄名改排。點馬號可看該馬分類分數和賠率。沒有資料就留空。</p>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
       <div class="fund-detail" id="fundHorseDetail" hidden></div>
@@ -1151,7 +1166,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </div>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money" hidden>
       <h2>資金表（展示）</h2>
-      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照 3 分鐘前，開跑前 5 分鐘起對照 30 秒前。落飛用上三角，回飛用下三角，持平用「-」。異常與非常異常按這段對照的升幅和現行絕對金額判斷。持平或下降不標。3 分鐘窗升幅至少 20% 標異常、至少 80% 標非常異常；30 秒窗升幅至少 30% 標異常、至少 80% 標非常異常。正式突發次數不變。拖動時間軸時，對照欄和標記跟著該時刻更新。突發流入指數前 6 補上突發次數。表上方可用左邊指數選擇看各類指數前 6，按下總覽列出各類前 6。預設按熱錢由高至低，可點欄名改排。已跑完場次可用 1 分鐘快照回放，顯示該分鐘已累計的投注額和分數。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
+      <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照 3 分鐘前，開跑前 5 分鐘起對照 30 秒前。落飛用上三角，回飛用下三角，持平用「-」。異常與非常異常按這段對照的升幅和現行絕對金額判斷。持平或下降不標。3 分鐘窗升幅至少 20% 標異常、至少 80% 標非常異常；30 秒窗升幅至少 30% 標異常、至少 80% 標非常異常。正式突發次數不變。切換時間軸時，對照欄和標記跟著該時刻更新。突發流入指數前 6 補上突發次數。表上方可用左邊指數選擇看各類指數前 6，按下總覽列出各類前 6。預設按熱錢由高至低，可點欄名改排。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤（由封盤時間倒數），左右箭頭每次移動一幀有變化的快照，顯示該刻已累計的投注額和分數。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
       <div class="fund-detail" id="histFundHorseDetail" hidden></div>
@@ -2443,6 +2458,7 @@ function liveLoadCurrent(seq, scene) {
 }
 
 function clearLiveSceneView() {
+  state.fundReplayAt = null;
   $('board').innerHTML = '<p class="empty">載入中…</p>';
   $('meta').innerHTML = '';
   $('flags').innerHTML = '';
@@ -2592,6 +2608,7 @@ function paintHistMeta() {
   $('histMeta').innerHTML = html;
 }
 function clearHistSceneView() {
+  state.histFundReplayAt = null;
   state.histFinish = null;
   state.histFinishText = '';
   state.histCurve = null;
@@ -3039,6 +3056,116 @@ function bindFundIndexControls(box, data, boardId, metaId, detailId, hist) {
     };
   });
 }
+function fundTimelineState(hist) {
+  if (!state.fundTimeline) state.fundTimeline = {};
+  const key = hist ? 'hist' : 'live';
+  if (!state.fundTimeline[key]) state.fundTimeline[key] = { node: null, busy: false, again: false, data: null };
+  return state.fundTimeline[key];
+}
+function fundReplayTarget(hist) {
+  return hist ? state.histFundReplayAt : state.fundReplayAt;
+}
+function fundTimelineIndex(frames, at) {
+  if (!at) return frames.length - 1;
+  let idx = 0;
+  for (let i = 0; i < frames.length; i++) {
+    if (frames[i] <= at) idx = i; else break;
+  }
+  return idx;
+}
+function fundTimelineHtml(data, hist) {
+  const tl = data && data.timeline;
+  const frames = (tl && tl.frames) || [];
+  if (!frames.length) return data && !data.sealed ? '<div class="fund-replay">臨場即時更新</div>' : '';
+  const nav = fundTimelineState(hist);
+  const at = fundReplayTarget(hist);
+  const idx = fundTimelineIndex(frames, at);
+  const nodes = tl.nodes || [];
+  const live = !data.sealed;
+  let active = nodes.find((n) => n.key === nav.node && n.fetched_at === frames[idx]);
+  if (!active && (at || !live)) {
+    const hits = nodes.filter((n) => n.fetched_at === frames[idx]);
+    active = hits[hits.length - 1];
+  }
+  let passed = null;
+  if (at || !live) nodes.forEach((n) => { if (n.fetched_at && n.fetched_at <= frames[idx]) passed = n; });
+  let html = '<div class="fund-replay" data-fund-replay="' + (hist ? 'hist' : 'live') + '">'
+    + '<div class="fund-nodes">';
+  nodes.forEach((n) => {
+    const ready = n.status === 'ready';
+    const cls = active === n ? ' class="active"' : (passed === n ? ' class="passed"' : '');
+    const tip = ready ? shortTime(n.fetched_at) : (n.status === 'pending' ? '尚未到達' : '沒有資料');
+    html += '<button type="button" data-fund-node="' + n.key + '"' + cls + ' title="' + tip + '"'
+      + ' aria-pressed="' + (active === n) + '"' + (ready ? '' : ' disabled') + '>' + n.label + '</button>';
+  });
+  html += '</div><div class="fund-step">'
+    + '<button type="button" data-fund-step="-1" aria-label="上一幀" title="上一幀"' + (idx <= 0 ? ' disabled' : '') + '>◀</button>'
+    + '<div class="fund-now" aria-live="polite"><strong>' + shortTime(frames[idx]) + '</strong>'
+    + '<span>' + (active ? active.label + ' · ' : '') + '第 ' + (idx + 1) + '／' + frames.length + ' 幀'
+    + (nav.busy ? ' · 載入中' : '') + '</span></div>'
+    + '<button type="button" data-fund-step="1" aria-label="下一幀" title="下一幀"' + (idx >= frames.length - 1 ? ' disabled' : '') + '>▶</button>';
+  if (live && at) html += '<button type="button" class="fund-live" data-fund-live="1">回到即時</button>';
+  html += '</div><div class="fund-replay-note">'
+    + (live && !at ? '臨場即時更新 · ' : '')
+    + (tl.anchor === 'scheduled' ? '封盤前節點按表定開跑時間 · ' : '')
+    + '只顯示該刻已累計的投注額和分數，不重算區間</div></div>';
+  return html;
+}
+function bindFundTimeline(box, data, hist) {
+  const bar = box.querySelector('[data-fund-replay]');
+  if (!bar) return;
+  const nav = fundTimelineState(hist);
+  nav.data = data;
+  const tl = data.timeline;
+  const frames = tl.frames;
+  const repaint = () => {
+    const old = box.querySelector('[data-fund-replay]');
+    if (!old) return;
+    const focused = old.contains(document.activeElement) ? document.activeElement : null;
+    const attr = focused && ['data-fund-step', 'data-fund-node'].find((a) => focused.hasAttribute(a));
+    const sel = attr ? '[' + attr + '="' + focused.getAttribute(attr) + '"]' : null;
+    old.outerHTML = fundTimelineHtml(data, hist);
+    bindFundTimeline(box, data, hist);
+    const again = sel && box.querySelector(sel);
+    if (again && !again.disabled) again.focus({ preventScroll: true });
+  };
+  const go = async (idx, node) => {
+    const at = idx >= frames.length - 1 ? null : frames[idx];
+    nav.node = node || null;
+    if (hist) state.histFundReplayAt = at; else state.fundReplayAt = at;
+    if (nav.busy) { nav.again = true; repaint(); return; }
+    nav.busy = true;
+    repaint();
+    try {
+      do {
+        nav.again = false;
+        if (hist) await loadHistMoneyList(state.histSceneSeq, state.histDateId, state.histScene);
+        else await loadMoneyList(state.loadSeq, state.scene);
+      } while (nav.again);
+    } finally {
+      nav.busy = false;
+      const now = box.querySelector('[data-fund-replay]');
+      if (now && nav.data) {
+        now.outerHTML = fundTimelineHtml(nav.data, hist);
+        bindFundTimeline(box, nav.data, hist);
+      }
+    }
+  };
+  bar.querySelectorAll('[data-fund-node]').forEach((btn) => {
+    btn.onclick = () => {
+      const node = tl.nodes.find((n) => n.key === btn.getAttribute('data-fund-node'));
+      if (node && node.fetched_at) go(fundTimelineIndex(frames, node.fetched_at), node.key);
+    };
+  });
+  bar.querySelectorAll('[data-fund-step]').forEach((btn) => {
+    btn.onclick = () => {
+      const idx = fundTimelineIndex(frames, fundReplayTarget(hist)) + Number(btn.getAttribute('data-fund-step'));
+      if (idx >= 0 && idx < frames.length) go(idx, null);
+    };
+  });
+  const back = bar.querySelector('[data-fund-live]');
+  if (back) back.onclick = () => go(frames.length - 1, null);
+}
 function renderFundBoard(data, boardId, metaId, detailId) {
   const box = $(boardId || 'moneyListBoard');
   const meta = $(metaId || 'moneyListMeta');
@@ -3055,35 +3182,24 @@ function renderFundBoard(data, boardId, metaId, detailId) {
       data && data.as_of ? '快照 ' + shortTime(data.as_of) : '',
       data && data.ref_at ? '對照 ' + shortTime(data.ref_at) : '',
       data && data.ref_rule_zh ? data.ref_rule_zh : '',
-      data && data.replay ? '回放該分鐘累計' : '',
+      data && data.replay ? '回放該刻累計' : '',
       data && data.threshold ? '突發門檻沿用現行絕對金額' : '',
       win && !data.threshold ? '間隔過長，不標突發' : '',
       rows.length && !data.has_combos ? '連贏、位置Q 尚無組合賠率，不顯示每匹馬拆分' : '',
     ].filter(Boolean).join(' · ');
   }
+  const hist = boardId === 'histMoneyListBoard';
   if (!rows.length) {
-    box.innerHTML = '<p class="empty">' + ((data && data.empty_reason) || '尚無資金資料') + '</p>';
+    const keepNav = data && data.replay;
+    box.innerHTML = (keepNav ? fundTimelineHtml(data, hist) : '')
+      + '<p class="empty">' + ((data && data.empty_reason) || '尚無資金資料') + '</p>';
+    if (keepNav) bindFundTimeline(box, data, hist);
     return;
   }
   const combos = !!data.has_combos;
-  const minutes = (data && data.minutes) || [];
-  const hist = boardId === 'histMoneyListBoard';
   const sort = fundSortState(hist);
   const sorted = fundSortedRows(rows, sort);
-  let html = '';
-  if (data && minutes.length && (data.sealed || data.replay)) {
-    let idx = minutes.length - 1;
-    const at = data.replay_at || data.as_of;
-    const found = minutes.findIndex((item) => item.fetched_at === at);
-    if (found >= 0) idx = found;
-    html += '<div class="fund-replay">回放 1 分鐘快照 '
-      + '<input type="range" min="0" max="' + (minutes.length - 1) + '" value="' + idx
-      + '" data-fund-replay="' + (hist ? 'hist' : 'live') + '">'
-      + '<strong>' + (minutes[idx].label || '') + '</strong>'
-      + '<span>只顯示該分鐘已累計的投注額和分數，不重算區間</span></div>';
-  } else if (data && !data.sealed) {
-    html += '<div class="fund-replay">臨場即時更新</div>';
-  }
+  let html = fundTimelineHtml(data, hist);
   html += '<div class="fund-pools">'
     + fundPoolText('獨贏', pools.WIN)
     + fundPoolText('位置', pools.PLA)
@@ -3150,20 +3266,7 @@ function renderFundBoard(data, boardId, metaId, detailId) {
       renderFundBoard(data, boardId, metaId, detailId);
     };
   });
-  const slider = box.querySelector('[data-fund-replay]');
-  if (slider) {
-    slider.oninput = () => {
-      const item = minutes[Number(slider.value)];
-      if (!item) return;
-      if (hist) {
-        state.histFundReplayAt = item.fetched_at;
-        loadHistMoneyList(state.histSceneSeq, state.histDateId, state.histScene);
-      } else {
-        state.fundReplayAt = item.fetched_at;
-        loadMoneyList(state.loadSeq, state.scene);
-      }
-    };
-  }
+  bindFundTimeline(box, data, hist);
 }
 function fundDetailScore(cell) {
   if (!cell) return '—';
@@ -3215,7 +3318,8 @@ async function loadMoneyList(seq, scene) {
   scene = scene == null ? state.scene : scene;
   try {
     let boardUrl = '/api/fund-board?scene=' + encodeURIComponent(scene);
-    if (state.fundReplayAt) boardUrl += '&at=' + encodeURIComponent(state.fundReplayAt);
+    const replayAt = state.fundReplayAt;
+    if (replayAt) boardUrl += '&at=' + encodeURIComponent(replayAt);
     const [moneyRes, boardRes] = await Promise.all([
       fetch('/api/money-list?scene=' + encodeURIComponent(scene)),
       fetch(boardUrl),
@@ -3223,11 +3327,11 @@ async function loadMoneyList(seq, scene) {
     const money = await moneyRes.json();
     const data = await boardRes.json();
     if (!liveLoadCurrent(seq, scene)) return;
+    if (replayAt !== state.fundReplayAt) return;
     if (!moneyRes.ok) throw new Error(money.error || moneyRes.statusText);
     if (!boardRes.ok) throw new Error(data.error || boardRes.statusText);
     state.liveMoneyList = money;
     state.liveFundBoard = data;
-    if (!data.sealed && !data.replay) state.fundReplayAt = null;
     renderFundBoard(data, 'moneyListBoard', 'moneyListMeta', 'fundHorseDetail');
     paintPoolStrip('livePoolStrip', money);
     renderLiveOverview();
@@ -3243,9 +3347,10 @@ function histMoneyListCurrent(seq, dateId, scene) {
     && Number(state.histScene) === Number(scene);
 }
 async function loadHistMoneyList(seq, dateId, scene) {
+  const replayAt = state.histFundReplayAt;
   try {
     let q = '?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId);
-    if (state.histFundReplayAt) q += '&at=' + encodeURIComponent(state.histFundReplayAt);
+    if (replayAt) q += '&at=' + encodeURIComponent(replayAt);
     const [moneyRes, boardRes] = await Promise.all([
       fetch('/api/money-list?scene=' + encodeURIComponent(scene) + '&date_id=' + encodeURIComponent(dateId)),
       fetch('/api/fund-board' + q),
@@ -3253,6 +3358,7 @@ async function loadHistMoneyList(seq, dateId, scene) {
     const money = await moneyRes.json();
     const data = await boardRes.json();
     if (!histMoneyListCurrent(seq, dateId, scene)) return;
+    if (replayAt !== state.histFundReplayAt) return;
     if (!moneyRes.ok) throw new Error(money.error || moneyRes.statusText);
     if (!boardRes.ok) throw new Error(data.error || boardRes.statusText);
     state.histMoneyList = money;

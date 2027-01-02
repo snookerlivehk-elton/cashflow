@@ -16,6 +16,7 @@ from cashflow.fund_board import (
     build_fund_horse,
     comparison_lookback_sec,
     format_fund_score,
+    fund_timeline,
     minute_snapshots,
     money_to_score,
     odds_move,
@@ -391,8 +392,8 @@ def test_history_fund_replay_keeps_scene_seq():
     from cashflow.web import PAGE_HTML
 
     slider = PAGE_HTML[
-        PAGE_HTML.find("const slider = box.querySelector('[data-fund-replay]')")
-        : PAGE_HTML.find("function fundDetailScore")
+        PAGE_HTML.find("function bindFundTimeline(")
+        : PAGE_HTML.find("function renderFundBoard")
     ]
     assert "loadHistMoneyList(null," not in PAGE_HTML
     assert "loadHistMoneyList(state.histSceneSeq, state.histDateId, state.histScene)" in slider
@@ -500,3 +501,53 @@ def test_fund_board_payload_adds_display_fields_without_changing_scores(tmp_path
     bare = fund_board_payload(store, scene=5, date_id=571)
     # Results stay attached; scores stay the classified holdings.
     assert bare["rows"][0]["combined"]["score"] == out["rows"][0]["combined"]["score"]
+
+
+def _nodes(timeline):
+    return {node["label"]: node for node in timeline["nodes"]}
+
+
+def test_timeline_nodes_count_back_from_seal():
+    snaps = seal_tail(_series())
+    board = build_fund_board(snaps)
+    timeline = board["timeline"]
+    assert [n["label"] for n in timeline["nodes"]] == ["T30", "T15", "T10", "T5", "T3", "T2", "T1", "封盤"]
+    assert timeline["anchor"] == "sealed"
+    nodes = _nodes(timeline)
+    seal_at = parse_fetched_at(board["as_of"])
+    assert nodes["封盤"]["fetched_at"] == board["as_of"] == timeline["frames"][-1]
+    assert parse_fetched_at(nodes["T30"]["target_at"]) == seal_at - timedelta(minutes=30)
+    assert nodes["T5"]["fetched_at"] == (seal_at - timedelta(minutes=5)).isoformat()
+    replay = build_fund_board(snaps, at=nodes["T5"]["fetched_at"])
+    assert replay["timeline"] == timeline
+
+
+def test_timeline_live_nodes_wait_for_scheduled_time():
+    snaps = [s for s in _series() if s.fetched_at <= "2026-12-16T19:52:00+08:00"]
+    timeline = fund_timeline(snaps)
+    nodes = _nodes(timeline)
+    assert timeline["anchor"] == "scheduled"
+    assert nodes["T10"]["fetched_at"] == "2026-12-16T19:50:00+08:00"
+    assert nodes["T5"]["status"] == nodes["封盤"]["status"] == "pending"
+    assert nodes["T5"]["fetched_at"] is None
+    unknown = fund_timeline([replace(s, raw_meta={}) for s in snaps])
+    assert unknown["frames"] and all(n["status"] == "pending" for n in unknown["nodes"])
+
+
+def test_timeline_skips_unchanged_frames_and_marks_missing():
+    snaps = _series()[-13:]
+    quiet = replace(snaps[3], fetched_at=(parse_fetched_at(snaps[3].fetched_at) + timedelta(seconds=20)).isoformat())
+    series = seal_tail(snaps[:4] + [quiet] + snaps[4:])
+    timeline = fund_timeline(series)
+    assert timeline["frames"] == [s.fetched_at for s in snaps]
+    nodes = _nodes(timeline)
+    assert nodes["T30"]["status"] == nodes["T15"]["status"] == "missing"
+    assert nodes["T10"]["status"] == "ready"
+    assert fund_timeline([])["frames"] == []
+
+
+def test_replay_detail_ends_on_selected_frame():
+    snaps = _series()
+    extra = replace(snaps[10], fetched_at=(parse_fetched_at(snaps[10].fetched_at) + timedelta(seconds=30)).isoformat())
+    detail = build_fund_horse(snaps[:11] + [extra] + snaps[11:], "1", at=snaps[10].fetched_at)
+    assert detail["intervals"][-1]["fetched_at"] == snaps[10].fetched_at
