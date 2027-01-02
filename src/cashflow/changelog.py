@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "4a64185"
+LIVE_VERSION = "be54169"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-03"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,17 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-03",
+        "version": "be54169",
+        "pr": 108,
+        "title": "T-3 至 T-1 抓取間隔改為 5 秒，T-1 起改為 3.05 秒",
+        "summary": "抓取和前端刷新間隔：表定開跑前 3 至 1 分鐘由 2 秒改為 5 秒，前 1 分鐘起至封盤（包括延遲開跑）改為 3.05 秒。焦點場次和手動刷新也不快於 3.05 秒，其餘間隔不變。突發門檻改用獨立的間隔表，重試、監察和計分不變。",
+        "features": [
+            "T-3 至 T-1 每 5 秒抓取",
+            "T-1 起每 3.05 秒抓取",
+        ],
+    },
     {
         "date": "2027-01-03",
         "version": "4a64185",
@@ -1200,13 +1211,6 @@ RELEASES: list[dict[str, Any]] = [
 
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
-    {
-        "pr": 108,
-        "version": "",
-        "status": "未上線",
-        "title": "T-3 至 T-1 抓取間隔改為 5 秒，T-1 起改為 3.05 秒",
-        "summary": "抓取和前端刷新間隔：表定開跑前 3 至 1 分鐘由 2 秒改為 5 秒，前 1 分鐘起至封盤（包括延遲開跑）改為 3.05 秒。焦點場次和手動刷新也不快於 3.05 秒，其餘間隔不變。突發門檻改用獨立的間隔表，重試、監察和計分不變。",
-    },
     {
         "pr": 82,
         "version": "940ae4d",
