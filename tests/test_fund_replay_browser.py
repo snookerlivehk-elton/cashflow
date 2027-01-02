@@ -137,7 +137,7 @@ function get(url) {{
   await evalJs("setSectionTab('live', 'interval')");
   const cumBase = await waitFor("(() => {{ const a = document.querySelector('#intervalCumBoard table'); return a && state.liveRankPoints && a.tBodies[0].rows.length === state.liveRankPoints.leaderboard.length && !document.querySelector('#liveSectionTabs [data-section=rank]') ? document.querySelector('#intervalCum h3').firstChild.textContent + document.getElementById('intervalCumTitle').textContent : ''; }})()", 40);
   await evalJs("document.querySelector('#intervalTopPanel [data-pool=WIN]').click()");
-  const cumWin = await waitFor("document.querySelectorAll('#poolIntervalTop6 .fund-pick').length === 3 && document.querySelectorAll('#intervalCumTop6 .fund-pick').length === 3 && document.querySelector('#intervalCumBoard table') && document.getElementById('intervalCumMeta').textContent.indexOf('展示') >= 0 ? document.querySelector('#intervalCum h3').firstChild.textContent + document.getElementById('intervalCumTitle').textContent : ''", 40);
+  const cumWin = await waitFor("document.querySelectorAll('#poolIntervalTop6 .fund-pick').length === 3 && document.querySelector('#poolIntervalTop6 .index-top6-tag').textContent === '獨贏排名指數區間' && document.querySelector('#intervalCumTop6 .index-top6-tag').textContent === '獨贏排名指數累計' && document.querySelectorAll('#intervalCumTop6 .fund-pick').length === 3 && document.querySelector('#intervalCumBoard table') && document.getElementById('intervalCumMeta').textContent.indexOf('展示') >= 0 ? document.querySelector('#intervalCum h3').firstChild.textContent + document.getElementById('intervalCumTitle').textContent : ''", 40);
   await evalJs("document.querySelector('#intervalTopPanel [data-pool=QIN]').click()");
   const cumQin = await evalJs("document.getElementById('intervalCumBoard').textContent + document.getElementById('poolIntervalTop6').textContent + document.getElementById('intervalCumTop6').textContent");
   console.log(JSON.stringify({{cumBase, cumWin, cumQin, histReady, histEarly, liveBefore, minutes: {len(minutes)}}}));
@@ -172,7 +172,7 @@ function get(url) {{
         assert payload["cumBase"] == "累計名次指數（合併）"
         assert payload["cumWin"] == "累計名次指數（獨贏）"
         assert "沒有組合賠率" in payload["cumQin"]
-        assert "前 6" not in payload["cumQin"]
+        assert "排名指數" not in payload["cumQin"]
 
         last = store.load_scene(6, date_id=571)[-1]
         store.append(

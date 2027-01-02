@@ -513,7 +513,8 @@ PAGE_HTML = """<!DOCTYPE html>
     background: linear-gradient(135deg, #f0b429 0%, #ef7a45 55%, #e25b6a 100%);
     color: #fff; font: inherit; font-weight: 800; font-size: 0.92rem;
   }
-  .index-top6-tag { cursor: default; }
+  .index-top6-tag { cursor: default; gap: 0.4rem; }
+  .index-top6-kind { padding: 0.15rem 0.4rem; border-radius: 999px; background: rgba(255, 255, 255, 0.92); color: #b8432f; font-size: 0.75rem; }
   #poolIntervalBase > .fund-summary { position: sticky; left: 0; }
   .fund-index-btn .chev { font-size: 0.72rem; line-height: 1; }
   .fund-index-menu {
@@ -3971,6 +3972,10 @@ async function loadHistCandles(seq, dateId, scene) {
 }
 
 const POOL_INDEX_TABS = [['', '合併'], ['WIN', '獨贏'], ['PLA', '位置'], ['QIN', '連贏'], ['QPL', '位置Q']];
+const INTERVAL_POOL_TABS = POOL_INDEX_TABS.map(([key, label]) => [key, key === 'QPL' ? 'QP' : label]);
+function intervalPoolLabel(pool) {
+  return (INTERVAL_POOL_TABS.find(([key]) => key === pool) || ['', ''])[1];
+}
 const POOL_INDEX_VIEWS = [
   { scope: 'live', kind: 'interval', panel: 'intervalTopPanel', prefix: 'poolInterval' },
   { scope: 'hist', kind: 'rank', panel: 'histRankPointsPanel', prefix: 'histPoolRank' },
@@ -3995,7 +4000,7 @@ function bindPoolIndex() {
     bar.className = 'pool-switch';
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', '彩池切換');
-    bar.innerHTML = POOL_INDEX_TABS.map(([key, label]) =>
+    bar.innerHTML = (cum ? INTERVAL_POOL_TABS : POOL_INDEX_TABS).map(([key, label]) =>
       '<button type="button" data-pool="' + key + '">' + label + '</button>').join('');
     bar.onclick = (ev) => {
       const btn = ev.target.closest('button[data-pool]');
@@ -4175,19 +4180,19 @@ function paintIndexTop6(id) {
   const cum = id === 'intervalCumTop6';
   const places = indexPlaces.places;
   const has = Object.keys(places).length > 0;
-  const label = (POOL_INDEX_TABS.find(([key]) => key === poolIndexState.live.pool) || ['', ''])[1];
+  const label = intervalPoolLabel(poolIndexState.live.pool);
   const picks = rows.filter((r) => r && r.horse != null && (!cum || Number(r.points) > 0)).slice(0, 6)
     .map((r) => fundPickHtml({ horse: r.horse, finish_place: places[String(r.horse)] }, has, false)).join('')
     || '<span class="fund-pick">—</span>';
   box.innerHTML = '<div class="fund-summary-row"><span class="fund-index-btn index-top6-tag">' + label
-    + (cum ? '累計名次' : '區間資金') + '前 6</span><span class="fund-picks">' + picks + '</span></div>';
+    + '排名指數<span class="index-top6-kind">' + (cum ? '累計' : '區間') + '</span></span><span class="fund-picks">' + picks + '</span></div>';
 }
 function renderIntervalCum() {
   setIndexTop6('intervalCumTop6', null);
   const box = $('intervalCumBoard');
   if (!box) return;
   const st = poolIndexState.live;
-  const label = (POOL_INDEX_TABS.find(([key]) => key === st.pool) || ['', ''])[1];
+  const label = intervalPoolLabel(st.pool);
   $('intervalCumTitle').textContent = '（' + label + '）';
   $('intervalCumMeta').textContent = '';
   const frame = indexReplayFrame();
@@ -4233,8 +4238,8 @@ function renderPoolIndex(scope) {
     const frame = scope === 'live' ? indexReplayFrame() : null;
     if (!frame && st.key !== poolIndexKey(scope)) { box.innerHTML = '<p class="empty">載入中…</p>'; return; }
     if (!frame && st.error) { box.innerHTML = '<p class="err"></p>'; box.firstChild.textContent = st.error; return; }
-    const pool = frame
-      ? { ...frame[st.pool], label: POOL_INDEX_TABS.find(([key]) => key === st.pool)[1] }
+    const pool = scope === 'live'
+      ? { ...(frame ? frame[st.pool] : st.data.pools[st.pool]), label: intervalPoolLabel(st.pool) }
       : st.data.pools[st.pool];
     const combo = st.pool === 'QIN' || st.pool === 'QPL';
     hint.textContent = '只計' + pool.label + (st.pool === 'WIN' ? '（不含孖寶）' : combo ? '（每個組合兩匹馬平分）' : '')
