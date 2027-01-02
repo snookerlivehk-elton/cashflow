@@ -1178,7 +1178,7 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
-        "pr": 106,
+        "pr": 107,
         "version": "",
         "status": "未上線",
         "title": "臨場頁新增 J18 - 智識算",
