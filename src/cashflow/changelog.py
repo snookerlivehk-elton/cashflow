@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "8e6c93f"
+LIVE_VERSION = "4a64185"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-03"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,17 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-03",
+        "version": "4a64185",
+        "pr": 107,
+        "title": "臨場頁新增 J18 - 智識算",
+        "summary": "選膽、選腳並輸入本金，按連贏和位置Q 賠率把本金分到各組合，令預計派彩盡量一致。按下計算時鎖定賠率，可重新計算。非賽馬日用最近一場有組合賠率的資料試算，新賽日開始後自動改用當日賠率。只作模擬計算，計分不變。",
+        "features": [
+            "J18 - 智識算等派彩注碼計算機",
+            "新增 /api/stake-calc",
+        ],
+    },
     {
         "date": "2027-01-03",
         "version": "8e6c93f",
@@ -1189,13 +1200,6 @@ RELEASES: list[dict[str, Any]] = [
 
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
-    {
-        "pr": 107,
-        "version": "",
-        "status": "未上線",
-        "title": "臨場頁新增 J18 - 智識算",
-        "summary": "選膽、選腳並輸入本金，按連贏和位置Q 賠率把本金分到各組合，令預計派彩盡量一致。按下計算時鎖定賠率，可重新計算。非賽馬日用最近一場有組合賠率的資料試算，新賽日開始後自動改用當日賠率。只作模擬計算，計分不變。",
-    },
     {
         "pr": 82,
         "version": "940ae4d",
