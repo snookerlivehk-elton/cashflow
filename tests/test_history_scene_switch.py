@@ -200,13 +200,13 @@ function get(url) {{
     const out = await send('Runtime.evaluate', {{expression: expr, awaitPromise: true, returnByValue: true}});
     return out.result && out.result.result ? out.result.result.value : null;
   }}
-  await evalJs("setSectionTab('history', 'checkpoint')");
+  await evalJs("HIDDEN_RACE_TABS.splice(HIDDEN_RACE_TABS.indexOf('cum'), 1); setSectionTab('history', 'cum'); loadHistScene(); 1");
   await evalJs("document.querySelector('#histSceneNav button[data-scene=\\"1\\"]').click()");
   await new Promise((r) => setTimeout(r, 1200));
-      const first = await evalJs("document.getElementById('histCpMeta').textContent + '|' + document.getElementById('histRaceCard').innerText + '|' + document.getElementById('histMeta').innerText");
+      const first = await evalJs("document.getElementById('histCumCpMeta').textContent + '|' + document.getElementById('histRaceCard').innerText + '|' + document.getElementById('histMeta').innerText");
   await evalJs("document.querySelector('#histSceneNav button[data-scene=\\"2\\"]').click()");
   await new Promise((r) => setTimeout(r, 1200));
-      const second = await evalJs("document.getElementById('histCpMeta').textContent + '|' + document.getElementById('histRaceCard').innerText + '|' + document.getElementById('histMeta').innerText + '|' + document.getElementById('histCpBoard').innerText");
+      const second = await evalJs("document.getElementById('histCumCpMeta').textContent + '|' + document.getElementById('histRaceCard').innerText + '|' + document.getElementById('histMeta').innerText + '|' + document.getElementById('histCumCpBoard').innerText");
   console.log(JSON.stringify({{first, second}}));
   ws.close();
   child.kill();
@@ -233,8 +233,8 @@ function get(url) {{
         assert payload["first"] != payload["second"]
         # Scene 2 finish is 8 first and 5 twelfth; scene 1 had 5 third.
         assert "第3名 5號" not in payload["second"]
-        first_time = payload["first"].split("實際時間 ")[-1][:8]
-        second_time = payload["second"].split("實際時間 ")[-1][:8]
+        first_time = payload["first"].split(" · ")[4]
+        second_time = payload["second"].split(" · ")[4]
         assert first_time != second_time
     finally:
         httpd.shutdown()

@@ -349,7 +349,7 @@ def test_rank_points_http_and_ui_copy(tmp_path):
         conn.request("GET", "/")
         html = conn.getresponse().read().decode()
         assert "累計名次指數" in html
-        assert "歷史累計名次指數" in html
+        assert 'id="histIntervalTopPanel"' in html
         assert "參考用，不取代區間資金指數" in html
         assert "封盤後榜凍結在封盤時的累計" in html
         assert "/api/rank-points" in html
@@ -358,7 +358,7 @@ def test_rank_points_http_and_ui_copy(tmp_path):
         live_html = html[html.find('id="view-live"') : html.find('id="view-history"')]
         hist_html = html[html.find('id="view-history"') : html.find('id="view-ops"')]
         assert "累計名次指數" in live_html
-        assert "歷史累計名次指數" in hist_html
+        assert 'id="histIntervalTopPanel"' in hist_html
 
         conn.request("GET", "/api/rank-points?scene=5")
         payload = json.loads(conn.getresponse().read())
@@ -387,7 +387,7 @@ def test_rank_points_http_and_ui_copy(tmp_path):
 
 def test_page_html_keeps_reference_label_and_fengpan():
     assert "累計名次指數" in PAGE_HTML
-    assert "歷史累計名次指數" in PAGE_HTML
+    assert 'id="histIntervalTopPanel"' in PAGE_HTML
     assert "參考用，不取代區間資金指數" in PAGE_HTML
     assert "密封" not in PAGE_HTML
     assert "封盤" in PAGE_HTML

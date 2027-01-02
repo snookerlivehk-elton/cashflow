@@ -20,7 +20,6 @@ from .combo_inflow import combo_delta, combo_ready
 from .index_cache import interval_cached
 from .leaderboard import race_state_for
 from .lifecycle import (
-    cadence_for_minutes_to_post,
     estimate_minutes_from_time_bar,
     should_attribute,
 )
@@ -123,6 +122,18 @@ def scheduled_post_time(snapshots: list[OddsSnapshot]):
     return None
 
 
+# Minutes to post -> nominal gap used to pick a threshold. Kept apart from the
+# polling schedule so that changing how often data is fetched leaves scoring alone.
+_NOMINAL_GAPS = ((120, 300.0), (30, 120.0), (15, 15.0), (5, 10.0), (3, 5.0))
+
+
+def _nominal_gap_for(minutes: float) -> float:
+    for limit, gap in _NOMINAL_GAPS:
+        if minutes > limit:
+            return gap
+    return 2.0
+
+
 def nominal_gap_sec(
     snap: OddsSnapshot,
     duration_sec: float,
@@ -144,13 +155,7 @@ def nominal_gap_sec(
     if minutes is None:
         minutes = estimate_minutes_from_time_bar(snap.time_bar)
     if minutes is not None:
-        gap = float(
-            cadence_for_minutes_to_post(
-                minutes, lifecycle=attribution_lifecycle(snap.lifecycle), time_bar=snap.time_bar
-            )
-        )
-        if gap in NOMINAL_THRESHOLDS:
-            return gap
+        return _nominal_gap_for(minutes)
     life = attribution_lifecycle(snap.lifecycle) or ""
     if life == "AT_POST":
         return 2.0

@@ -535,7 +535,7 @@ def test_history_page_has_candle_tab():
     assert "histCandleCanvas" not in live
     assert "佔比上升" not in PAGE_HTML
     assert "佔比回落" not in PAGE_HTML
-    assert "估算" not in hist[hist.find("資金陰陽燭") : hist.find("歷史區間排名曲線")]
+    assert "估算" not in hist[hist.find("資金陰陽燭") : hist.find("模擬投注回報")]
 
 
 def test_official_scoring_constants_unchanged():

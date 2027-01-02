@@ -57,6 +57,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 | GET | `/api/v1/index-boards?scene=&date_id=` | 落飞指数 + 位置追赶指数。都从基准帧累计到当下，封盘后冻结在封盘节点。不是区间资金指数。历史可带 `date_id` |
 | GET | `/api/v1/consensus?scene=&date_id=` | 综合指数：六种排序按名次换分后加总，只返回综合分最高的 6 匹。历史可带 `date_id` |
 | GET | `/api/v1/picks?board=&scene=` | 统计总览中某一指数的临场前 6 名马号，按名次排列。只取当前赛马日 |
+| GET | `/api/v1/stake-calc?scene=&date_id=&pool=&banker=&legs=&budget=` | 智识算试算。只读，不落注，也不改正式指数。不带 `pool` 时只返回该场连赢、位置Q 赔率；带 `pool` 时按本金分配注码，每注 $10。封盘后用最后记录的赔率。历史可带 `date_id` |
 | GET | `/api/v1/live-picks?board=&scene=` | 临场总览某一策略当前靠前马号。`board` 与场次对照见 [live-picks-api.zh-CN.md](live-picks-api.zh-CN.md) |
 
 ## 响应示例
@@ -424,6 +425,10 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
   ]
 }
 ```
+
+### `GET /api/v1/stake-calc?scene=5`
+
+返回智识算所需的连赢、位置Q 赔率。加上 `pool=QIN` 或 `QPL` 或 `BOTH`，以及 `legs` 和 `budget` 后，返回各组合注码。`banker` 可选。只读。
 
 ### `GET /api/v1/picks?board=consensus&scene=5`
 
