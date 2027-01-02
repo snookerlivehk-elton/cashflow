@@ -73,7 +73,7 @@ def test_board_one_row_per_horse_without_combo_split():
     assert "rise" not in row["win"]
     assert "rise" not in row["pla"]
     assert "DBL" not in out["pools"]
-    assert SCORING_VERSION == 4
+    assert SCORING_VERSION == 5
 
 
 def test_combo_split_only_when_stored(tmp_path):

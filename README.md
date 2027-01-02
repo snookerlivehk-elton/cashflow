@@ -52,7 +52,7 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
-Live board copy: **資金表（展示）** shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶; **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (獨贏側 + 位置, where 獨贏側 is WIN plus 孖寶, plus 連贏 and 位置Q when stored), with 累計名次指數 under the same page; **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
+Live board copy: **資金表（展示）** shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶; **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (WIN + PLA, plus 連贏 and 位置Q when stored; 孖寶 is separate and not scored), with 累計名次指數 under the same page; **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
@@ -310,7 +310,7 @@ cashflow results --store data/snapshots.jsonl
 
 ### Scoring version and rebuild
 
-Checkpoints and 模擬投注 records carry `scoring_version` (currently 3; unversioned records count as 1). Online reads keep older records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
+Checkpoints and 模擬投注 records carry `scoring_version` (currently 5; 孖寶 is independent and excluded from official scoring; unversioned records count as 1). Online reads keep older records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
 
 ```bash
 cashflow rebuild --date-id 572          # dry run: show differences

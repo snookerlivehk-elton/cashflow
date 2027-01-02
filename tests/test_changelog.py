@@ -34,20 +34,21 @@ FORBIDDEN = (
 
 def test_changelog_lists_current_main_and_real_commits():
     payload = changelog_payload()
-    assert payload["current_version"] == "0103a32"
-    assert payload["live_version"] == "0103a32"
-    assert payload["main_version"] == "0103a32"
-    assert CURRENT_VERSION == "0103a32"
-    assert LIVE_VERSION == "0103a32"
-    assert payload["current"]["pr"] == 57
-    assert payload["current_date"] == "2026-12-30"
+    assert payload["current_version"] == "501de1d"
+    assert payload["live_version"] == "501de1d"
+    assert payload["main_version"] == "501de1d"
+    assert CURRENT_VERSION == "501de1d"
+    assert LIVE_VERSION == "501de1d"
+    assert payload["current"]["pr"] == 93
+    assert payload["current_date"] == "2027-01-02"
     versions = [item["version"] for item in RELEASES]
-    assert versions[0] == "0103a32"
-    assert versions[1] == "5f8668b"
-    assert versions[2] == "e2573c8"
-    assert versions[3] == "4c63276"
-    assert versions[4] == "22ff6b9"
-    assert versions[5] == "c5df581"
+    assert versions[0] == "501de1d"
+    assert versions[32] == "0103a32"
+    assert versions[33] == "5f8668b"
+    assert versions[34] == "e2573c8"
+    assert versions[35] == "4c63276"
+    assert versions[36] == "22ff6b9"
+    assert versions[37] == "c5df581"
     assert "ce33695" in versions
     assert len(versions) == len(set(versions))
     repo = Path(__file__).resolve().parents[1]
@@ -60,7 +61,7 @@ def test_changelog_lists_current_main_and_real_commits():
             cwd=repo,
         )
         merged = subprocess.check_output(
-            ["git", "merge-base", "--is-ancestor", item["version"], "0103a32"],
+            ["git", "merge-base", "--is-ancestor", item["version"], "501de1d"],
             cwd=repo,
         )
         assert merged == b""
@@ -73,8 +74,8 @@ def test_changelog_lists_current_main_and_real_commits():
         assert "尚未部署到伺服器" not in item["summary"]
     assert MERGED_NOT_DEPLOYED == []
     assert payload["merged_not_deployed"] == []
-    assert "scoring_version 為 4" in SCORING_VERSION_NOTE
-    assert "572–575" in SCORING_VERSION_NOTE
+    assert "scoring_version 為 5" in SCORING_VERSION_NOTE
+    assert "572–576" in SCORING_VERSION_NOTE
     assert "重建" in SCORING_VERSION_NOTE
     assert "連贏和位置Q" in SCORING_VERSION_NOTE
     assert payload["scoring_note"] == SCORING_VERSION_NOTE
@@ -103,7 +104,8 @@ def test_unreleased_work_is_not_marked_live():
     assert 55 not in open_prs
     assert 56 not in open_prs
     assert 57 not in open_prs
-    assert {15, 13, 17, 21, 23, 24} <= open_prs
+    assert {15, 13, 17, 21, 23, 24, 59, 65, 82} <= open_prs
+    assert set(range(58, 90)) - {59, 65, 82} <= live_prs
     for item in payload["unreleased"]:
         assert item["status"] == "未上線"
         assert item["pr"] not in {row.get("pr") for row in payload["releases"]}
@@ -140,7 +142,12 @@ def test_versions_page_and_api(tmp_path):
         assert ">版本<" in page
         assert 'id="view-versions"' in page
         assert "changelogCurrent" in page
+        assert "501de1d" in page
         assert "0103a32" in page
+        assert "2027-01-02 · 501de1d · PR 93 · 已上線" in page
+        assert "2027-01-02 · 4dca866 · PR 92 · 已上線" in page
+        assert "2027-01-02 · 9029eb1 · PR 91 · 已上線" in page
+        assert "2027-01-02 · 74a20d7 · PR 89 · 已上線" in page
         assert "5f8668b" in page
         assert "e2573c8" in page
         assert "4c63276" in page
@@ -157,15 +164,15 @@ def test_versions_page_and_api(tmp_path):
         assert "PR 53" in page
         assert "PR 52" in page
         assert "目前線上版本" in page
-        assert "目前線上版本是 0103a32" in page
+        assert "目前線上版本是 501de1d" in page
         assert "2026-12-30 · 0103a32 · PR 57 · 已上線" in page
         assert "2026-12-30 · 5f8668b · PR 56 · 已上線" in page
         assert "2026-12-30 · e2573c8 · PR 55 · 已上線" in page
         assert "2026-12-30 · 4c63276 · PR 54 · 已上線" in page
         assert "2026-12-30 · 22ff6b9 · PR 53 · 已上線" in page
         assert "2026-12-30 · c5df581 · PR 52 · 已上線" in page
-        assert "scoring_version 為 4" in page
-        assert "572–575" in page
+        assert "scoring_version 為 5" in page
+        assert "572–576" in page
         assert "市場熱門對照" in page
         assert "模擬投注" in page
         assert "落飛" in page
@@ -180,9 +187,9 @@ def test_versions_page_and_api(tmp_path):
         res = conn.getresponse()
         payload = json.loads(res.read())
         assert res.status == 200
-        assert payload["current_version"] == "0103a32"
-        assert payload["releases"][0]["version"] == "0103a32"
-        assert payload["main_version"] == "0103a32"
+        assert payload["current_version"] == "501de1d"
+        assert payload["releases"][0]["version"] == "501de1d"
+        assert payload["main_version"] == "501de1d"
         assert payload["merged_not_deployed"] == []
         assert any(item["pr"] == 52 for item in payload["releases"])
         assert any(item["pr"] == 53 for item in payload["releases"])

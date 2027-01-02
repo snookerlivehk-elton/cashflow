@@ -181,7 +181,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const kept = box.querySelector('table') === table && document.activeElement === back;
     const stepped = state.histFundReplayAt === times[times.length - 3];
     window.fetch = real;
-    fundIndexView(true).overview = true;
+    fundIndexView(true).selected = doc.boards.map((b) => b[0]);
     let diff = 0;
     const snap = () => {
       const copy = box.cloneNode(true);
