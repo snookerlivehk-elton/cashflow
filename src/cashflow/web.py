@@ -7863,6 +7863,7 @@ class AppState:
                 global_min_interval=min_interval,
                 curve_dir=str(self.curves.directory),
                 retention_race_days=retention_race_days,
+                detach_slow_scenes=True,
             ),
             ops=self.ops,
         )
@@ -8259,9 +8260,7 @@ class AppState:
                         date_id=self.poller.date_id,
                     )
                     self.ops.mark_poll(ok=False)
-                    self.poller._mark_retry()
                 # Honor minutes-to-post / off-meeting sleep from poller.
-                # After a failed request this is the snapshot floor, not cadence.
                 self._stop.wait(self.poller.next_sleep_seconds())
             self.poller_running = False
             log.info("background poller stopped")
