@@ -172,6 +172,12 @@ def _worker_main() -> None:
     except (AttributeError, OSError):
         pass
     job = pickle.loads(sys.stdin.buffer.read())
+    if job.get("views"):
+        from .history_views import build_views, encode_views
+
+        sys.stdout.buffer.write(encode_views(build_views(job)))
+        sys.stdout.buffer.flush()
+        return
     INDEX_CACHE.max_entries = 8
     reuse_intervals(True)
     doc = build_frames(job["snaps"], scene=job["scene"], date_id=job["date_id"], duty=job["duty"])
@@ -210,11 +216,13 @@ class FundFrames:
         self._memory: OrderedDict[tuple[str, bytes], bytes] = OrderedDict()
         self._wanted: OrderedDict[tuple[int, int], None] = OrderedDict()
         self._done: dict[tuple[int, int], tuple[Any, ...]] = {}
-        self._failed: dict[tuple[int, int], float] = {}
+        self._failed: dict[Any, float] = {}
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._child: subprocess.Popen | None = None
+        self.views: Any = None
+        self._wanted_views: OrderedDict[tuple[int, int], None] = OrderedDict()
 
     # --- lookup -------------------------------------------------------
 
@@ -336,11 +344,20 @@ class FundFrames:
                 path.unlink(missing_ok=True)
                 total -= sizes[path]
 
+    def want_views(self, race: tuple[int, int]) -> None:
+        with self._lock:
+            if race in self._wanted_views:
+                return
+            self._wanted_views[race] = None
+            while len(self._wanted_views) > 20:
+                self._wanted_views.popitem(last=False)
+        self._wake.set()
+
     def _run_worker(self, snaps: list[OddsSnapshot], race: tuple[int, int], duty: float) -> bytes:
-        job = pickle.dumps(
-            {"snaps": snaps, "date_id": race[0], "scene": race[1], "duty": duty},
-            protocol=pickle.HIGHEST_PROTOCOL,
-        )
+        return self.run_job({"snaps": snaps, "date_id": race[0], "scene": race[1], "duty": duty})
+
+    def run_job(self, payload: dict[str, Any]) -> bytes:
+        job = pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)
         src = str(Path(__file__).resolve().parent.parent)
         env = dict(os.environ)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [src, env.get("PYTHONPATH")]))
@@ -423,7 +440,40 @@ class FundFrames:
                 return race, stamp, duty
         return None
 
+    def _views_job(self) -> tuple[tuple[int, int], tuple[Any, ...]] | None:
+        if self.views is None:
+            return None
+        live, live_day = self.live_meeting()
+        rows = {(r["date_id"], r["scene_num"]): r for r in self.store.scene_summaries() if r.get("sealed")}
+        with self._lock:
+            wanted = [r for r in self._wanted_views if r in rows]
+            self._wanted_views.clear()
+        order = wanted + [
+            r for r in sorted(rows, key=lambda r: (-r[0], r[1])) if not live or r[0] == live_day
+        ]
+        now = time.monotonic()
+        for race in order:
+            if self._failed.get(("views", race), 0.0) > now:
+                continue
+            prev = rows.get((race[0], race[1] - 1))
+            stamp = (self._stamp(rows[race]), prev and self._stamp(prev))
+            if race in wanted or self.views.stale(race, stamp):
+                return race, stamp
+        return None
+
     def step(self) -> bool:
+        # History views take well under a second each, so they go first.
+        todo = self._views_job()
+        if todo is not None:
+            race, stamp = todo
+            try:
+                if self.views.build(race, stamp):
+                    return True
+            except Exception:  # noqa: BLE001
+                if not self._stop.is_set():
+                    log.exception("history views build failed %s", race)
+            self._failed[("views", race)] = time.monotonic() + 60.0
+            return True
         job = self.next_job()
         if job is None:
             return False
@@ -442,6 +492,8 @@ class FundFrames:
         self._wake.wait(self.start_delay)
         try:
             self.prune()
+            if self.views is not None:
+                self.views.prune()
             if self.directory.is_dir():
                 for tmp in self.directory.glob("*.json.gz.tmp"):
                     tmp.unlink(missing_ok=True)

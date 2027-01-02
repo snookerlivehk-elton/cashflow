@@ -1064,6 +1064,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 98,
+        "version": "",
+        "status": "未上線",
+        "title": "歷史頁改讀預算快照",
+        "summary": "已封盤場次的資金表、各指數、曲線和檢查點預先存成快照，歷史頁同時載入各部分並壓縮傳輸。陰陽燭在打開該分頁時才載入。計分不變。",
+    },
+    {
         "pr": 97,
         "version": "",
         "status": "未上線",
