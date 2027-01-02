@@ -727,50 +727,57 @@ PAGE_HTML = """<!DOCTYPE html>
   .fund-bars-plot.entering .fund-bar-col:nth-child(14) .fund-bar { --bar-delay: 390ms; }
   .fund-bar.still, .fund-bar.still i { transition: none; }
   @media (prefers-reduced-motion: reduce) { .fund-bar, .fund-bar i { transition: none; } }
+  .fund-bars .fund-bar-no { font-size: 1.1rem; font-weight: 700; }
+  .fund-bars .fund-row-chg { height: 1.4rem; line-height: 1.4rem; }
+  .fund-bars .fund-bar-col em { font-style: normal; font-size: 0.85rem; color: #777; white-space: nowrap; }
+  .fund-bars .fund-bar-col em.up { color: #8a5a1c; font-weight: 600; }
+  .fund-bars .fund-bar-name { font-size: 0.74rem; color: #777; }
+  .fund-bars .fund-bars-key { align-items: center; margin: 0.7rem 0 0; gap: 0.4rem 1.4rem; font-size: 0.82rem; color: #444; }
+  .fund-bars .fund-bars-key span { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .fund-bars .fund-bars-key .fund-swatch { width: 1.2rem; height: 0.95rem; margin: 0; border: 1px solid #c49a5c; }
+  .fund-bars .fund-bars-key .fund-bar-add.anom { background: #9cc98a; border-color: #6c9a58; }
+  .fund-bars .fund-bars-key .fund-bar-add.severe { background: #cf6a55; border-color: #a8321f; }
+  .fund-bars .fund-bars-key .fund-lean-key { border-color: #234a73; }
+  .fund-bars .fund-bars-key .fund-lean-key.high { border-color: #4f7fae; }
+  .fund-bars .fund-bars-note { margin: 0.5rem 0 0; font-size: 0.76rem; color: #777; }
+  .fund-bars #indexBars + .fund-bars-detail, .fund-bars #histIndexBars + .fund-bars-detail { max-width: 56rem; }
+  #indexBars + .fund-bars-detail, #histIndexBars + .fund-bars-detail { max-width: 56rem; }
   .fund-bar-base { background: var(--body, #f3e6cf); }
   .fund-bar-add { background: var(--top, #dcc39a); border-bottom: 1px solid var(--edge, #c49a5c); }
   .fund-bar .fund-bar-add { min-height: 6px; flex-shrink: 0; }
   .fund-bar .fund-bar-add.none { min-height: 0; border-width: 0; }
-  .fund-bar-no { font-size: 1.1rem; font-weight: 700; }
-  .fund-row-chg { height: 1.4rem; line-height: 1.4rem; }
-  .fund-bar-col em { font-style: normal; font-size: 0.85rem; color: #777; white-space: nowrap; }
-  .fund-bar-col em.up { color: #8a5a1c; font-weight: 600; }
-  .fund-bar-name { font-size: 0.74rem; color: #777; }
-  .fund-bars .fund-bars-key { align-items: center; margin: 0.7rem 0 0; gap: 0.4rem 1.4rem; font-size: 0.82rem; color: #444; }
-  .fund-bars-key span { display: inline-flex; align-items: center; gap: 0.4rem; }
-  .fund-bars-key .fund-swatch { width: 1.2rem; height: 0.95rem; margin: 0; border: 1px solid #c49a5c; }
-  .fund-bars-key .fund-bar-add.anom { background: #9cc98a; border-color: #6c9a58; }
-  .fund-bars-key .fund-bar-add.severe { background: #cf6a55; border-color: #a8321f; }
-  .fund-bars-key .fund-lean-key { border-color: #234a73; }
-  .fund-bars-key .fund-lean-key.high { border-color: #4f7fae; }
-  .fund-bars-note { margin: 0.5rem 0 0; font-size: 0.76rem; color: #777; }
-  #indexBars + .fund-bars-detail, #histIndexBars + .fund-bars-detail { max-width: 56rem; }
+  .fund-bar-no { margin-top: 0.2rem; font-size: 0.85rem; font-weight: 700; color: #8fc1f5; }
+  .fund-bar-col em { font-style: normal; font-size: 0.68rem; color: var(--muted); white-space: nowrap; letter-spacing: -0.03em; }
+  .fund-bar-col em.up { color: #f0c14a; }
+  .fund-bar-name { font-size: 0.72rem; color: var(--muted); white-space: nowrap; max-width: 100%; overflow: hidden; }
+  .fund-bars-key { margin: 0.5rem 0.2rem 0; gap: 0.3rem 0.8rem; }
+  .fund-bars-note { margin: 0.25rem 0.2rem 0; font-size: 0.72rem; color: var(--muted); }
   .fund-bars-detail { max-width: 52rem; max-height: 22rem; overflow: auto; margin: 0 0 0.8rem; }
   @media (max-width: 640px) {
     .fund-bars { padding: 0.7rem 0.25rem; }
-    .fund-bars-head, .fund-seg-head, .fund-bars .fund-bars-key, .fund-bars-note { padding: 0 0.3rem; }
-    .fund-bars-head b { flex: 1 1 60%; font-size: 1rem; }
-    .fund-bars-head span { order: 2; font-size: 0.72rem; }
-    .fund-bars-grid { margin-top: 1.3rem; }
-    .fund-bars-axis { flex-basis: 1.6rem; }
-    .fund-bars-axis .fund-row, .fund-bars-axis .fund-bar-no, .fund-bars-axis .fund-lean { padding-right: 2px; font-size: 0.62rem; letter-spacing: -0.05em; }
-    .fund-row { font-size: 0.68rem; height: 1.25rem; line-height: 1.25rem; letter-spacing: -0.05em; }
-    .fund-bar-no { font-size: 0.82rem; }
-    .fund-row-chg { height: 1.15rem; line-height: 1.15rem; }
-    .fund-row-seg { height: 1.35rem; line-height: 1.35rem; }
-    .fund-lean { height: 40px; }
-    .fund-lean i { left: 16%; right: 16%; }
-    .fund-seg-head { font-size: 0.74rem; }
-    .fund-bar-track { height: 240px; }
-    .fund-bar-col .fund-bar-track { background-image: linear-gradient(#e9ecea, #e9ecea), repeating-linear-gradient(to top, #e9ecea 0 1px, transparent 1px 30px); }
-    .fund-bars-axis .fund-bar-track span { right: 3px; font-size: 0.6rem; }
-    .fund-bar { width: 86%; }
-    .fund-bar-total, .fund-bar-total.out { font-size: 0.66rem; letter-spacing: -0.07em; }
-    .fund-bar-col em { font-size: 0.62rem; letter-spacing: -0.07em; }
-    .fund-bar-name { display: none; }
+    .fund-bars .fund-bars-head, .fund-bars .fund-seg-head, .fund-bars .fund-bars-key, .fund-bars .fund-bars-note { padding: 0 0.3rem; }
+    .fund-bars .fund-bars-head b { flex: 1 1 60%; font-size: 1rem; }
+    .fund-bars .fund-bars-head span { order: 2; font-size: 0.72rem; }
+    .fund-bars .fund-bars-grid { margin-top: 1.3rem; }
+    .fund-bars .fund-bars-axis { flex-basis: 1.6rem; }
+    .fund-bars .fund-bars-axis .fund-row, .fund-bars .fund-bars-axis .fund-bar-no, .fund-bars .fund-bars-axis .fund-lean { padding-right: 2px; font-size: 0.62rem; letter-spacing: -0.05em; }
+    .fund-bars .fund-row { font-size: 0.68rem; height: 1.25rem; line-height: 1.25rem; letter-spacing: -0.05em; }
+    .fund-bars .fund-bar-no { font-size: 0.82rem; }
+    .fund-bars .fund-row-chg { height: 1.15rem; line-height: 1.15rem; }
+    .fund-bars .fund-row-seg { height: 1.35rem; line-height: 1.35rem; }
+    .fund-bars .fund-lean { height: 40px; }
+    .fund-bars .fund-lean i { left: 16%; right: 16%; }
+    .fund-bars .fund-seg-head { font-size: 0.74rem; }
+    .fund-bars .fund-bar-track { height: 240px; }
+    .fund-bars .fund-bar-col .fund-bar-track { background-image: linear-gradient(#e9ecea, #e9ecea), repeating-linear-gradient(to top, #e9ecea 0 1px, transparent 1px 30px); }
+    .fund-bars .fund-bars-axis .fund-bar-track span { right: 3px; font-size: 0.6rem; }
+    .fund-bars .fund-bar { width: 86%; }
+    .fund-bars .fund-bar-total, .fund-bars .fund-bar-total.out { font-size: 0.66rem; letter-spacing: -0.07em; }
+    .fund-bars .fund-bar-col em { font-size: 0.62rem; letter-spacing: -0.07em; }
+    .fund-bars .fund-bar-name { display: none; }
     .fund-bars .fund-bars-key { gap: 0.3rem 0.8rem; font-size: 0.7rem; }
-    .fund-bars-key .fund-swatch { width: 0.9rem; height: 0.75rem; }
-    .fund-bars-note { font-size: 0.68rem; }
+    .fund-bars .fund-bars-key .fund-swatch { width: 0.9rem; height: 0.75rem; }
+    .fund-bars .fund-bars-note { font-size: 0.68rem; }
   }
   .fund-detail { margin-top: 0.85rem; }
   .fund-detail table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
