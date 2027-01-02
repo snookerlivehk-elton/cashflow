@@ -140,7 +140,7 @@ def _bucket_top(snaps, t1, t2, end) -> dict[str, list[str]]:
     return out
 
 
-def build_pool_index(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
+def build_pool_index(snapshots: list[OddsSnapshot], *, with_points: bool = True) -> dict[str, Any]:
     """區間資金 and 累計名次 of 獨贏, 位置, 連贏 and 位置Q in one pass."""
     snaps, seal = sealed_view(snapshots)
     life = effective_lifecycle(snaps, seal)
@@ -154,7 +154,7 @@ def build_pool_index(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
     totals: dict[str, dict[str, int]] = {p: {} for p in POOL_LABELS}
     late: dict[str, dict[str, int]] = {p: {} for p in POOL_LABELS}
     used = {p: 0 for p in POOL_LABELS}
-    for start, point in grid.intervals():
+    for start, point in grid.intervals() if with_points else ():
         t1, t2 = snaps[start], snaps[point.index]
         in_late = is_late_bucket(t2, cutoff)
         top = interval_cached(
@@ -186,7 +186,7 @@ def build_pool_index(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
             }
             continue
         rows: list[dict[str, Any]] = []
-        if grid.start is not None:
+        if grid.start is not None and with_points:
             for horse in field:
                 totals[pool].setdefault(horse, 0)
             ranked = sorted(

@@ -1064,6 +1064,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 94,
+        "version": "",
+        "status": "未上線",
+        "title": "累計排名改為只在八個節點更新",
+        "summary": "區間資金指數頁的累計排名只在時間軸八個節點更新，逐幀時顯示最近一個已過的節點並註明節點。第一個節點之前不顯示排名。區間資金表仍逐幀更新。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

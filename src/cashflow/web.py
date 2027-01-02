@@ -514,6 +514,7 @@ PAGE_HTML = """<!DOCTYPE html>
     color: #fff; font: inherit; font-weight: 800; font-size: 0.92rem;
   }
   .index-top6-tag { cursor: default; }
+  .index-node-note { color: #6b5a2a; font-size: 0.8rem; }
   .fund-index-btn .chev { font-size: 0.72rem; line-height: 1; }
   .fund-index-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; }
   .fund-index-note { color: var(--muted); font-size: 0.8rem; }
@@ -3199,7 +3200,7 @@ function fundTimelineHtml(data, hist) {
   html += '</div><div class="fund-replay-note">'
     + (live && !at ? '臨場即時更新 · ' : '')
     + (tl.anchor === 'scheduled' ? '封盤前節點按表定開跑時間 · ' : '')
-    + (hist === 'index' ? '顯示截至該時刻的區間資金和累計名次' : '顯示該時刻的累計投注額和分數') + '</div></div>';
+    + (hist === 'index' ? '區間資金逐幀更新，累計排名只在節點更新' : '顯示該時刻的累計投注額和分數') + '</div></div>';
   return html;
 }
 const FUND_FRAME_CELLS = ['combined_ref', 'combined', 'win', 'pla', 'qin', 'qpl'];
@@ -4310,6 +4311,13 @@ function resetIndexFrames() {
   fundTimelineState('index').node = null;
   paintIndexTimeline();
 }
+function indexNodeNote() {
+  const f = indexFrames;
+  if (f.at) return f.view ? f.view.nodeNote : '';
+  const nodes = f.doc && f.doc.raw.nodes;
+  const last = nodes && nodes[nodes.length - 1];
+  return last ? last[0] + ' 節點（' + shortTime(last[1]) + '）' : '';
+}
 function indexReplayFrame() {
   return indexFrames.at ? indexFrames.view : null;
 }
@@ -4336,6 +4344,7 @@ async function fetchIndexFrames(token, scene, dateId) {
     f.doc = { timeline: doc.timeline, sealed: true, raw: doc };
     f.pending = false;
     paintIndexTimeline();
+    renderIntervalCum();
     return;
   }
   f.pending = !!(doc && doc.pending) && ++f.tries <= 20;
@@ -4357,11 +4366,13 @@ function paintIndexTimeline() {
 }
 function unpackIndexFrame(doc, idx) {
   const frame = doc.frames[idx];
-  const odds = doc.odds[frame[0]];
+  const node = frame[0] == null ? null : doc.nodes[frame[0]];
+  const first = doc.nodes.length ? doc.nodes[0][0] : 'T30';
   const out = {};
+  out.nodeNote = node ? node[0] + ' 節點（' + shortTime(node[1]) + '）' : '';
   doc.categories.forEach((cat, c) => {
-    const iv = doc.intervals[frame[1][c][0]];
-    const rp = doc.points[frame[1][c][1]];
+    const iv = doc.intervals[frame[1][c]];
+    const rp = node ? node[2][c] : [0, false, '累計排名由 ' + first + ' 節點開始顯示', []];
     out[cat] = {
       interval: {
         window: iv[0] ? { t1: iv[0], t2: iv[1] } : null, delta_pool: iv[2], empty_reason: iv[3],
@@ -4374,7 +4385,7 @@ function unpackIndexFrame(doc, idx) {
       },
       rank_points: {
         usable_intervals: rp[0], frozen: rp[1], empty_reason: rp[2],
-        leaderboard: rp[3].map((r, i) => ({ rank: i + 1, horse: r[0], points: r[1], late_points: r[2], odds_win: odds[r[0]] })),
+        leaderboard: rp[3].map((r, i) => ({ rank: i + 1, horse: r[0], points: r[1], late_points: r[2], odds_win: r[3] })),
       },
     };
   });
@@ -4419,7 +4430,13 @@ function paintIndexTop6(id) {
   const box = $(id);
   if (!box) return;
   const rows = indexPlaces.rows[id];
-  if (!rows) { box.innerHTML = ''; return; }
+  const frame = indexReplayFrame();
+  const part = frame && frame[poolIndexState.live.pool];
+  if (!rows) {
+    box.innerHTML = part && !frame.nodeNote
+      ? '<div class="fund-summary-row"><span class="index-node-note">' + part.rank_points.empty_reason + '</span></div>' : '';
+    return;
+  }
   const places = indexPlaces.places;
   const has = Object.keys(places).length > 0;
   const label = intervalPoolLabel(poolIndexState.live.pool);
@@ -4427,9 +4444,16 @@ function paintIndexTop6(id) {
     .map((r) => fundPickHtml({ horse: r.horse, finish_place: places[String(r.horse)] }, has, false)).join('')
     || '<span class="fund-pick">—</span>';
   box.innerHTML = '<div class="fund-summary-row"><span class="fund-index-btn index-top6-tag">' + label
-    + '排名指數</span><span class="fund-picks">' + picks + '</span></div>';
+    + '排名指數</span><span class="fund-picks">' + picks + '</span>'
+    + (indexNodeNote() ? '<span class="index-node-note">' + indexNodeNote() + '</span>' : '') + '</div>';
 }
 function renderIntervalCum() {
+  paintIntervalCum();
+  const meta = $('intervalCumMeta');
+  const note = indexNodeNote();
+  if (meta && note && meta.textContent) meta.textContent = note + ' · ' + meta.textContent;
+}
+function paintIntervalCum() {
   setIndexTop6('intervalCumTop6', null);
   const box = $('intervalCumBoard');
   if (!box) return;
@@ -4438,8 +4462,7 @@ function renderIntervalCum() {
   $('intervalCumTitle').textContent = '（' + label + '）';
   $('intervalCumMeta').textContent = '';
   const frame = indexReplayFrame();
-  if (frame && !st.pool) { renderRankPoints('intervalCumBoard', 'intervalCumMeta', frame[''].rank_points); return; }
-  if (!st.pool) {
+  if (!frame && !st.pool) {
     if (state.liveRankPoints) renderRankPoints('intervalCumBoard', 'intervalCumMeta', state.liveRankPoints);
     else box.innerHTML = st.baseError ? '<p class="err">累計名次指數載入失敗</p>' : '<p class="empty">載入中…</p>';
     return;
@@ -4452,7 +4475,8 @@ function renderIntervalCum() {
     return;
   }
   renderRankPoints('intervalCumBoard', 'intervalCumMeta', part);
-  $('intervalCumMeta').textContent = $('intervalCumMeta').textContent.replace('參考', '展示');
+  const meta = $('intervalCumMeta');
+  if (st.pool) meta.textContent = meta.textContent.replace('參考', '展示');
 }
 function renderPoolIndex(scope) {
   const st = poolIndexState[scope];
