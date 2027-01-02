@@ -27,7 +27,8 @@ from .api import (
     wrap_ops,
     wrap_replay,
 )
-from .anomalies import build_anomaly_boards
+from .index_cache import cached_anomaly_boards, cached_index_boards, cached_rank_points
+from .pool_index import cached_pool_index
 from .client import J18Client
 from .checkpoint_stats import (
     CHECKPOINT_LABELS,
@@ -64,9 +65,7 @@ from .hypothetical_returns import (
     seal_win_odds,
     normalize_checkpoint_label,
 )
-from .index_boards import build_index_boards
 from .consensus import board_overlap, board_ranks, consensus_from_boards
-from .rank_points import build_interval_rank_points
 from .result_store import ResultStore, default_results_dir
 from .return_store import (
     ReturnStore,
@@ -349,6 +348,16 @@ PAGE_HTML = """<!DOCTYPE html>
   .cp-tabs button.active {
     background: var(--accent); color: #04140c; border-color: transparent; font-weight: 700;
   }
+  .pool-switch { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; max-width: 28rem; margin: 0.5rem 0 0.7rem; }
+  .pool-switch button {
+    min-height: 2.6rem; padding: 0 0.2rem; margin: 0; font: inherit; font-size: 0.9rem; font-weight: 600;
+    background: var(--panel); color: var(--text); border: 1px solid #3a4858; border-radius: 6px;
+    cursor: pointer; touch-action: manipulation;
+  }
+  .pool-switch button.active { background: var(--accent); border-color: var(--accent); color: #04140c; }
+  .pool-index { overflow-x: auto; }
+  .pool-note { margin: 0 0 0.4rem; font-size: 0.8rem; color: var(--muted); }
+  @media (max-width: 640px) { .pool-index th, .pool-index td { padding: 0.45rem 0.3rem; } }
   .cp-meta { font-size: 0.78rem; color: var(--muted); margin-bottom: 0.5rem; }
   .view[hidden] { display: none !important; }
   .ops-grid {
@@ -1874,6 +1883,7 @@ async function boot() {
   syncOverrideControls();
   paintLiveTune();
   bindSectionTabs();
+  bindPoolIndex();
   $('pageNav').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-page]');
     if (btn) setPage(btn.getAttribute('data-page'));
@@ -2440,6 +2450,7 @@ function liveLoadCurrent(seq, scene) {
 }
 
 function clearLiveSceneView() {
+  resetPoolIndex('live');
   state.fundReplayAt = null;
   $('board').innerHTML = '<p class="empty">載入中…</p>';
   $('meta').innerHTML = '';
@@ -2590,6 +2601,8 @@ function paintHistMeta() {
   $('histMeta').innerHTML = html;
 }
 function clearHistSceneView() {
+  resetPoolIndex('hist');
+  loadPoolIndex('hist');
   state.histFundReplayAt = null;
   state.histFinish = null;
   state.histFinishText = '';
@@ -3802,7 +3815,132 @@ async function loadHistCandles(seq, dateId, scene) {
   }
 }
 
+const POOL_INDEX_TABS = [['', '合併'], ['WIN', '獨贏'], ['PLA', '位置'], ['QIN', '連贏'], ['QPL', '位置Q']];
+const POOL_INDEX_VIEWS = [
+  { scope: 'live', kind: 'interval', panel: 'intervalTopPanel', prefix: 'poolInterval' },
+  { scope: 'live', kind: 'rank', panel: 'rankPointsPanel', prefix: 'poolRank' },
+  { scope: 'hist', kind: 'rank', panel: 'histRankPointsPanel', prefix: 'histPoolRank' },
+];
+const poolIndexState = {
+  live: { pool: '', data: null, key: '', error: '', req: 0 },
+  hist: { pool: '', data: null, key: '', error: '', req: 0 },
+};
+function poolIndexKey(scope) {
+  return scope === 'hist' ? state.histDateId + ':' + state.histScene : String(state.scene);
+}
+function bindPoolIndex() {
+  POOL_INDEX_VIEWS.forEach((view) => {
+    const panel = $(view.panel);
+    if (!panel || panel.querySelector('.pool-switch')) return;
+    const base = document.createElement('div');
+    base.id = view.prefix + 'Base';
+    while (panel.children.length > 1) base.appendChild(panel.children[1]);
+    const bar = document.createElement('div');
+    bar.className = 'pool-switch';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', '彩池切換');
+    bar.innerHTML = POOL_INDEX_TABS.map(([key, label]) =>
+      '<button type="button" data-pool="' + key + '">' + label + '</button>').join('');
+    bar.onclick = (ev) => {
+      const btn = ev.target.closest('button[data-pool]');
+      if (!btn) return;
+      const st = poolIndexState[view.scope];
+      st.pool = btn.getAttribute('data-pool');
+      renderPoolIndex(view.scope);
+      if (st.pool && (!st.data || st.key !== poolIndexKey(view.scope))) loadPoolIndex(view.scope);
+    };
+    const alt = document.createElement('div');
+    alt.id = view.prefix + 'Alt';
+    alt.className = 'pool-index';
+    alt.innerHTML = '<p class="pool-note" id="' + view.prefix + 'Hint"></p><div class="cp-meta" id="'
+      + view.prefix + 'Meta"></div><div id="' + view.prefix + 'Board"></div>';
+    panel.append(bar, base, alt);
+  });
+  renderPoolIndex('live');
+  renderPoolIndex('hist');
+}
+function resetPoolIndex(scope) {
+  const st = poolIndexState[scope];
+  st.data = null; st.key = ''; st.error = ''; st.req += 1;
+  renderPoolIndex(scope);
+}
+async function loadPoolIndex(scope) {
+  const st = poolIndexState[scope];
+  if (!st.pool) return;
+  const hist = scope === 'hist';
+  if (hist && (state.histDateId == null || state.histScene == null)) return;
+  const key = poolIndexKey(scope);
+  const req = ++st.req;
+  let url = '/api/pool-index?scene=' + encodeURIComponent(hist ? state.histScene : state.scene);
+  if (hist) url += '&date_id=' + encodeURIComponent(state.histDateId);
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (req !== st.req || key !== poolIndexKey(scope)) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    st.data = data; st.key = key; st.error = '';
+  } catch (e) {
+    if (req !== st.req || key !== poolIndexKey(scope)) return;
+    st.data = null; st.key = key; st.error = String(e.message || e);
+  }
+  renderPoolIndex(scope);
+}
+function renderPoolIndex(scope) {
+  const st = poolIndexState[scope];
+  POOL_INDEX_VIEWS.filter((view) => view.scope === scope).forEach((view) => {
+    const base = $(view.prefix + 'Base');
+    if (!base) return;
+    $(view.panel).querySelectorAll('.pool-switch button').forEach((btn) => {
+      const on = btn.getAttribute('data-pool') === st.pool;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    base.hidden = !!st.pool;
+    $(view.prefix + 'Alt').hidden = !st.pool;
+    if (!st.pool) return;
+    const boardId = view.prefix + 'Board', metaId = view.prefix + 'Meta';
+    const box = $(boardId), meta = $(metaId), hint = $(view.prefix + 'Hint');
+    meta.textContent = '';
+    hint.textContent = '';
+    if (scope === 'hist' && (state.histDateId == null || state.histScene == null)) {
+      box.innerHTML = '<p class="empty">選擇賽馬日與場次</p>';
+      return;
+    }
+    if (st.key !== poolIndexKey(scope)) { box.innerHTML = '<p class="empty">載入中…</p>'; return; }
+    if (st.error) { box.innerHTML = '<p class="err"></p>'; box.firstChild.textContent = st.error; return; }
+    const pool = st.data.pools[st.pool];
+    const combo = st.pool === 'QIN' || st.pool === 'QPL';
+    hint.textContent = '只計' + pool.label + (st.pool === 'WIN' ? '（不含孖寶）' : combo ? '（每個組合兩匹馬平分）' : '')
+      + '，只作展示，不計入綜合指數。';
+    const part = view.kind === 'rank' ? pool.rank_points : pool.interval;
+    const rows = part.leaderboard || [];
+    if (!rows.length) {
+      box.innerHTML = '<p class="empty">' + (part.empty_reason || '尚無資料') + '</p>';
+      return;
+    }
+    if (view.kind === 'rank') {
+      renderRankPoints(boardId, metaId, part);
+      meta.textContent = pool.label + ' · ' + meta.textContent.replace('參考', '展示');
+      return;
+    }
+    meta.textContent = pool.label + ' · 相鄰幀 ' + shortTime(part.window.t1) + ' → ' + shortTime(part.window.t2)
+      + ' · 金額單位：萬 · 區間ΔP ' + moneyWan(part.delta_pool);
+    let html = '<table><thead><tr><th>#</th><th>馬</th><th>' + pool.label + '流入</th><th>佔 ΔP</th><th>$/s</th><th>'
+      + (combo ? '獨贏賠率' : '賠率') + '</th></tr></thead><tbody>';
+    rows.forEach((e) => {
+      const move = oddsMove(e.odds_t1, e.odds_t2);
+      const odds = combo ? fmtOdds(e.odds_t2)
+        : fmtOdds(e.odds_t1) + '→<span class="' + move.cls + '">' + fmtOdds(e.odds_t2) + '</span>';
+      html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td class="mono">' + moneyWan(e.delta_investment_est)
+        + '</td><td>' + pct(e.share_of_delta_pool) + '</td><td class="mono">' + fmt(e.rate_per_sec)
+        + '</td><td>' + odds + '</td></tr>';
+    });
+    box.innerHTML = html + '</tbody></table>';
+  });
+}
+
 async function loadRankPoints(seq, scene) {
+  loadPoolIndex('live');
   seq = seq == null ? state.loadSeq : seq;
   scene = scene == null ? state.scene : scene;
   try {
@@ -6412,7 +6550,7 @@ def index_boards_payload(
     if date_id is None and snaps and snaps[-1].date_id is not None:
         latest_date = snaps[-1].date_id
         snaps = [s for s in snaps if s.date_id == latest_date]
-    payload = build_index_boards(snaps)
+    payload = cached_index_boards(snaps)
     if payload.get("scene_num") is None:
         payload["scene_num"] = scene
     if payload.get("date_id") is None and date_id is not None:
@@ -6529,6 +6667,20 @@ def fund_horse_payload(
     return attach_horse_cards(payload, store_path=store.path, scene=scene, date_id=date_id)
 
 
+def pool_index_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+) -> dict[str, Any]:
+    """Per-pool 區間資金 and 累計名次. Display only, read only."""
+    snaps, date_id = _scene_snaps(store, scene=scene, date_id=date_id)
+    payload = cached_pool_index(snaps)
+    payload["scene_num"] = scene
+    payload["date_id"] = date_id
+    return payload
+
+
 def rank_points_payload(
     store: JsonlSnapshotStore,
     *,
@@ -6540,7 +6692,7 @@ def rank_points_payload(
     if date_id is None and snaps and snaps[-1].date_id is not None:
         latest_date = snaps[-1].date_id
         snaps = [s for s in snaps if s.date_id == latest_date]
-    payload = build_interval_rank_points(snaps)
+    payload = cached_rank_points(snaps)
     if payload.get("scene_num") is None:
         payload["scene_num"] = scene
     if payload.get("date_id") is None and date_id is not None:
@@ -6646,7 +6798,7 @@ def anomalies_payload(
 ) -> dict[str, Any]:
     """Sudden-inflow boards from raw snapshots (not curves or checkpoints)."""
     snaps = store.load_scene(scene, date_id=date_id)
-    payload = build_anomaly_boards(snaps, date_id=date_id)
+    payload = cached_anomaly_boards(snaps, date_id=date_id)
     if payload.get("scene_num") is None:
         payload["scene_num"] = scene
     return payload
@@ -7928,6 +8080,20 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     date_id=request_date_id(state, date_id),
                     at=str(at) if at else None,
                 ))
+                return
+            if path == "/api/pool-index":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                self._json(
+                    200,
+                    pool_index_payload(
+                        state.store, scene=scene, date_id=request_date_id(state, date_id)
+                    ),
+                )
                 return
             if path == "/api/rank-points":
                 try:
