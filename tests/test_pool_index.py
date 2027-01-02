@@ -45,8 +45,8 @@ def test_each_pool_ranks_on_its_own_money():
     assert [_top(pools[p]["interval"]) for p in ("WIN", "PLA", "QIN", "QPL")] == ["1", "3", "3", "2"]
     assert [_top(pools[p]["rank_points"]) for p in ("WIN", "PLA", "QIN", "QPL")] == ["1", "3", "3", "2"]
     win = pools["WIN"]["interval"]
-    assert win["delta_pool"] == 200_000
-    assert abs(sum(r["delta_investment_est"] for r in win["leaderboard"]) - 200_000) < 1
+    assert win["delta_pool"] == 100_000
+    assert abs(sum(r["delta_investment_est"] for r in win["leaderboard"]) - 100_000) < 1
     assert pools["WIN"]["rank_points"]["leaderboard"][0]["late_points"] > 0
 
 

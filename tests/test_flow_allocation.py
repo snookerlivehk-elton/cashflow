@@ -35,7 +35,7 @@ def _close(a, b):
 
 def test_window_length_by_phase():
     lengths = [rolling_window_sec(_snap(m * 60, 1e6), POST) for m in (180, 120, 60, 30, 10, 5, 1, -1)]
-    assert lengths == [1200, 600, 600, 120, 120, 60, 60, 60]
+    assert lengths == [1200, 600, 600, 60, 60, 30, 30, 30]
 
 
 def test_window_rolls_on_every_update():
@@ -43,9 +43,9 @@ def test_window_rolls_on_every_update():
     for end in (20, 21, 29):
         board = build_live_leaderboard(snaps[: end + 1])
         assert board.window == {
-            "t1": snaps[end - 12].fetched_at, "t2": snaps[end].fetched_at, "kind": "rolling_120s",
+            "t1": snaps[end - 6].fetched_at, "t2": snaps[end].fetched_at, "kind": "rolling_60s",
         }
-        assert _close({e.horse: e.delta_win for e in board.leaderboard}, _direct(snaps[end - 12], snaps[end]))
+        assert _close({e.horse: e.delta_win for e in board.leaderboard}, _direct(snaps[end - 6], snaps[end]))
 
 
 def test_window_stops_at_field_change():
@@ -81,3 +81,9 @@ def test_combo_span_bridges_missing_frames():
     snaps = [_snap(100, 1e6, combo=combo(1e6)), _snap(90, 1.1e6), _snap(80, 1.2e6, combo=combo(1.2e6))]
     assert abs(build_live_leaderboard(snaps).delta_pool_combo - 200_000) < 1e-6
     assert abs(build_cumulative_series(snaps)[-1].cum_combo["1"] - 100_000) < 1e-6
+
+
+def test_final_five_minutes_use_thirty_seconds():
+    snaps = [_snap(200 - 5 * i, 1e6 + 5000 * i) for i in range(20)]
+    board = build_live_leaderboard(snaps)
+    assert board.window == {"t1": snaps[13].fetched_at, "t2": snaps[19].fetched_at, "kind": "rolling_30s"}

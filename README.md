@@ -273,7 +273,7 @@ cashflow checkpoints --store data/snapshots.jsonl --scene 5
 cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --json
 ```
 
-UI: live top board covers a rolling window that ends at the latest changed frame and is recomputed on every update. The window is 20 minutes before T-120, 10 minutes from T-120 to T-30, 2 minutes from T-30 to T-5 and 1 minute from T-5, each long enough for the WIN pool to grow by roughly 3–8%. After 封盤 it freezes on the window ending at 封盤. Checkpoint nodes keep their node-to-node span.
+UI: live top board covers a rolling window that ends at the latest changed frame and is recomputed on every update. The window is 20 minutes before T-120, 10 minutes from T-120 to T-30, 1 minute from T-30 to T-5 and 30 seconds from T-5. After 封盤 it freezes on the window ending at 封盤. Checkpoint nodes keep their node-to-node span.
 
 Inflow over any span is the direct difference between its two ends. When the pool grew and a horse's difference is negative, that horse gets 0 and the positive differences are scaled to the pool change. A shrinking pool keeps the raw differences. **檢查點區間資金／排名** tabs stay for T-30…封盤 replay (SEALED shown as **封盤**). Cumulative boards remain as reference.
 

@@ -138,7 +138,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 - `delta_investment_est` / `score`：这一段窗口首尾相减的合计增量（有组合赔率时为独赢侧＋ΔPLA＋Δ连赢＋Δ位置Q，否则为独赢侧＋ΔPLA），不是累计金额
 - `delta_win` / `delta_pla`：同一间隔的分池增量。`delta_win` 是独赢加孖宝后的独赢侧增量
 - `delta_combo`：同一间隔的连赢和位置Q 流入；缺少组合赔率时不返回
-- `window.kind`：`rolling_<秒数>s`。T-120 前 1200 秒，T-120 至 T-30 600 秒，T-30 至 T-5 120 秒，T-5 起 60 秒。封盘后 `t2` 停在封盘前最后一次变化
+- `window.kind`：`rolling_<秒数>s`。T-120 前 1200 秒，T-120 至 T-30 600 秒，T-30 至 T-5 60 秒，T-5 起 30 秒。封盘后 `t2` 停在封盘前最后一次变化
 - `suggested_refresh_sec`：建议轮询间隔（秒）
 
 ### `GET /api/v1/curves?scene=5`（节选）

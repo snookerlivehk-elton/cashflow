@@ -215,9 +215,9 @@ def sample_grid(
 
 
 # Rolling window of 區間資金, longest first: (minutes before post, seconds).
-# Each length lets the WIN pool grow by roughly 3–8% in real races.
-ROLLING_WINDOWS = ((MID_FROM_MIN, 1200), (LATE_FROM_MIN, 600), (5, 120))
-ROLLING_FINAL_SEC = 60
+# Longer windows early, where pools grow slowly; shorter ones near post.
+ROLLING_WINDOWS = ((MID_FROM_MIN, 1200), (LATE_FROM_MIN, 600), (5, 60))
+ROLLING_FINAL_SEC = 30
 
 
 def rolling_window_sec(snap: OddsSnapshot, post_dt: datetime | None) -> int:
