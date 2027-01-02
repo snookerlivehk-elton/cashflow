@@ -24,13 +24,13 @@ BODY = r"""
     if (!ready) throw new Error(page + ' not loaded');
     const cols = () => run(`document.querySelector('#${id} thead tr').cells.length`);
     const r = {phone: await cols()};
-    r.fits = await run(`(() => { const w = document.querySelector('#${id} .fund-wrap'); return w.scrollWidth <= w.clientWidth && !!document.querySelector('#${id} .fund-pools'); })()`);
+    r.fits = await run(`(() => { const w = document.querySelector('#${id} .fund-wrap'); return !w.textContent.includes("3'") && w.scrollWidth <= w.clientWidth && !!document.querySelector('#${id} .fund-pools'); })()`);
     r.sorted = await run(`(() => {
       const box = document.getElementById('${id}');
-      box.querySelector('[data-fund-sort="combined_ref"]').click();
+      box.querySelector('[data-fund-sort="odds_win"]').click();
       const s = fundSortState(${page === 'history'});
       const want = fundSortedRows(box.fundArgs[0].rows, s).map((x) => x.horse).join();
-      return s.key === 'combined_ref' && want === Array.from(box.querySelectorAll('tbody tr')).map((x) => x.dataset.horse).join();
+      return s.key === 'odds_win' && want === Array.from(box.querySelectorAll('tbody tr')).map((x) => x.dataset.horse).join();
     })()`);
     r.other = [];
     for (const [w, h, m] of [[780, 360, true], [568, 320, true], [744, 1133, true], [1133, 744, true], [1280, 900, false], [500, 900, false]]) {
@@ -63,6 +63,6 @@ def test_compact_table_only_on_upright_phones(tmp_path):
         out = json.loads(proc.stdout)
         assert out.pop("odds") == "999,999,12,9.0,4.5"
         for page in ("history", "live"):
-            assert out[page] == {"phone": 6, "fits": True, "sorted": True, "other": [11] * 6, "back": 6}
+            assert out[page] == {"phone": 5, "fits": True, "sorted": True, "other": [11] * 6, "back": 5}
     finally:
         httpd.shutdown()
