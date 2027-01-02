@@ -577,6 +577,29 @@ PAGE_HTML = """<!DOCTYPE html>
     min-width: 1.35rem; color: #9b0f1a; font-size: 0.78rem; font-weight: 800; line-height: 1;
     white-space: nowrap;
   }
+  .fund-summary:has(> .fund-index-bar) { gap: 0.25rem; margin-bottom: 0.5rem; }
+  .fund-index-bar .fund-index-btn {
+    min-height: 1.9rem; padding: 0.15rem 0.65rem; font-size: 0.85rem; line-height: 1.2;
+    touch-action: manipulation;
+  }
+  .fund-index-menu { gap: 0.25rem; padding: 0.3rem; }
+  .fund-index-menu button { min-height: 2.25rem; padding-top: 0.2rem; padding-bottom: 0.2rem; }
+  .fund-summary-row[data-fund-board] {
+    min-height: 0; gap: 0.3rem 0.7rem; padding: 0.35rem 0.6rem 0.25rem; border-radius: 8px;
+  }
+  .fund-summary-row[data-fund-board] .fund-index-label { line-height: 1.2; }
+  .fund-summary-row[data-fund-board] .fund-picks { gap: 0.35rem 0.45rem; }
+  .fund-summary-row[data-fund-board] .fund-pick {
+    width: 2.1rem; height: 2.1rem; min-width: 2.1rem; font-size: 0.98rem;
+  }
+  .fund-summary-row[data-fund-board] .fund-pick .mark {
+    top: -0.28rem; left: -0.32rem; min-width: 0.95rem; height: 0.95rem; padding: 0 0.08rem;
+  }
+  @media (max-width: 599px) {
+    .fund-summary-row[data-fund-board] { padding: 0.25rem 0.55rem; }
+    .fund-summary-row[data-fund-board] .fund-index-label { font-size: 0.82rem; }
+    .fund-summary-row[data-fund-board] .fund-pick { width: 2rem; height: 2rem; min-width: 2rem; font-size: 0.95rem; }
+  }
   table.funds tbody tr:nth-child(even) td { background: #f4f7fb; }
   table.funds thead .horse-name,
   table.funds thead .horse-name .fund-sort { color: #fff; text-align: center; }
