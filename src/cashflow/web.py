@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -82,7 +83,9 @@ from .index_rates import build_index_rates
 from .combo_store import ComboStore, default_combo_dir
 from .form_store import default_form_dir
 from .flow_trend import trend_at
-from .trend_picks import PicksLocker, picks_for
+from .trend_picks import PicksLocker, load_picks, picks_for
+from . import live_alerts_ui
+from .live_alerts import alerts_until, cached_alerts
 from . import stake_calc, stake_calc_ui
 from .fund_frames import FundFrames, horse_names
 from .index_frames import build_index_step
@@ -909,12 +912,6 @@ PAGE_HTML = """<!DOCTYPE html>
     font-size: 0.82rem; color: var(--muted);
   }
   .pool-strip strong { color: var(--text); font-variant-numeric: tabular-nums; }
-  .move-list { display: flex; flex-direction: column; gap: 0.3rem; margin: 0.4rem 0 0.8rem; }
-  .move-list button {
-    text-align: left; background: transparent; border: 1px solid var(--line); color: var(--text);
-    border-radius: 6px; padding: 0.35rem 0.55rem; cursor: pointer; font: inherit; font-size: 0.8rem;
-  }
-  .move-list button:hover { border-color: var(--focus); }
   tr.ml-focus td { outline: 1px solid var(--focus); }
   .iso-date { display: block; font-size: 0.74rem; color: var(--muted); margin-top: 0.15rem; }
   .offday-link { margin-top: 0.6rem; }
@@ -1186,13 +1183,9 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .live-overview-copy:hover { border-color: var(--accent); }
   .live-overview-copy.copied { border-color: #1f8a46; color: #8fd4a8; }
-  .live-moves h2 { font-size: 0.92rem; }
-  .live-moves .move-list { max-height: 6.6rem; overflow-y: auto; margin: 0.35rem 0 0.9rem; padding-right: 2px; }
-  .live-moves .move-list .empty { margin: 0; padding: 0.2rem 0; }
   .live-api { margin-top: 1.2rem; }
   .live-api > div { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
   .live-api .live-overview-copy { padding: 0.25rem 0.7rem; }
-  @media (min-width: 900px) { .live-moves .move-list { display: grid; grid-template-columns: 1fr 1fr; } }
   #histRaceChrome[hidden],
   [data-section-tab][hidden] { display: none !important; }
   @media (max-width: 640px) {
@@ -1255,12 +1248,7 @@ PAGE_HTML = """<!DOCTYPE html>
       <h2>資金表（展示）</h2>
       <p class="hint">展示用單場資金表，每匹馬一行，並顯示馬名。沒有資料就留空。分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。連贏、位置Q 沒有組合賠率時這兩類不加。孖寶上、孖寶下欄留空，未有每個節點組合賠率前不顯示、不估算。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起對照不晚於 30 秒前的最後一幀。臨場和歷史時間軸用同一套快照時間。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：落飛用上三角，回飛用下三角，持平用「-」。位置不顯示位置賠率3'。熱錢和各資金類別以這一段對照判斷。持平或下降不標。3 分鐘窗升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。30 秒窗升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。金額門檻沿用現行各時段絕對門檻。達到時數字用深紅粗體，並以綠色標異常、棕色標非常異常。對照間隔超過 12 分鐘不標。正式突發流入指數和突發次數仍用現行絕對金額。對照欄那一幀在它自己的時刻已有警示時，賠率3' 和熱錢3' 保留那一刻的警示。落飛指數、位置追趕指數只在上方指數區。突發流入指數前 6 補上突發次數。表上方可多選綜合指數、落飛指數及其他指數，每個選中的指數各列一排前 6，不計入分類分數。預設按熱錢由高至低，可點欄名改排。未開跑場次即時更新。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤，左右箭頭每次移動一幀有變化的快照，只顯示該刻已累計的投注額和分數。封盤後節點由封盤時間倒數，封盤前由表定開跑時間倒數，未到達的節點不能按。對照欄和標記跟著該時刻更新。臨場和回放在同一時刻的累計數字相同。點馬號可看該馬分類分數和賠率。此表不進入正式綜合指數，也不改突發正式計分。</p>
       <p class="offday-link" id="offdayHistoryLink" hidden><button type="button" class="action" id="offdayHistoryBtn">查看最近已存賽日</button></p>
-      <div class="live-moves">
-        <h2>異動列</h2>
-        <p class="hint">只列達到現有突發門檻、大額，或獨贏落飛／回飛的紀錄。點一筆會跳到該馬在資金表的位置。門檻沿用現行絕對金額。</p>
-        <div class="move-list" id="liveMoveList"><p class="empty">尚無異動</p></div>
-      </div>
-      <div class="cp-meta" id="moneyListMeta"></div>
+<!--ALERT_HTML-->      <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
       <div class="fund-detail" id="fundHorseDetail" hidden></div>
       <details class="header-pool live-api" id="liveApiCopy">
@@ -1343,7 +1331,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <section class="panel" id="histMoneyListPanel" data-section-tab="money">
       <h2>資金表（展示）</h2>
       <p class="hint">與臨場同一張展示表，按所選賽日和場次讀已存資料。每匹馬一行，並顯示馬名。沒有資料就留空。分數按 1萬＝0.1分 換算。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。孖寶上、孖寶下欄留空。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照 3 分鐘前，開跑前 5 分鐘起對照 30 秒前。落飛用上三角，回飛用下三角，持平用「-」。異常與非常異常按這段對照的升幅和現行絕對金額判斷。持平或下降不標。3 分鐘窗升幅至少 20% 標異常、至少 80% 標非常異常；30 秒窗升幅至少 30% 標異常、至少 80% 標非常異常。正式突發次數不變。切換時間軸時，對照欄和標記跟著該時刻更新。突發流入指數前 6 補上突發次數。表上方可多選指數，每個選中的指數各列一排前 6。預設按熱錢由高至低，可點欄名改排。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤（由封盤時間倒數），左右箭頭每次移動一幀有變化的快照，顯示該刻已累計的投注額和分數。點馬號可看該馬分類分數和賠率。正式綜合指數和突發正式計分不變。</p>
-      <div class="live-moves" id="histMoves"></div>
+      <div class="alert-log" id="histAlerts"></div>
       <div class="cp-meta" id="histMoneyListMeta"></div>
       <div id="histMoneyListBoard"><p class="empty">選擇賽馬日與場次</p></div>
       <div class="fund-detail" id="histFundHorseDetail" hidden></div>
@@ -2041,11 +2029,10 @@ function paintLiveTune() {
     '<span>刷新 <strong>' + refreshLabel + '</strong></span>';
 }
 
-// History reuses the markup of the live 異動列 and 區間資金指數.
+// History reuses the markup of the live 提醒紀錄 and 區間資金指數.
 function cloneRacePanels() {
-  const moves = document.querySelector('#moneyListPanel .live-moves');
-  $('histMoves').innerHTML = moves.innerHTML;
-  $('histMoves').querySelector('#liveMoveList').id = 'histMoveList';
+  $('histAlerts').innerHTML = $('liveAlerts').innerHTML;
+  if (alertsReady()) { alertView(false); alertView(true); }
   const panel = $('histIntervalTopPanel');
   panel.innerHTML = $('intervalTopPanel').innerHTML;
   panel.querySelectorAll('[id]').forEach((el) => {
@@ -2527,7 +2514,7 @@ function clearLiveSceneView() {
   state.liveIndexBoards = null;
   state.liveAnomalies = null;
   if ($('livePoolStrip')) $('livePoolStrip').innerHTML = '';
-  if ($('liveMoveList')) $('liveMoveList').innerHTML = '<p class="empty">載入中…</p>';
+  if (typeof resetAlerts === 'function') resetAlerts(false);
   state.liveMoneyList = null;
   state.cpLabel = null;
   state.cpLabelPinned = false;
@@ -2584,8 +2571,7 @@ function clearHistSceneView() {
   state.histFundReplayAt = null;
   state.histFinish = null;
   state.histFinishText = '';
-  state.histAnomalies = null;
-  if ($('histMoveList')) $('histMoveList').innerHTML = '<p class="empty">載入中…</p>';
+  if (typeof resetAlerts === 'function') resetAlerts(true);
   state.histCheckpoints = null;
   state.histCpLabel = null;
   state.histMoneyList = null;
@@ -3322,6 +3308,7 @@ function bindFundTimeline(box, data, hist) {
       }
     }
   };
+  nav.go = go;
   bar.querySelectorAll('[data-fund-node]').forEach((btn) => {
     btn.onclick = () => {
       const node = tl.nodes.find((n) => n.key === btn.getAttribute('data-fund-node'));
@@ -3331,7 +3318,10 @@ function bindFundTimeline(box, data, hist) {
   bar.querySelectorAll('[data-fund-step]').forEach((btn) => {
     btn.onclick = () => {
       const idx = fundTimelineIndex(frames, fundReplayTarget(hist)) + Number(btn.getAttribute('data-fund-step'));
-      if (idx >= 0 && idx < frames.length) go(idx, null);
+      if (idx >= 0 && idx < frames.length) {
+        if (btn.getAttribute('data-fund-step') === '1' && (hist === true || hist === false) && typeof alertStepping === 'function') alertStepping(hist);
+        go(idx, null);
+      }
     };
   });
   const back = bar.querySelector('[data-fund-live]');
@@ -3717,7 +3707,9 @@ function patchFlowTrend(box, html) {
     patchFundNode(card, next);
     return;
   }
+  const popup = box.querySelector('.alert-pop');
   box.replaceChildren(next);
+  if (popup) box.appendChild(popup);
   if (!nextPlot || fundBarsCalm() || !nextPlot.offsetParent) return;
   const parts = Array.from(nextPlot.querySelectorAll('.trend-bar, .trend-over')).map((el) => {
     const prop = el.classList.contains('trend-bar') ? 'height' : 'bottom';
@@ -3759,6 +3751,7 @@ function syncFlowTrend(box, data, hist, detailId) {
   const race = fundFramesKey(data);
   if (race !== st.race) { st.race = race; st.steps = {}; st.picks = null; st.horse = null; st.failed = false; st.packed = null; clearTimeout(st.retry); st.el.replaceChildren(); st.el.shown = ''; }
   st.data = data; st.detailId = detailId;
+  syncAlerts(data, hist);
   const at = data.replay ? data.replay_at : '';
   st.want = at ? at : '@' + (data.as_of || '') + (data.sealed ? 's' : '');
   const doc = fundFramesFor(data, hist);
@@ -3812,6 +3805,7 @@ function showFlowTrend(st, packed) {
   if (st.el.shown === html) return;
   st.el.shown = html;
   patchFlowTrend(st.el, html);
+  if (alertViews[st.hist ? 'hist' : 'live']) alertPlace(alertViews[st.hist ? 'hist' : 'live']);
 }
 function renderFundBoard(data, boardId, metaId, detailId, patch) {
   const box = $(boardId || 'moneyListBoard');
@@ -3841,6 +3835,7 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     box.innerHTML = (keepNav ? fundTimelineHtml(data, hist) : '')
       + '<p class="empty">' + ((data && data.empty_reason) || '尚無資金資料') + '</p>';
     if (keepNav) bindFundTimeline(box, data, hist);
+    if (!keepNav && typeof resetAlerts === 'function') resetAlerts(hist);
     box.fundShape = '';
     return;
   }
@@ -5528,51 +5523,6 @@ function jumpToMoneyHorse(horse, hist) {
   row.classList.add('ml-focus');
   if (row.scrollIntoView) row.scrollIntoView({ block: 'center' });
 }
-function renderLiveMoves() {
-  renderMoves('liveMoveList', state.liveAnomalies, state.liveBoard, false);
-}
-function renderHistMoves() {
-  renderMoves('histMoveList', state.histAnomalies, histIndexFrames.board, true);
-}
-function renderMoves(id, anomalies, board, hist) {
-  const box = $(id);
-  if (!box) return;
-  const events = ((anomalies && anomalies.events) || []).slice(0, 12);
-  const moves = [];
-  events.forEach((ev) => {
-    const kind = ev.large_inflow ? '大額' : '突發';
-    const odds = (ev.odds_win_t1 != null && ev.odds_win_t2 != null)
-      ? (fmtOdds(ev.odds_win_t1) + '→' + fmtOdds(ev.odds_win_t2) + ' ' + oddsMove(ev.odds_win_t1, ev.odds_win_t2).zh)
-      : '';
-    moves.push({
-      horse: ev.horse,
-      text: shortTime(ev.t) + ' · ' + ev.horse + '號 · 全彩池 · ' + moneyWan(ev.amount)
-        + ' · ' + kind + (odds ? ' · 獨贏 ' + odds : ''),
-    });
-  });
-  ((board && board.leaderboard) || []).forEach((row) => {
-    const move = oddsMove(row.odds_t1, row.odds_t2);
-    if (move.zh !== '落飛' && move.zh !== '回飛') return;
-    if (events.some((ev) => String(ev.horse) === String(row.horse))) return;
-    const when = (board.window && board.window.t2) || '';
-    moves.push({
-      horse: row.horse,
-      text: shortTime(when) + ' · ' + row.horse + '號 · 獨贏 · ' + moneyWan(row.delta_win)
-        + ' · ' + move.zh + ' ' + fmtOdds(row.odds_t1) + '→' + fmtOdds(row.odds_t2),
-    });
-  });
-  if (!moves.length) {
-    box.innerHTML = '<p class="empty">這一段沒有突發、大額或獨贏落飛／回飛</p>';
-    return;
-  }
-  box.innerHTML = moves.slice(0, 16).map((item) =>
-    '<button type="button" data-horse="' + item.horse + '">' + item.text + '</button>'
-  ).join('');
-  box.onclick = (ev) => {
-    const btn = ev.target.closest('button[data-horse]');
-    if (btn) jumpToMoneyHorse(btn.getAttribute('data-horse'), hist);
-  };
-}
 async function openLatestHistoryDay() {
   try {
     const data = await (await fetch('/api/history')).json();
@@ -5586,7 +5536,6 @@ async function openLatestHistoryDay() {
   setSectionTab('history', 'money');
 }
 function renderLiveOverview() {
-  renderLiveMoves();
   if ($('offdayHistoryLink')) $('offdayHistoryLink').hidden = state.meetingActive !== false;
 }
 
@@ -5931,17 +5880,14 @@ async function loadHistScene() {
     }
   };
   await Promise.all([
-    get('leaderboard', (data) => { f.board = data; paintLiveInterval(f); renderHistMoves(); },
+    get('leaderboard', (data) => { f.board = data; paintLiveInterval(f); },
       () => { f.boardError = true; paintLiveInterval(f); renderHistMoves(); }),
     get('anomalies', (data) => {
-      state.histAnomalies = data;
       renderCountBoard('histCountBoard', data.count_board || []);
       renderLiveAnomalies(data.live_board || [], 'histAnomalyBoard');
-      renderHistMoves();
     }, () => {
       $('histCountBoard').innerHTML = '<p class="empty">尚無突發流入指數</p>';
       $('histAnomalyBoard').innerHTML = '<p class="empty">即時異常載入失敗</p>';
-      renderHistMoves();
     }),
     get('rank-points', (data) => { f.rank = data; poolIndexState.hist.baseError = false; renderIntervalCum(f); },
       () => { poolIndexState.hist.baseError = true; renderIntervalCum(f); }),
@@ -7203,6 +7149,22 @@ def flow_trend_payload(
     snaps, date_id = _scene_snaps(store, scene=scene, date_id=date_id)
     return {"scene_num": scene, "date_id": date_id, "at": at or None, "trend": trend_at(snaps, at),
             "picks": picks_for(store_path or store.path, snaps, date_id, scene)}
+
+
+def alerts_payload(
+    store: JsonlSnapshotStore,
+    *,
+    scene: int,
+    date_id: int | None = None,
+    at: str | None = None,
+    store_path: str | None = None,
+) -> dict[str, Any]:
+    """異動提醒 of one race up to ``at``. Display only, read only."""
+    snaps, date_id = _scene_snaps(store, scene=scene, date_id=date_id)
+    got = cached_alerts(snaps, load_picks(store_path or store.path, date_id, scene) if snaps else None)
+    if at:
+        got["alerts"] = alerts_until(got["alerts"], at)
+    return {"scene_num": scene, "date_id": date_id, "at": at or None, "now": time.time(), **got}
 
 
 def index_step_payload(
@@ -8784,6 +8746,24 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     store_path=str(state.store.path),
                 ))
                 return
+            if path == "/api/alerts":
+                try:
+                    scene = int((qs.get("scene") or [state.default_scene])[0])
+                    date_id = self._optional_date_id(qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid scene/date_id"})
+                    return
+                at = (qs.get("at") or [None])[0]
+                try:
+                    body = alerts_payload(
+                        history_store(state.store, date_id), scene=scene, date_id=request_date_id(state, date_id),
+                        at=str(at) if at else None, store_path=str(state.store.path),
+                    )
+                except ValueError:
+                    self._json(400, {"error": "invalid at"})
+                    return
+                self._json(200, body)
+                return
             if path == "/api/index-step":
                 try:
                     scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -9098,8 +9078,9 @@ def serve(
 
 
 PAGE_HTML = PAGE_HTML.replace("<!--CHANGELOG_SECTION-->", render_changelog_html())
-PAGE_HTML = (PAGE_HTML.replace("/*CALC_CSS*/", stake_calc_ui.CSS)
-             .replace("<!--CALC_HTML-->", stake_calc_ui.HTML).replace("/*CALC_JS*/", stake_calc_ui.JS))
+PAGE_HTML = (PAGE_HTML.replace("<!--ALERT_HTML-->", live_alerts_ui.HTML)
+             .replace("/*CALC_CSS*/", live_alerts_ui.CSS + stake_calc_ui.CSS)
+             .replace("<!--CALC_HTML-->", stake_calc_ui.HTML).replace("/*CALC_JS*/", stake_calc_ui.JS + live_alerts_ui.JS))
 
 
 def main() -> None:
