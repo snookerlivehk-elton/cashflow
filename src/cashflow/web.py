@@ -607,6 +607,30 @@ PAGE_HTML = """<!DOCTYPE html>
     table.funds { font-size: 0.78rem; }
     table.funds th, table.funds td { padding: 0.24rem 0.08rem; }
   }
+  .fund-wrap.compact { margin: 0 -10px; }
+  table.funds.compact {
+    width: 100%; max-width: 100%; table-layout: fixed; border: 0;
+    font-size: min(15px, 3.9vw); font-variant-numeric: tabular-nums;
+  }
+  table.funds.compact th, table.funds.compact td {
+    width: auto; height: 48px; padding: 3px 0; line-height: 1.25; white-space: nowrap; overflow: hidden;
+  }
+  table.funds.compact thead th { height: 40px; font-size: min(13px, 3.5vw); }
+  table.funds.compact .fund-sort { display: block; min-height: 40px; padding: 0; margin: 0; touch-action: manipulation; }
+  table.funds.compact .fund-pair { display: flex; }
+  table.funds.compact .fund-pair .fund-sort:first-child { flex: 0 0 30px; }
+  table.funds.compact .fund-pair .fund-sort:last-child { flex: 1 1 auto; width: auto; text-align: left; padding-left: 4px; }
+  table.funds.compact tbody td.fund-who { text-align: left; padding: 0; }
+  table.funds.compact .horse-link {
+    display: flex; align-items: center; width: 100%; min-height: 46px; padding: 0; margin: 0;
+    color: #1548a0; text-align: left; white-space: normal; line-height: 1.2;
+  }
+  table.funds.compact .horse-link b { flex: 0 0 28px; text-align: center; color: #5b6675; }
+  table.funds.compact .fund-line { display: block; }
+  table.funds.compact .fund-line.fly { color: #c05612; font-weight: 800; }
+  table.funds.compact .fund-line.back { color: #1e5bb8; font-weight: 800; }
+  table.funds.compact .fund-line.pla { font-size: 0.88em; }
+  table.funds.compact .fund-tag { font-size: 0.7em; margin-left: 2px; }
   .pool-strip {
     display: flex; flex-wrap: wrap; gap: 0.45rem 0.9rem; margin: 0.35rem 0 0.7rem;
     font-size: 0.82rem; color: var(--muted);
@@ -1867,7 +1891,10 @@ function paintLiveTune() {
 
 async function boot() {
   foldHelpText();
+  if (FUND_COMPACT_MQ && FUND_COMPACT_MQ.addEventListener) FUND_COMPACT_MQ.addEventListener('change', syncFundLayout);
+  window.addEventListener('orientationchange', () => setTimeout(syncFundLayout, 100));
   window.addEventListener('resize', () => {
+    syncFundLayout();
     fitAllFundNameColumns();
     if (state.page === 'history' && state.histCheckpoints) {
       renderHistIntervalRail(state.histCheckpoints, state.histTimelineKey);
@@ -2944,7 +2971,7 @@ function fundMeasureText(text, style) {
   return ctx.measureText(value).width;
 }
 function fitFundNameColumn(table) {
-  if (!table) return;
+  if (!table || table.classList.contains('compact')) return;
   const bodyCell = table.querySelector('tbody .horse-name');
   const headCell = table.querySelector('thead .horse-name');
   const bodyStyle = getComputedStyle(bodyCell || table);
@@ -3304,6 +3331,58 @@ function bindFundTimeline(box, data, hist) {
   const back = bar.querySelector('[data-fund-live]');
   if (back) back.onclick = () => go(frames.length - 1, null);
 }
+// Compact funds table: touch phones held upright only.
+const FUND_COMPACT_MQ = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 599px) and (orientation: portrait)') : null;
+function fundCompact() {
+  if (!FUND_COMPACT_MQ || !FUND_COMPACT_MQ.matches) return false;
+  return navigator.maxTouchPoints > 0 || window.matchMedia('(any-pointer: coarse)').matches;
+}
+function syncFundLayout() {
+  const compact = fundCompact();
+  document.querySelectorAll('table.funds').forEach((table) => {
+    if (table.classList.contains('compact') === compact) return;
+    const box = table.closest('.fund-wrap').parentElement;
+    if (!box.fundArgs) return;
+    const detail = $(box.fundArgs[3] || 'fundHorseDetail');
+    const kept = detail && !detail.hidden ? Array.from(detail.childNodes) : null;
+    renderFundBoard(...box.fundArgs);
+    if (kept) { detail.replaceChildren(...kept); detail.hidden = false; }
+  });
+}
+function fmtFundOddsShort(n) {
+  const text = fmtFundOdds(n);
+  return Number(n) >= 10 && text.endsWith('.0') ? text.slice(0, -2) : text;
+}
+function fundCompactHead(label, key, sort) {
+  const mark = sort.key === key ? (sort.dir === 'asc' ? '↑' : '↓') : '';
+  return '<button type="button" class="fund-sort" data-fund-sort="' + key + '">' + label + mark + '</button>';
+}
+function fundCompactOdds(odds, move, cls) {
+  const tag = fundMoveTag(move);
+  const kind = move === 'fly' || move === 'back' ? ' ' + move : '';
+  return '<span class="fund-line ' + cls + kind + '">' + fmtFundOddsShort(odds)
+    + (tag ? '<span class="fund-tag">' + tag + '</span>' : '') + '</span>';
+}
+function fundCompactTable(rows, sort, combos) {
+  const widths = combos ? [96, 56, 46, 43, 43, 43, 43] : [120, 70, 60, 60, 60];
+  const total = widths.reduce((a, b) => a + b, 0);
+  const cols = [['賠率', 'odds_win'], ['熱錢', 'combined'], ['獨贏', 'win'], ['位置', 'pla']]
+    .concat(combos ? [['連贏', 'qin'], ['QP', 'qpl']] : []);
+  let html = '<div class="fund-wrap compact"><table class="funds compact"><colgroup>'
+    + widths.map((w) => '<col style="width:' + (w / total * 100).toFixed(2) + '%">').join('')
+    + '</colgroup><thead><tr><th><div class="fund-pair">' + fundCompactHead('#', 'horse', sort)
+    + fundCompactHead('馬名', 'name', sort) + '</div></th>'
+    + cols.map((c) => '<th>' + fundCompactHead(c[0], c[1], sort) + '</th>').join('')
+    + '</tr></thead><tbody>';
+  rows.forEach((row) => {
+    html += '<tr data-horse="' + row.horse + '"><td class="fund-who">'
+      + '<button type="button" class="horse-link" data-fund-horse="' + row.horse + '"><b>' + row.horse + '</b><span>'
+      + (row.name || '') + '</span></button></td>'
+      + '<td>' + fundCompactOdds(row.odds_win, row.win_move, 'win') + fundCompactOdds(row.odds_pla, row.pla_move, 'pla') + '</td>'
+      + cols.slice(1).map((c) => fundScoreCell(row[c[1]])).join('') + '</tr>';
+  });
+  return html + '</tbody></table></div>';
+}
 function renderFundBoard(data, boardId, metaId, detailId, patch) {
   const box = $(boardId || 'moneyListBoard');
   const meta = $(metaId || 'moneyListMeta');
@@ -3347,6 +3426,9 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     + '<span>分數：1萬＝0.1分</span>'
     + '<span>熱錢＝已有分類估算投注額加總，孖寶先不加</span></div>';
   html += fundSummaryHtml(data, hist);
+  const compact = fundCompact();
+  if (compact) html += fundCompactTable(sorted, sort, combos);
+  else {
   html += '<div class="fund-wrap"><table class="funds"><thead><tr>'
     + fundSortHead('馬號', 'horse', sort, 'fund-horse')
     + fundSortHead('馬名', 'name', sort, 'horse-name')
@@ -3379,6 +3461,7 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     html += '</tr>';
   });
   html += '</tbody></table></div>';
+  }
   html += '<div class="fund-legend">'
     + '<span><i class="fund-swatch green"></i>綠色：異常（升幅和金額都達標）</span>'
     + '<span><i class="fund-swatch brown"></i>棕色：非常異常（升幅至少 80% 且金額達標）</span>'
@@ -3386,9 +3469,10 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     + '<span>下三角：回飛</span>'
     + '<span>「-」：持平</span>'
     + '<span>深紅粗體數字：突發</span>'
-    + "<span>賠率3'、熱錢3'：對照幀當時的賠率和熱錢</span>"
+    + (compact ? '<span>賠率：上為獨贏，下為位置' + (combos ? '。QP 即位置Q' : '') + '</span>'
+      : "<span>賠率3'、熱錢3'：對照幀當時的賠率和熱錢</span>")
     + '<span>孖寶上、孖寶下：未有每個節點組合賠率，不顯示、不估算</span></div>';
-  const shape = fundFramesKey(data) + '|' + combos + '|' + rows.map((row) => row.horse + '=' + (row.name || '')).join(',');
+  const shape = fundFramesKey(data) + '|' + compact + combos + '|' + rows.map((row) => row.horse + '=' + (row.name || '')).join(',');
   if (patch && box.fundShape === shape && box.querySelector('table.funds')) {
     patchFundHtml(box, html, false);
   } else {
@@ -3396,6 +3480,7 @@ function renderFundBoard(data, boardId, metaId, detailId, patch) {
     fitFundNameColumn(box.querySelector('table.funds'));
   }
   box.fundShape = shape;
+  box.fundArgs = [data, boardId, metaId, detailId];
   bindFundIndexControls(box, data, boardId, metaId, detailId, hist);
   box.querySelectorAll('[data-fund-horse]').forEach((btn) => {
     btn.onclick = () => openFundHorse(btn.getAttribute('data-fund-horse'), data, detailId);
