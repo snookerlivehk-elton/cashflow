@@ -69,11 +69,6 @@ class OddsSnapshot:
             return 0.0
         return value if value > 0 else 0.0
 
-    @property
-    def pool_win_side(self) -> float:
-        """Win-side pool used by money-flow indexes: 獨贏 + 孖寶."""
-        return self.pool_win + self.pool_dbl
-
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self) if self.combo is None else asdict(replace(self, combo=None))
         out.pop("combo", None)

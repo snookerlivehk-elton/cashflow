@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from .attribution import attribute_pla_delta, attribute_win_side_delta
+from .attribution import attribute_pla_delta, attribute_win_delta
 from .combo_inflow import combo_delta, combo_ready
 from .index_cache import interval_cached
 from .leaderboard import race_state_for
@@ -63,16 +63,16 @@ BURST_THRESHOLDS_ZH = (
 )
 COUNT_HINT_ZH = (
     "顯示每匹馬的突發流入指數、大額流入次數、大額金額，以及最新獨贏／位置賠率。"
-    "時間窗由基準幀到現在，直至封盤。缺少組合賠率時按獨贏側＋位置。"
+    "時間窗由基準幀到現在，直至封盤。缺少組合賠率時按獨贏＋位置。"
     "排名按突發次數由多到少，次數相同則大額次數較多者在前，再比最近一次；不是累積金額。"
-    "突發指一個固定時間格內該馬全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）達到該時段的金額門檻。獨贏側是獨贏加孖寶。"
+    "突發指一個固定時間格內該馬全彩池流入（獨贏＋位置，有組合賠率時加連贏和位置Q）達到該時段的金額門檻。孖寶獨立，不計入。"
     + BURST_THRESHOLDS_ZH
     + "同一段金額超過該門檻 4 倍，另記大額流入。"
     "門檻是絕對金額，不是該馬自己基數的比例。"
 )
 LIVE_HINT_ZH = (
-    "顯示最新一個固定時間格剛達到突發金額門檻的馬，並列出時間、獨贏側、ΔPLA、連贏和位置Q、合計，"
-    "以及是否大額流入、獨贏賠率有沒有落飛。時間窗只看最新一個時間格，直至封盤。缺少組合賠率時合計仍是獨贏側＋位置。獨贏側是獨贏加孖寶。"
+    "顯示最新一個固定時間格剛達到突發金額門檻的馬，並列出時間、ΔWIN、ΔPLA、連贏和位置Q、合計，"
+    "以及是否大額流入、獨贏賠率有沒有落飛。時間窗只看最新一個時間格，直至封盤。缺少組合賠率時合計仍是獨贏＋位置。孖寶獨立，不計入。"
     "排名規則：按該格合計金額由大至小，金額相同時再按馬號。最新一段不再達標就會下榜。"
 )
 
@@ -183,7 +183,7 @@ def _interval_rows(
     life = attribution_lifecycle(t2.lifecycle or t1.lifecycle)
     if not should_attribute(life):
         return None
-    win_d = attribute_win_side_delta(t1, t2, skip_unchanged=False)
+    win_d = attribute_win_delta(t1, t2, skip_unchanged=False)
     pla_d = attribute_pla_delta(t1, t2, skip_unchanged=False)
     if win_d is None and pla_d is None:
         return None

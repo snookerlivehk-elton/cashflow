@@ -8,7 +8,6 @@ from .attribution import (
     accumulate_deltas,
     attribute_pla_delta,
     attribute_win_delta,
-    attribute_win_side_delta,
 )
 from .combo_inflow import combo_changed, combo_delta, combo_ready
 from .models import (
@@ -200,8 +199,8 @@ def deltas_from_snapshots(
     key = pool.upper()
     if key == "PLA":
         attr = attribute_pla_delta
-    elif key in {"WIN", "WIN_SIDE"}:
-        attr = attribute_win_side_delta if key == "WIN_SIDE" else attribute_win_delta
+    elif key == "WIN":
+        attr = attribute_win_delta
     else:
         raise ValueError(f"unsupported pool {pool!r}")
     snaps = list(snapshots)
@@ -219,7 +218,7 @@ def deltas_from_snapshots(
 
 def _snapshot_pair_changed(t1: OddsSnapshot, t2: OddsSnapshot) -> bool:
     if (
-        abs(t2.pool_win_side - t1.pool_win_side) >= 1e-9
+        abs(t2.pool_win - t1.pool_win) >= 1e-9
         or abs(t2.pool_pla - t1.pool_pla) >= 1e-9
     ):
         return True
@@ -261,7 +260,7 @@ def build_live_leaderboard(
     if pair is None:
         return None
     t1, t2 = pair
-    win_delta = attribute_win_side_delta(t1, t2, skip_unchanged=False)
+    win_delta = attribute_win_delta(t1, t2, skip_unchanged=False)
     pla_delta = attribute_pla_delta(t1, t2, skip_unchanged=False)
     if win_delta is None:
         return None
@@ -315,7 +314,7 @@ def build_rolling_leaderboard(
     if len(windowed) < 2:
         windowed = scored_snaps[-2:]
 
-    win_deltas = deltas_from_snapshots(windowed, skip_sealed=False, pool="WIN_SIDE")
+    win_deltas = deltas_from_snapshots(windowed, skip_sealed=False, pool="WIN")
     pla_deltas = deltas_from_snapshots(windowed, skip_sealed=False, pool="PLA")
     combo_by: dict[str, float] = {}
     delta_pool_combo = 0.0
@@ -333,7 +332,7 @@ def build_rolling_leaderboard(
     win_totals = accumulate_deltas(win_deltas, drop_flagged=True) if win_deltas else {}
     pla_totals = accumulate_deltas(pla_deltas, drop_flagged=True) if pla_deltas else {}
     t1, t2 = windowed[0], windowed[-1]
-    delta_pool_win = t2.pool_win_side - t1.pool_win_side
+    delta_pool_win = t2.pool_win - t1.pool_win
     delta_pool_pla = t2.pool_pla - t1.pool_pla
     delta_pool = delta_pool_win + pla_weight * delta_pool_pla + delta_pool_combo
     duration = span_seconds(
