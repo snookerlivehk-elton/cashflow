@@ -82,6 +82,7 @@ from .index_rates import build_index_rates
 from .combo_store import ComboStore, default_combo_dir
 from .form_store import default_form_dir
 from .flow_trend import trend_at
+from . import stake_calc, stake_calc_ui
 from .fund_frames import FundFrames, horse_names
 from .index_frames import build_index_step
 from .history_views import HistoryViews, ResponseCache, dir_stamp, file_stamp
@@ -1199,7 +1200,7 @@ PAGE_HTML = """<!DOCTYPE html>
     .stats-overview-pick .chg { font-size: 0.58rem; }
     .stats-overview-copy { min-width: 2.6rem; font-size: 0.62rem; padding: 0.14rem 0.32rem; }
   }
-</style>
+/*CALC_CSS*/</style>
 </head>
 <body>
 <main>
@@ -1303,7 +1304,7 @@ PAGE_HTML = """<!DOCTYPE html>
       <p class="hint">最新一段間隔剛達到突發金額門檻的馬。按該格合計金額由大至小排列，金額相同時再按馬號。顯示時間、ΔWIN、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏＋位置。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
-  </section>
+<!--CALC_HTML-->  </section>
   </section>
 
   <section class="view" id="view-history" hidden>
@@ -1606,6 +1607,7 @@ const state = {
 // remove one to show that tab again. returns and candles exist on history only.
 const RACE_TABS = [
   { id: 'money', title: '資金表（展示）' },
+  { id: 'calc', title: 'J18 - 智識算', liveOnly: true },
   { id: 'interval', title: '區間資金指數' },
   { id: 'shorten', title: '落飛指數（參考）' },
   { id: 'gap', title: '位置追趕指數（參考）' },
@@ -1627,7 +1629,7 @@ const SECTION_PAGES = {
     nav: 'histSectionTabs',
     defaultTab: 'money',
     primary: RACE_PRIMARY_TABS,
-    tabs: RACE_TABS.concat([{ id: 'returns', title: '模擬投注回報' }, { id: 'candles', title: '資金陰陽燭' }]),
+    tabs: RACE_TABS.filter((tab) => !tab.liveOnly).concat([{ id: 'returns', title: '模擬投注回報' }, { id: 'candles', title: '資金陰陽燭' }]),
   },
   stats: {
     nav: 'statsSectionTabs',
@@ -1837,6 +1839,7 @@ function renderSectionTabs(page) {
 
 function redrawSectionCharts(page, tab) {
   syncIndexTabs();
+  if (page === 'live' && tab === 'calc' && state.page === 'live' && state.scene != null) calcOpen();
   if (page === 'history' && tab === 'candles') {
     drawHistCandles();
   }
@@ -2439,6 +2442,7 @@ async function maybeJumpScene(opts) {
   opts = opts || {};
   // A switch in progress may still jump after the new scene's own board is loaded.
   if (state.sceneSwitching && !opts.afterLoad) return;
+  if (state.sectionTab && state.sectionTab.live === 'calc') return;
   const cur = state.scene;
   if (state.lastJumpedFrom === cur) return;
   if (!(await currentSceneConfirmedSealed(cur))) return;
@@ -6522,6 +6526,7 @@ async function loadStatsPage() {
   }
 }
 
+/*CALC_JS*/
 boot();
 </script>
 </body>
@@ -7072,6 +7077,54 @@ def pool_index_payload(
     payload = cached_pool_index(snaps)
     payload["scene_num"] = scene
     payload["date_id"] = date_id
+    return payload
+
+
+def stake_calc_payload(app: "AppState", qs: dict[str, list[str]]) -> dict[str, Any]:
+    """Odds for J18 - 智識算 and, when ``pool`` is given, the stakes. Read only."""
+    def arg(name: str) -> str:
+        return (qs.get(name) or [""])[0].strip()
+
+    def horses(name: str) -> list[str]:
+        out = [h for h in arg(name).split(",") if h]
+        if len(out) > 30 or not all(h.isascii() and h.isdigit() for h in out):
+            raise ValueError(name)
+        return out
+
+    scene = int(arg("scene")) if arg("scene") else None
+    date_id = int(arg("date_id")) if arg("date_id") else None
+    mode = arg("pool")
+    banker = (horses("banker") or [None])[0]
+    legs = horses("legs")
+    budget = int(arg("budget") or 0)
+    if mode and mode not in stake_calc.MODES:
+        raise ValueError("pool")
+    live = bool(app.poller.meeting_active)
+    # Before its first poll the poller does not know the meeting; never guess.
+    live_date = live_meeting_date_id(app)
+    if live and app.poller_running and app.poller.date_id is None:
+        live_date = None
+    payload, row = stake_calc.race_odds(
+        app.store, live_date=live_date, live=live, date_id=date_id, scene=scene,
+        at=arg("at") or None,
+    )
+    if row is None:
+        return payload
+    present = [h["horse"] for h in payload["horses"]]
+    names = horse_names(present, app.store.path, scene=payload["scene_num"], date_id=payload["date_id"])
+    for h in payload["horses"]:
+        h["name"] = names.get(h["horse"])
+    payload["delayed"] = bool(
+        live and app.data_delay_payload(payload["scene_num"]).get("delayed")
+    )
+    if mode:
+        if banker and banker not in present:
+            payload["result"] = {"error": f"膽 {banker} 號已退出或沒有賠率，請另選。"}
+        else:
+            payload["result"] = stake_calc.calculate(
+                row, mode=mode, banker=banker, legs=[h for h in legs if h in present], budget=budget,
+                include=[k for k in arg("include").split(",") if k],
+            )
     return payload
 
 
@@ -8639,6 +8692,14 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     at=str(at) if at else None,
                 ))
                 return
+            if path == "/api/stake-calc":
+                try:
+                    body = stake_calc_payload(state, qs)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "invalid parameters"})
+                    return
+                self._json(200, body)
+                return
             if path == "/api/flow-trend":
                 try:
                     scene = int((qs.get("scene") or [state.default_scene])[0])
@@ -8965,6 +9026,8 @@ def serve(
 
 
 PAGE_HTML = PAGE_HTML.replace("<!--CHANGELOG_SECTION-->", render_changelog_html())
+PAGE_HTML = (PAGE_HTML.replace("/*CALC_CSS*/", stake_calc_ui.CSS)
+             .replace("<!--CALC_HTML-->", stake_calc_ui.HTML).replace("/*CALC_JS*/", stake_calc_ui.JS))
 
 
 def main() -> None:

@@ -39,7 +39,7 @@ BODY = r"""
       await new Promise((r) => setTimeout(r, 50));
       const gone = ['rankCurvePanel', 'checkpointPanel', 'curvePanel', 'consensusPanel'].every((id) => !$(id));
       const kept = ['indexShortenPanel', 'indexGapPanel', 'cumRefPanel', 'countPanel', 'liveAnomalyPanel'].every((id) => $(id) && $(id).hidden);
-      const only = Array.from(new Set(tabs)).join() === 'money,interval';
+      const only = Array.from(new Set(tabs)).join() === 'money,calc,interval';
       const safe = ['shorten', 'curve', 'consensus'].every((id) => {
         setSectionTab('live', 'interval'); setSectionTab('live', id);
         const a = !$('moneyListPanel').hidden;
@@ -49,7 +49,7 @@ BODY = r"""
       HIDDEN_RACE_TABS.splice(HIDDEN_RACE_TABS.indexOf('shorten'), 1);
       setSectionTab('live', 'shorten');
       const restored = !$('indexShortenPanel').hidden && !!$('indexShortenBoard').textContent;
-      const hist = JSON.stringify(sectionTabsFor('history').slice(0, -1)) === JSON.stringify(sectionTabsFor('live')) && sectionTabsFor('history').pop().id === 'returns';
+      const hist = JSON.stringify(sectionTabsFor('history').slice(0, -1)) === JSON.stringify(sectionTabsFor('live').filter((t) => t.id !== 'calc')) && sectionTabsFor('history').pop().id === 'returns';
       setSectionTab('live', 'interval'); setSectionTab('live', 'overview');
       return [home, list, jump, empty, copied.endsWith('/api/v1/live-picks?board=rank&scene=6'), !$('moneyListPanel').hidden, gone, kept, only, safe, restored, hist];
     })()`));
@@ -88,7 +88,7 @@ HIST = r"""
   console.log(JSON.stringify(await run(`(async () => {
     const $ = (id) => document.getElementById(id);
     const names = (id) => Array.from(document.querySelectorAll('#' + id + ' > [data-section]')).map((b) => b.textContent).join();
-    const r = {tabs: names('liveSectionTabs') === '資金表（展示）,區間資金指數' && names('histSectionTabs') === names('liveSectionTabs') + ',模擬投注回報'
+    const r = {tabs: names('liveSectionTabs') === '資金表（展示）,J18 - 智識算,區間資金指數' && names('histSectionTabs') === '資金表（展示）,區間資金指數,模擬投注回報'
       && !$('histMoneyListPanel').hidden && !$('histRaceChrome').hidden && !!$('dayNav').children.length};
     state.histAnomalies = {events: [{horse: '2', t: '2026-12-16T19:59:00+08:00', amount: 500000}]};
     renderHistMoves();
