@@ -1,6 +1,6 @@
 """Display-only 資金趨向指數: a 0-100 score per horse.
 
-Base points come from the horse's share of 獨贏 and 位置 on a log scale.
+Base points come from the horse's share of 獨贏 and 位置, weighted equally, on a log scale.
 Trend points come from how far that share has risen since 30 minutes before
 the scheduled off, net of odds rounding noise and scaled for the time of day. Nothing here feeds 綜合指數.
 
@@ -22,7 +22,9 @@ from .ranking import horse_sort_key
 from .sampling import sample_grid, scene_post_time, snapshot_time
 from .seal import sealed_view
 
-WEIGHTS = (("win", 0.6), ("pla", 0.4))
+# The two pools hold about the same money.
+WIN_WEIGHT, PLA_WEIGHT = 0.5, 0.5
+WEIGHTS = (("win", WIN_WEIGHT), ("pla", PLA_WEIGHT))
 ANCHOR_MIN = 30
 BASE_FLOOR, BASE_CAP, BASE_OFFSET, BASE_SPAN = 5.0, 70.0, 10.0, 60.0
 SHARE_LOW, SHARE_HIGH = 0.01, 0.25
@@ -173,9 +175,9 @@ class FlowTrend:
                 held = w0[h] * f0["pool_win"] + p0[h] * f0["pool_pla"]
                 inflow = w1[h] * f1["pool_win"] + p1[h] * f1["pool_pla"] - held
                 out[h].update(
-                    share0=0.6 * w0[h] + 0.4 * p0[h], share1=now[h], inflow=inflow,
+                    share0=WIN_WEIGHT * w0[h] + PLA_WEIGHT * p0[h], share1=now[h], inflow=inflow,
                     times=(inflow / (t1 - t0)) / (held / t0) if t1 > t0 else None,
-                    by_place=value - base >= PICK_TREND and 0.4 * math.log(p1[h] / p0[h]) > 0.6 * math.log(w1[h] / w0[h]),
+                    by_place=value - base >= PICK_TREND and PLA_WEIGHT * math.log(p1[h] / p0[h]) > WIN_WEIGHT * math.log(w1[h] / w0[h]),
                 )
         self._scores[(a, b, scale)] = out
         return out

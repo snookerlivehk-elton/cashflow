@@ -1247,6 +1247,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 112,
+        "version": "",
+        "status": "未上線",
+        "title": "資金趨向指數的獨贏和位置權重改為各佔一半",
+        "summary": "資金趨向指數中獨贏和位置的權重由 60/40 改為 50/50，較貼近兩池實際金額。T10 前 6 名、P 標記和異動提醒沿用同一算法，分節點尺度不變。綜合指數計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",
