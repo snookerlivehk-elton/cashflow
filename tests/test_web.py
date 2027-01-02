@@ -466,8 +466,8 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "綜合＝" not in PAGE_HTML
     assert "fund-summary-row" in PAGE_HTML
     assert "fund-index-btn" in PAGE_HTML
-    assert "data-fund-index=\"overview\"" in PAGE_HTML
-    assert "各類指數前 6" in PAGE_HTML
+    assert "data-fund-index=\"overview\"" not in PAGE_HTML
+    assert "可多選，至少保留一個" in PAGE_HTML
     assert "綜合指數" in PAGE_HTML
     assert "落飛指數" in PAGE_HTML
     assert "width: 2.55rem; height: 2.55rem" in PAGE_HTML
@@ -499,7 +499,7 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "馬號旁「突 N」：合計突發次數" not in PAGE_HTML
     assert "fund-burst-n" in PAGE_HTML
     assert "function fundMoveTag(move)" in PAGE_HTML
-    assert "按下總覽列出各類前 6" in PAGE_HTML
+    assert "每個選中的指數各列一排前 6" in PAGE_HTML
     assert "落飛指數" in PAGE_HTML
     assert "key: 'combined', dir: 'desc'" in PAGE_HTML
     assert "data-fund-sort" in PAGE_HTML
