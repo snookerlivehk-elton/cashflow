@@ -16,7 +16,6 @@ from typing import Any, Mapping
 from .anomalies import (
     LARGE_INFLOW_MULTIPLE,
     bucket_interval,
-    build_anomaly_boards,
 )
 from .candidates import CANDIDATE_VERSION, IntervalWindow, build_candidates
 from .checkpoints import (
@@ -25,8 +24,8 @@ from .checkpoints import (
     CheckpointFrame,
 )
 from .consensus import consensus_from_boards
+from .index_cache import cached, cached_anomaly_boards, cached_index_boards, cached_rank_points
 from .index_boards import (
-    build_index_boards,
     gap_widen_scores,
     is_zero_score,
     rank_by_score,
@@ -37,7 +36,6 @@ from .models import OddsSnapshot, parse_fetched_at
 from .ranking import field_horses_from_snapshots, horse_sort_key, present_horses
 from .rank_points import (
     bucket_rank_points,
-    build_interval_rank_points,
     is_late_bucket,
     late_cutoff,
 )
@@ -195,9 +193,9 @@ def score_boards_at_snapshots(
     cumulative_rows: list[Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Score the five stats boards from one snapshot slice."""
-    points = build_interval_rank_points(snapshots)
-    indexes = build_index_boards(snapshots)
-    anomalies = build_anomaly_boards(snapshots)
+    points = cached_rank_points(snapshots)
+    indexes = cached_index_boards(snapshots)
+    anomalies = cached_anomaly_boards(snapshots)
     shorten_rows = list((indexes.get("shorten") or {}).get("leaderboard") or [])
     gap_rows = list((indexes.get("gap_widen") or {}).get("leaderboard") or [])
     sudden_rows = list(anomalies.get("count_board") or [])
@@ -489,7 +487,9 @@ def attach_stat_boards(
     post_dt = scene_post_time(snaps)
     grid = sample_grid(snaps, post_dt=post_dt, seal=seal)
     rank_buckets = bucket_rank_points(snaps, grid)
-    burst_buckets = _burst_events_through(snaps, grid)
+    burst_buckets = cached(
+        "burst_buckets", snaps, lambda: _burst_events_through(snaps, grid), grid
+    )
     cutoff = late_cutoff(grid.post_dt)
     window = _candidate_window(board, snaps, seal)
 

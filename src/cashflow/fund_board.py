@@ -19,7 +19,6 @@ from typing import Any
 from .anomalies import (
     LATE_BUCKET_THRESHOLDS,
     MAX_SHORT_INTERVAL_SEC,
-    build_anomaly_boards,
     nominal_gap_sec,
     scaled_threshold,
 )
@@ -29,16 +28,22 @@ from .attribution import (
     implied_investments,
     interval_holding_deltas,
 )
-from .checkpoints import SEALED_LABEL, build_checkpoint_board, resolve_post_time
+from .checkpoints import SEALED_LABEL, resolve_post_time
 from .consensus import METHOD_LABELS, consensus_from_boards
 from .curves import DEFAULT_LATE_WINDOW_SEC
-from .index_boards import build_index_boards, odds_above_one
+from .index_boards import odds_above_one
+from .index_cache import (
+    cached,
+    cached_anomaly_boards,
+    cached_checkpoint_board,
+    cached_index_boards,
+    cached_rank_points,
+)
 from .leaderboard import DISCLAIMER, build_live_leaderboard, race_state_for
 from .lifecycle import estimate_minutes_from_time_bar
 from .models import OddsSnapshot, parse_fetched_at
 from .money_list import inflow_mark
 from .parse import HKT
-from .rank_points import build_interval_rank_points
 from .ranking import horse_sort_key
 from .result_store import ResultStore, default_results_dir
 from .sampling import (
@@ -669,7 +674,10 @@ def build_fund_board(
     with_timeline: bool = True,
 ) -> dict[str, Any]:
     minutes = minute_snapshots(snapshots)
-    timeline = fund_timeline(snapshots) if with_timeline else None
+    timeline = (
+        cached("fund_timeline", snapshots, lambda: fund_timeline(snapshots))
+        if with_timeline else None
+    )
     race_sealed = bool(sealed_view(snapshots)[1].sealed)
     if at:
         snapshots = snapshots_through(snapshots, at)
@@ -851,7 +859,7 @@ def _interval_rows(snaps: list[OddsSnapshot]) -> list[dict[str, Any]]:
 
 
 def _cumulative_rows(snaps: list[OddsSnapshot], *, at: str | None) -> list[dict[str, Any]]:
-    board = build_checkpoint_board(snaps, late_window_sec=DEFAULT_LATE_WINDOW_SEC)
+    board = cached_checkpoint_board(snaps, late_window_sec=DEFAULT_LATE_WINDOW_SEC)
     if board is None or not board.frames:
         return []
     chosen = None
@@ -917,13 +925,15 @@ def attach_fund_display(
     scene: int,
     date_id: int | None,
     at: str | None = None,
+    places: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Attach read-only summary, burst counts and finish places. Does not rescore."""
     scoped = snapshots_through(snapshots, at) if at else list(snapshots)
-    places = _finish_places(store_path, date_id, scene)
+    if places is None:
+        places = _finish_places(store_path, date_id, scene)
     counts: dict[str, int] = {}
     if scoped:
-        anomalies = build_anomaly_boards(scoped, date_id=date_id)
+        anomalies = cached_anomaly_boards(scoped, date_id=date_id)
         for row in anomalies.get("count_board") or []:
             counts[str(row.get("horse"))] = int(row.get("event_count") or 0)
     for row in payload.get("rows") or []:
@@ -938,9 +948,9 @@ def attach_fund_display(
     board_horses: dict[str, list[str]] = {key: [] for key in METHOD_LABELS}
     sudden_counts: dict[str, int] = {}
     if scoped:
-        indexes = build_index_boards(scoped)
-        points = build_interval_rank_points(scoped)
-        anomalies = build_anomaly_boards(scoped, date_id=date_id)
+        indexes = cached_index_boards(scoped)
+        points = cached_rank_points(scoped)
+        anomalies = cached_anomaly_boards(scoped, date_id=date_id)
         shorten_board = indexes.get("shorten") or {}
         gap_board = indexes.get("gap") or indexes.get("gap_widen") or {}
         interval_rows = _interval_rows(scoped)

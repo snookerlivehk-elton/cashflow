@@ -45,6 +45,9 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 | GET | `/api/v1/replay?scene=&label=&date_id=` | 按检查点节点回放该区间排名（`label=T-5` 或 `SEALED`，界面显示「封盤」） |
 | GET | `/api/v1/anomalies?scene=&date_id=` | 突发流入指数 + 大额流入 + 即时流入异常（从基准帧起按固定时间格计算；按每格全彩池流入金额门槛（独赢侧含孖宝；有组合赔率时包含连赢和位置Q），门槛随格子长度缩放；超过该门槛 4 倍另记大额。不是累计金额，也不是该马自身基数的比例） |
 | GET | `/api/v1/candles?scene=&date_id=` | 已存每匹马资金阴阳烛。只读已存档，打开不重算。未生成时 `ready=false`。历史可带 `date_id` |
+| GET | `/api/v1/pool-index?scene=&date_id=` | 各彩池单独的区间资金和累计名次：独赢、位置、连赢、位置Q。只作展示，不计入综合指数。独赢只计独赢池，不含孖宝。历史可带 `date_id` |
+| GET | `/api/v1/fund-frames?scene=&date_id=` | 已封盘场次的资金表逐帧快照。尚未算好时 `ready=false`。历史可带 `date_id` |
+| GET | `/api/v1/index-frames?scene=&date_id=` | 已封盘场次每一帧的区间资金和累计名次，含合并和各彩池。与 fund-frames 一起生成 |
 | GET | `/api/v1/fund-board?scene=&date_id=&at=` | 展示用资金表：每匹马一行，含马名和档位。分数按 1万＝0.1分。热钱是独赢、位置、连赢、位置Q 估算投注额加总后再换算，孖宝先不加。默认按热钱从高到低。`at` 读取该时刻已存累计。`timeline` 列出可切换帧，以及 T30、T15、T10、T5、T3、T2、T1 和封盘节点。不改正式指数。历史可带 `date_id` |
 | GET | `/api/v1/fund-horse?scene=&horse=&date_id=&at=` | 一匹马的分类分数、金额、赔率、马名、档位、骑师和练马师。`at` 列出分钟快照和该帧。只读 |
 | GET | `/api/v1/money-list?scene=&date_id=` | 综合资金列表：每匹马的独赢、位置估算金额和最新突发时间格的流入，以及连赢、位置Q 的半份估算金额。封盘后停在封盘时的数字。历史可带 `date_id` |
@@ -271,6 +274,15 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 }
 ```
 
+
+
+### `GET /api/v1/pool-index?scene=5`
+
+各彩池单独计算的区间资金和累计名次。算法与合并指数相同，只作展示，不计入综合指数。独赢只计独赢池，不含孖宝。连赢和位置Q 的组合金额由两匹马平分；缺少组合赔率的间隔略过。
+
+### `GET /api/v1/fund-frames?scene=5` 与 `GET /api/v1/index-frames?scene=5`
+
+只对已封盘场次预计算。尚未完成时返回 `ready=false`。`index-frames` 含合并和各彩池的区间资金与累计名次。
 
 ### `GET /api/v1/fund-board?scene=5`（节选）
 

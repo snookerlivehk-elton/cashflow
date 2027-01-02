@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from enum import Enum
+from functools import lru_cache
 from typing import Any
 
 
@@ -245,6 +246,7 @@ class Leaderboard:
         return out
 
 
+@lru_cache(maxsize=65536)
 def parse_fetched_at(value: str) -> datetime:
     """Parse ISO-ish timestamps used in snapshots / monitor polls."""
     text = value.strip()

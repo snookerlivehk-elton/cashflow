@@ -19,6 +19,7 @@ from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_side_delta
 from .combo_inflow import combo_changed, combo_delta, combo_ready
+from .index_cache import cached, interval_cached
 from .leaderboard import (
     DISCLAIMER,
     build_leaderboard_from_delta,
@@ -101,18 +102,33 @@ def bucket_rank_points(
     snaps: list[OddsSnapshot], grid: SampleGrid
 ) -> list[tuple[int, dict[str, int]]]:
     """Points awarded by each changed time bucket, keyed by its end index."""
+    return cached("rank_buckets", snaps, lambda: _bucket_rank_points(snaps, grid), grid)
+
+
+def _bucket_rank_points(
+    snaps: list[OddsSnapshot], grid: SampleGrid
+) -> list[tuple[int, dict[str, int]]]:
     out: list[tuple[int, dict[str, int]]] = []
     for start, point in grid.intervals():
         t1, t2 = snaps[start], snaps[point.index]
         if not interval_pair_changed(t1, t2):
             continue
-        board = _pair_board(t1, t2, snaps[: point.index + 1])
-        if board is None:
-            continue
-        out.append(
-            (point.index, {e.horse: points_for_rank(e.rank) for e in board.leaderboard})
+        awarded = interval_cached(
+            "rank_bucket", t1, t2,
+            lambda: _bucket_points(t1, t2, snaps[: point.index + 1]),
+            (point.index, id(snaps[0])),
         )
+        if awarded is None:
+            continue
+        out.append((point.index, awarded))
     return out
+
+
+def _bucket_points(t1, t2, snaps_through_end) -> dict[str, int] | None:
+    board = _pair_board(t1, t2, snaps_through_end)
+    if board is None:
+        return None
+    return {e.horse: points_for_rank(e.rank) for e in board.leaderboard}
 
 
 def late_cutoff(post_dt) -> float | None:

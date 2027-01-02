@@ -17,6 +17,7 @@ from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_side_delta
 from .combo_inflow import combo_delta, combo_ready
+from .index_cache import interval_cached
 from .leaderboard import race_state_for
 from .lifecycle import (
     cadence_for_minutes_to_post,
@@ -293,7 +294,11 @@ def build_anomaly_boards(
     intervals: list[dict[str, Any]] = []
 
     for start, point in grid.intervals():
-        row = bucket_interval(snaps, start, point, post_dt)
+        row = interval_cached(
+            "burst_bucket", snaps[start], snaps[point.index],
+            lambda: bucket_interval(snaps, start, point, post_dt),
+            (point.bucket_sec, post_dt),
+        )
         if row is None:
             continue
         t1, t2 = snaps[start], snaps[point.index]
