@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_delta, interval_holding_deltas
-from .index_cache import cached
+from .index_cache import cached, interval_cached
 from .leaderboard import DISCLAIMER, race_state_for
 from .models import OddsSnapshot
 from .rank_points import is_late_bucket, late_cutoff, points_for_rank
@@ -91,30 +91,53 @@ def _interval(snaps: list[OddsSnapshot], end: int, pool: str) -> dict[str, Any]:
         t1, t2 = snaps[i - 1], snaps[i]
         if not pool_changed(t1, t2, pool):
             continue
-        flows, delta_pool = pool_flows(t1, t2, pool)
-        duration = window_seconds(t1.fetched_at, t2.fetched_at, fallback=5.0)
-        o1, o2 = _odds(t1, pool), _odds(t2, pool)
-        return {
-            "window": {"t1": t1.fetched_at, "t2": t2.fetched_at, "kind": "adjacent"},
-            "delta_pool": round(delta_pool, 2),
-            "empty_reason": None,
-            "leaderboard": [
-                {
-                    "rank": rank,
-                    "horse": horse,
-                    "delta_investment_est": None if amount is None else round(amount, 2),
-                    "share_of_delta_pool": (
-                        round(amount / delta_pool, 4)
-                        if amount is not None and abs(delta_pool) >= 1e-9 else None
-                    ),
-                    "rate_per_sec": None if amount is None else round(amount / max(duration, 1.0), 2),
-                    "odds_t1": o1.get(horse),
-                    "odds_t2": o2.get(horse),
-                }
-                for rank, (horse, amount) in enumerate(_ranked(flows, _field(snaps, end)), start=1)
-            ],
-        }
+        field = _field(snaps, end)
+        return interval_cached(
+            "pool_interval", t1, t2, lambda: _interval_board(t1, t2, pool, field), (pool, tuple(field))
+        )
     return {"window": None, "delta_pool": 0.0, "empty_reason": NO_CHANGE_ZH, "leaderboard": []}
+
+
+def _interval_board(t1, t2, pool, field) -> dict[str, Any]:
+    flows, delta_pool = pool_flows(t1, t2, pool)
+    duration = window_seconds(t1.fetched_at, t2.fetched_at, fallback=5.0)
+    o1, o2 = _odds(t1, pool), _odds(t2, pool)
+    return {
+        "window": {"t1": t1.fetched_at, "t2": t2.fetched_at, "kind": "adjacent"},
+        "delta_pool": round(delta_pool, 2),
+        "empty_reason": None,
+        "leaderboard": [
+            {
+                "rank": rank,
+                "horse": horse,
+                "delta_investment_est": None if amount is None else round(amount, 2),
+                "share_of_delta_pool": (
+                    round(amount / delta_pool, 4)
+                    if amount is not None and abs(delta_pool) >= 1e-9 else None
+                ),
+                "rate_per_sec": None if amount is None else round(amount / max(duration, 1.0), 2),
+                "odds_t1": o1.get(horse),
+                "odds_t2": o2.get(horse),
+            }
+            for rank, (horse, amount) in enumerate(_ranked(flows, field), start=1)
+        ],
+    }
+
+
+def _bucket_top(snaps, t1, t2, end) -> dict[str, list[str]]:
+    """Top 8 horses of each pool that had inflow in one time bucket."""
+    out: dict[str, list[str]] = {}
+    field = None
+    for pool in POOL_LABELS:
+        if not pool_changed(t1, t2, pool):
+            continue
+        flows, _ = pool_flows(t1, t2, pool)
+        if not any(v > 1e-9 for v in flows.values()):
+            continue
+        if field is None:
+            field = _field(snaps, end)
+        out[pool] = [horse for horse, _amount in _ranked(flows, field)[:8]]
+    return out
 
 
 def build_pool_index(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
@@ -133,18 +156,14 @@ def build_pool_index(snapshots: list[OddsSnapshot]) -> dict[str, Any]:
     used = {p: 0 for p in POOL_LABELS}
     for start, point in grid.intervals():
         t1, t2 = snaps[start], snaps[point.index]
-        field = None
         in_late = is_late_bucket(t2, cutoff)
-        for pool in POOL_LABELS:
-            if not pool_changed(t1, t2, pool):
-                continue
-            flows, _ = pool_flows(t1, t2, pool)
-            if not any(v > 1e-9 for v in flows.values()):
-                continue
-            if field is None:
-                field = _field(snaps, point.index)
+        top = interval_cached(
+            "pool_bucket", t1, t2, lambda: _bucket_top(snaps, t1, t2, point.index),
+            (point.index, id(snaps[0])),
+        )
+        for pool, horses in top.items():
             used[pool] += 1
-            for rank, (horse, _amount) in enumerate(_ranked(flows, field)[:8], start=1):
+            for rank, horse in enumerate(horses, start=1):
                 points = points_for_rank(rank)
                 totals[pool][horse] = totals[pool].get(horse, 0) + points
                 if in_late:

@@ -31,6 +31,7 @@ from typing import Any, Callable
 
 from .fund_board import _finish_places, attach_fund_display, build_fund_board, fund_timeline
 from .horse_cards import attach_horse_cards
+from .index_frames import build_index_frames
 from .index_cache import INDEX_CACHE, _same_series, reuse_intervals
 from .models import OddsSnapshot
 from .scoring_version import SCORING_VERSION
@@ -38,7 +39,7 @@ from .seal import resolve_seal
 
 log = logging.getLogger(__name__)
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
 MEMORY_RACES = 12
 SCAN_SEC = 60.0
@@ -153,9 +154,16 @@ def _dumps(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def encode_frames(doc: dict[str, Any]) -> bytes:
-    """One header line of horse numbers, then the gzipped document."""
-    return _dumps(doc["horses"]) + b"\n" + gzip.compress(_dumps(doc), 6)
+def encode_frames(doc: dict[str, Any], index: dict[str, Any] | None = None) -> bytes:
+    """One header line, then the gzipped funds frames and index frames.
+
+    Both live in one file so they share invalidation, pruning and the size cap.
+    """
+    body = gzip.compress(_dumps(doc), 6)
+    if index is None:
+        return _dumps(doc["horses"]) + b"\n" + body
+    head = _dumps({"horses": doc["horses"], "split": len(body)})
+    return head + b"\n" + body + gzip.compress(_dumps(index), 6)
 
 
 def _worker_main() -> None:
@@ -168,7 +176,14 @@ def _worker_main() -> None:
     reuse_intervals(True)
     doc = build_frames(job["snaps"], scene=job["scene"], date_id=job["date_id"], duty=job["duty"])
     if doc is not None:
-        sys.stdout.buffer.write(encode_frames(doc))
+        index = None
+        try:
+            index = build_index_frames(
+                job["snaps"], doc["timeline"], scene=job["scene"], date_id=job["date_id"], duty=job["duty"]
+            )
+        except Exception:  # noqa: BLE001 - the funds table must not depend on this
+            index = {"ready": False, "pending": False}
+        sys.stdout.buffer.write(encode_frames(doc, index))
         sys.stdout.buffer.flush()
 
 
@@ -216,7 +231,7 @@ class FundFrames:
     def path_for(self, race: tuple[int, int], key: str) -> Path:
         return self.directory / f"{race[0]}_scene{race[1]}.{key}.json.gz"
 
-    def get(self, scene: int, date_id: int | None) -> bytes | None:
+    def get(self, scene: int, date_id: int | None, *, index: bool = False) -> bytes | None:
         """Gzipped frames of a sealed race, or None to use the live path."""
         if date_id is None:
             return None
@@ -230,6 +245,10 @@ class FundFrames:
             blob = path.read_bytes()
             head, body = blob.split(b"\n", 1)
             horses = json.loads(head)
+            extra_body = b""
+            if isinstance(horses, dict):
+                split = int(horses["split"])
+                horses, body, extra_body = horses["horses"], body[:split], body[split:]
         except FileNotFoundError:
             self.request(race)
             return None
@@ -237,6 +256,16 @@ class FundFrames:
             log.warning("unreadable fund frames %s", path.name)
             self._discard(path, race)
             return None
+        if index:
+            if not extra_body:
+                return gzip.compress(_dumps({"ready": False, "pending": False}))
+            try:
+                gzip.decompress(extra_body)
+            except (OSError, EOFError, zlib.error):
+                log.warning("broken index frames %s", path.name)
+                self._discard(path, race)
+                return None
+            return extra_body
         cards = attach_horse_cards(
             {"rows": [{"horse": h} for h in horses]},
             store_path=self.store.path, scene=race[1], date_id=race[0],
