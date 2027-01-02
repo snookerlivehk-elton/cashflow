@@ -1155,13 +1155,6 @@ PAGE_HTML = """<!DOCTYPE html>
     display: none; flex-wrap: wrap; gap: 0.35rem; width: 100%;
   }
   .section-tabs.more-open .section-more-menu { display: flex; }
-  .live-overview-rows { display: flex; flex-direction: column; gap: 0.4rem; }
-  .live-overview-row {
-    display: grid; grid-template-columns: 8.4rem minmax(0, 1fr) auto;
-    gap: 0.35rem 0.55rem; align-items: center;
-    padding: 0.4rem 0.5rem; border: 1px solid var(--line); border-radius: 8px;
-    background: rgba(26,34,44,0.72);
-  }
   .live-overview-copy {
     all: unset; cursor: pointer; box-sizing: border-box;
     display: inline-flex; align-items: center; justify-content: center;
@@ -1172,51 +1165,13 @@ PAGE_HTML = """<!DOCTYPE html>
   }
   .live-overview-copy:hover { border-color: var(--accent); }
   .live-overview-copy.copied { border-color: #1f8a46; color: #8fd4a8; }
-  .live-overview-label {
-    all: unset; cursor: pointer; box-sizing: border-box;
-    display: flex; align-items: center; justify-content: center;
-    min-height: 2rem; padding: 0.25rem 0.4rem; border-radius: 6px;
-    background: var(--panel); color: var(--text); border: 1px solid var(--line);
-    font-size: 0.76rem; font-weight: 700; text-align: center; line-height: 1.25;
-  }
-  .live-overview-picks { display: flex; flex-wrap: nowrap; gap: 0.22rem 0.4rem; min-width: 0; }
-  .live-overview-pick {
-    display: inline-flex; align-items: baseline; gap: 0.22rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .live-overview-pick .horse {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 1.55rem; height: 1.55rem; border-radius: 50%;
-    border: 1px solid var(--accent); color: var(--text); font-weight: 700; font-size: 0.82rem;
-  }
-  .live-overview-pick .horse.heat-hot { background: #c45c5c; border-color: #e08a8a; color: #fff; }
-  .live-overview-pick .horse.heat-mid { background: #c9a227; border-color: #e0c56a; color: #1a1404; }
-  .live-overview-pick .horse.heat-cold { background: #3d6f99; border-color: #7eabd0; color: #fff; }
-  .live-overview-legend {
-    display: flex; flex-wrap: wrap; gap: 0.35rem 0.7rem; align-items: center;
-    margin: 0 0 0.55rem; color: var(--muted); font-size: 0.74rem;
-  }
-  .live-overview-legend i {
-    display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 50%;
-    margin-right: 0.22rem; vertical-align: -0.05rem;
-  }
-  .live-overview-legend .heat-hot { background: #c45c5c; }
-  .live-overview-legend .heat-mid { background: #c9a227; }
-  .live-overview-legend .heat-cold { background: #3d6f99; }
-  .live-overview-pick .num { color: var(--muted); font-size: 0.74rem; }
-  .live-overview-pick .chg { font-size: 0.68rem; font-weight: 700; }
-  .live-overview-row .empty { padding: 0.15rem 0; margin: 0; }
-  @media (max-width: 640px) {
-    .live-overview-row { grid-template-columns: minmax(0, 1fr) auto; }
-    .live-overview-label { justify-content: flex-start; }
-    .live-overview-copy { grid-column: 2; grid-row: 1; }
-    .live-overview-picks, .live-overview-row .empty { grid-column: 1 / -1; }
-    .live-overview-picks { gap: 0.12rem 0.22rem; }
-    .live-overview-pick { gap: 0.12rem; }
-    .live-overview-pick .horse { width: 1.28rem; height: 1.28rem; font-size: 0.72rem; }
-    .live-overview-pick .num { font-size: 0.66rem; }
-    .live-overview-copy { min-width: 2.6rem; font-size: 0.62rem; padding: 0.14rem 0.32rem; }
-  }
+  .live-moves h2 { font-size: 0.92rem; }
+  .live-moves .move-list { max-height: 6.6rem; overflow-y: auto; margin: 0.35rem 0 0.9rem; padding-right: 2px; }
+  .live-moves .move-list .empty { margin: 0; padding: 0.2rem 0; }
+  .live-api { margin-top: 1.2rem; }
+  .live-api > div { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+  .live-api .live-overview-copy { padding: 0.25rem 0.7rem; }
+  @media (min-width: 900px) { .live-moves .move-list { display: grid; grid-template-columns: 1fr 1fr; } }
   #histRaceChrome[hidden],
   [data-section-tab][hidden] { display: none !important; }
   @media (max-width: 640px) {
@@ -1275,23 +1230,31 @@ PAGE_HTML = """<!DOCTYPE html>
     </details>
     <div class="flags" id="flags"></div>
     <nav class="section-tabs" id="liveSectionTabs" aria-label="臨場分頁"></nav>
-    <section class="panel" id="liveOverviewPanel" data-section-tab="overview">
-      <h2>總覽</h2>
-      <p class="hint">各指數目前靠前的馬和數字。完整排名留在該指數分頁。點指數名稱可打開該分頁。</p>
-      <div class="cp-meta" id="liveOverviewMeta"></div>
-      <p class="live-overview-legend" id="liveOverviewLegend">馬號由熱到冷：<span><i class="heat-hot"></i>熱 ≤5</span><span><i class="heat-mid"></i>中 ≤12</span><span><i class="heat-cold"></i>冷</span></p>
-      <div id="liveOverview"><p class="empty">載入中…</p></div>
-      <h2>異動列</h2>
-      <p class="hint">只列達到現有突發門檻、大額，或獨贏落飛／回飛的紀錄。點一筆會跳到該馬在資金表的位置。門檻沿用現行絕對金額。</p>
-      <div class="move-list" id="liveMoveList"><p class="empty">尚無異動</p></div>
-      <p class="offday-link" id="offdayHistoryLink" hidden><button type="button" class="action" id="offdayHistoryBtn">查看最近已存賽日</button></p>
-    </section>
-    <section class="panel" id="moneyListPanel" data-section-tab="money" hidden>
+    <section class="panel" id="moneyListPanel" data-section-tab="money">
       <h2>資金表（展示）</h2>
       <p class="hint">展示用單場資金表，每匹馬一行，並顯示馬名。沒有資料就留空。分數由各分類估算持份換算，1萬＝0.1分。個位數顯示一位小數，兩位數或以上四捨五入。熱錢是該馬獨贏、位置、連贏、位置Q 估算投注額直接加總後再換算。孖寶先不加。連贏、位置Q 沒有組合賠率時這兩類不加。孖寶上、孖寶下欄留空，未有每個節點組合賠率前不顯示、不估算。上方列出該場獨贏、位置、連贏、位置Q 累計投注額。連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分。列表只多顯示獨贏「賠率3'」和「熱錢3'」。開跑前 5 分鐘以前對照不晚於 3 分鐘前的最後一幀；開跑前 5 分鐘起對照不晚於 30 秒前的最後一幀。臨場和歷史時間軸用同一套快照時間。沒有可對照幀時顯示「—」。獨贏、位置賠率以對照幀比較：落飛用上三角，回飛用下三角，持平用「-」。位置不顯示位置賠率3'。熱錢和各資金類別以這一段對照判斷。持平或下降不標。3 分鐘窗升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。30 秒窗升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。金額門檻沿用現行各時段絕對門檻。達到時數字用深紅粗體，並以綠色標異常、棕色標非常異常。對照間隔超過 12 分鐘不標。正式突發流入指數和突發次數仍用現行絕對金額。對照欄那一幀在它自己的時刻已有警示時，賠率3' 和熱錢3' 保留那一刻的警示。落飛指數、位置追趕指數只在上方指數區。突發流入指數前 6 補上突發次數。表上方可多選綜合指數、落飛指數及其他指數，每個選中的指數各列一排前 6，不計入分類分數。預設按熱錢由高至低，可點欄名改排。未開跑場次即時更新。時間軸可選 T30、T15、T10、T5、T3、T2、T1、封盤，左右箭頭每次移動一幀有變化的快照，只顯示該刻已累計的投注額和分數。封盤後節點由封盤時間倒數，封盤前由表定開跑時間倒數，未到達的節點不能按。對照欄和標記跟著該時刻更新。臨場和回放在同一時刻的累計數字相同。點馬號可看該馬分類分數和賠率。此表不進入正式綜合指數，也不改突發正式計分。</p>
+      <p class="offday-link" id="offdayHistoryLink" hidden><button type="button" class="action" id="offdayHistoryBtn">查看最近已存賽日</button></p>
+      <div class="live-moves">
+        <h2>異動列</h2>
+        <p class="hint">只列達到現有突發門檻、大額，或獨贏落飛／回飛的紀錄。點一筆會跳到該馬在資金表的位置。門檻沿用現行絕對金額。</p>
+        <div class="move-list" id="liveMoveList"><p class="empty">尚無異動</p></div>
+      </div>
       <div class="cp-meta" id="moneyListMeta"></div>
       <div id="moneyListBoard"><p class="empty">載入中…</p></div>
       <div class="fund-detail" id="fundHorseDetail" hidden></div>
+      <details class="header-pool live-api" id="liveApiCopy">
+        <summary>複製本場推薦馬號 API 地址</summary>
+        <div>
+          <button type="button" class="live-overview-copy" data-copy-live-board="consensus" data-label="綜合指數" title="複製此策略的 API 地址">綜合指數</button>
+          <button type="button" class="live-overview-copy" data-copy-live-board="interval" data-label="區間資金指數" title="複製此策略的 API 地址">區間資金指數</button>
+          <button type="button" class="live-overview-copy" data-copy-live-board="rank" data-label="累計名次指數" title="複製此策略的 API 地址">累計名次指數</button>
+          <button type="button" class="live-overview-copy" data-copy-live-board="shorten" data-label="落飛指數" title="複製此策略的 API 地址">落飛指數</button>
+          <button type="button" class="live-overview-copy" data-copy-live-board="gap" data-label="位置追趕指數" title="複製此策略的 API 地址">位置追趕指數</button>
+          <button type="button" class="live-overview-copy" data-copy-live-board="cum" data-label="累計資金參考" title="複製此策略的 API 地址">累計資金參考</button>
+          <button type="button" class="live-overview-copy" data-copy-live-board="burst" data-label="突發流入指數" title="複製此策略的 API 地址">突發流入指數</button>
+          <button type="button" class="live-overview-copy" data-copy-live-board="anomaly" data-label="即時流入異常" title="複製此策略的 API 地址">即時流入異常</button>
+        </div>
+      </details>
     </section>
     <section class="panel" id="intervalTopPanel" data-section-tab="interval" hidden>
       <h2>區間資金指數</h2>
@@ -1709,23 +1672,21 @@ const state = {
   statsTimer: null,
   liveDateId: null,
   raceDates: {},
-  sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'monitor', versions: 'current' },
+  sectionTab: { live: 'money', history: 'returns', stats: 'returns', ops: 'monitor', versions: 'current' },
   sectionMoreOpen: {},
   liveBoard: null,
   liveRankPoints: null,
   liveIndexBoards: null,
   liveAnomalies: null,
   liveConsensus: null,
-  liveOverviewPrev: {},
 };
 
 const SECTION_PAGES = {
   live: {
     nav: 'liveSectionTabs',
-    defaultTab: 'overview',
-    primary: ['overview', 'money'],
+    defaultTab: 'money',
+    primary: ['money'],
     tabs: [
-      { id: 'overview', title: '總覽' },
       { id: 'money', title: '資金表（展示）' },
       { id: 'interval', title: '區間資金指數' },
       { id: 'shorten', title: '落飛指數（參考）' },
@@ -2011,6 +1972,7 @@ function setSectionTab(page, tabId) {
   // 累計名次指數 now sits under 區間資金指數 on the live page.
   const toCum = page === 'live' && tabId === 'rank';
   if (toCum) tabId = 'interval';
+  if (page === 'live' && tabId === 'overview') tabId = 'money';
   if (!spec || !sectionTabsFor(page).some((tab) => tab.id === tabId)) return;
   state.sectionTab[page] = tabId;
   state.sectionMoreOpen[page] = false;
@@ -2318,16 +2280,10 @@ async function boot() {
       renderStatsBoard();
     });
   }
-  if ($('liveOverview')) {
-    $('liveOverview').addEventListener('click', (ev) => {
+  if ($('liveApiCopy')) {
+    $('liveApiCopy').addEventListener('click', (ev) => {
       const copyBtn = ev.target.closest('button[data-copy-live-board]');
-      if (copyBtn) {
-        copyLivePicksApi(copyBtn);
-        return;
-      }
-      const btn = ev.target.closest('button[data-open-tab]');
-      if (!btn) return;
-      setSectionTab('live', btn.getAttribute('data-open-tab'));
+      if (copyBtn) copyLivePicksApi(copyBtn);
     });
   }
   if ($('statsOverview')) {
@@ -2773,10 +2729,6 @@ function clearLiveSceneView() {
   state.liveIndexBoards = null;
   state.liveAnomalies = null;
   state.liveConsensus = null;
-  state.liveOverviewPrev = {};
-  state.liveOverviewNext = {};
-  if ($('liveOverview')) $('liveOverview').innerHTML = '<p class="empty">載入中…</p>';
-  if ($('liveOverviewMeta')) $('liveOverviewMeta').textContent = '';
   if ($('livePoolStrip')) $('livePoolStrip').innerHTML = '';
   if ($('liveMoveList')) $('liveMoveList').innerHTML = '<p class="empty">載入中…</p>';
   state.liveMoneyList = null;
@@ -6426,7 +6378,6 @@ async function load(live, opts) {
     }
   } finally {
     if (seq === state.loadSeq) {
-      commitLiveOverviewRanks();
       state.busy = false;
       if ($('reload')) $('reload').disabled = false;
     }
@@ -6439,80 +6390,6 @@ function oddsMove(t1, t2) {
   if (b < a) return { zh: '落飛', cls: 'move-short' };
   if (b > a) return { zh: '回飛', cls: 'move-long' };
   return { zh: '持平', cls: 'move-flat' };
-}
-
-function overviewTopRows(rows, opts) {
-  const positiveOnly = !!(opts && opts.positiveOnly);
-  const valueOf = (opts && opts.valueOf) || ((row) => row.rank);
-  return (rows || [])
-    .filter((row) => row && row.horse != null)
-    .filter((row) => Number(row.rank) >= 1 && Number(row.rank) <= 6)
-    .filter((row) => !positiveOnly || Number(valueOf(row)) > 0)
-    .slice()
-    .sort((a, b) => {
-      const ar = a.rank == null ? 99 : Number(a.rank);
-      const br = b.rank == null ? 99 : Number(b.rank);
-      return ar - br || Number(a.horse) - Number(b.horse);
-    })
-    .slice(0, 6);
-}
-
-function overviewChange(boardId, horse, rank) {
-  const prev = ((state.liveOverviewPrev || {})[boardId] || {})[String(horse)];
-  if (prev == null || rank == null) return '';
-  const delta = Number(prev) - Number(rank);
-  if (!delta) return '';
-  return '<span class="chg ' + (delta > 0 ? 'chg-up' : 'chg-down') + '">'
-    + (delta > 0 ? '+' : '') + delta + '</span>';
-}
-
-function rememberOverviewRanks(boardId, rows) {
-  const next = {};
-  (rows || []).forEach((row) => {
-    if (row && row.horse != null && row.rank != null) next[String(row.horse)] = Number(row.rank);
-  });
-  state.liveOverviewNext = state.liveOverviewNext || {};
-  state.liveOverviewNext[boardId] = next;
-}
-
-function commitLiveOverviewRanks() {
-  if (state.liveOverviewNext) state.liveOverviewPrev = state.liveOverviewNext;
-  state.liveOverviewNext = {};
-}
-
-function currentWinOdds(horse) {
-  const key = String(horse);
-  const rows = [];
-  if (state.liveBoard && Array.isArray(state.liveBoard.leaderboard)) rows.push(...state.liveBoard.leaderboard);
-  if (state.liveRankPoints && Array.isArray(state.liveRankPoints.leaderboard)) rows.push(...state.liveRankPoints.leaderboard);
-  const boards = state.liveIndexBoards || {};
-  if (boards.shorten && Array.isArray(boards.shorten.leaderboard)) rows.push(...boards.shorten.leaderboard);
-  if (boards.gap_widen && Array.isArray(boards.gap_widen.leaderboard)) rows.push(...boards.gap_widen.leaderboard);
-  if (state.liveConsensus && Array.isArray(state.liveConsensus.horses)) rows.push(...state.liveConsensus.horses);
-  if (state.liveAnomalies && Array.isArray(state.liveAnomalies.count_board)) rows.push(...state.liveAnomalies.count_board);
-  for (const row of rows) {
-    if (!row || String(row.horse) !== key) continue;
-    const odds = row.odds_win != null ? row.odds_win : row.odds_t2;
-    const n = Number(odds);
-    if (Number.isFinite(n) && n > 1 && n < 999) return n;
-  }
-  return null;
-}
-
-function winHeatBand(odds) {
-  const n = Number(odds);
-  if (!Number.isFinite(n) || n <= 1 || n >= 999) return '';
-  if (n <= 5) return 'heat-hot';
-  if (n <= 12) return 'heat-mid';
-  return 'heat-cold';
-}
-
-function liveCumulativeRows() {
-  const board = state.checkpoints;
-  if (!board || !board.frames || !board.frames.length) return [];
-  const label = state.cpLabel || board.latest_label || board.frames[board.frames.length - 1].label;
-  const frame = board.frames.find((f) => f.label === label) || board.frames[board.frames.length - 1];
-  return (frame && frame.cumulative_leaderboard) || [];
 }
 
 function jumpToMoneyHorse(horse) {
@@ -6575,92 +6452,8 @@ async function openLatestHistoryDay() {
   setSectionTab('history', 'money');
 }
 function renderLiveOverview() {
-  const box = $('liveOverview');
-  if (!box) return;
   renderLiveMoves();
   if ($('offdayHistoryLink')) $('offdayHistoryLink').hidden = state.meetingActive !== false;
-  const shorten = state.liveIndexBoards && state.liveIndexBoards.shorten;
-  const gap = state.liveIndexBoards && state.liveIndexBoards.gap_widen;
-  const boards = [
-    {
-      id: 'consensus', tab: 'consensus', title: '綜合指數',
-      rows: overviewTopRows((state.liveConsensus && state.liveConsensus.horses) || []),
-      num: (row) => row.score == null ? '—' : String(row.score),
-    },
-    {
-      id: 'interval', tab: 'interval', title: '區間資金指數',
-      rows: overviewTopRows((state.liveBoard && state.liveBoard.leaderboard) || []),
-      num: (row) => moneyWan(row.delta_investment_est),
-    },
-    {
-      id: 'rank', tab: 'rank', title: '累計名次指數',
-      rows: overviewTopRows((state.liveRankPoints && state.liveRankPoints.leaderboard) || []),
-      num: (row) => row.points == null ? '—' : String(row.points),
-    },
-    {
-      id: 'shorten', tab: 'shorten', title: '落飛指數',
-      rows: overviewTopRows((shorten && shorten.leaderboard) || [], { positiveOnly: true, valueOf: (row) => row.score }),
-      num: (row) => fmtScore(row.score),
-    },
-    {
-      id: 'gap', tab: 'gap', title: '位置追趕指數',
-      rows: overviewTopRows((gap && gap.leaderboard) || [], { positiveOnly: true, valueOf: (row) => row.score }),
-      num: (row) => fmtScore(row.score),
-    },
-    {
-      id: 'cum', tab: 'cum', title: '累計資金參考',
-      rows: overviewTopRows(liveCumulativeRows()),
-      num: (row) => moneyWan(row.delta_investment_est),
-    },
-    {
-      id: 'burst', tab: 'burst', title: '突發流入指數',
-      rows: overviewTopRows(((state.liveAnomalies && state.liveAnomalies.count_board) || [])
-        .filter((row) => Number(row.event_count) > 0)),
-      num: (row) => (row.event_count == null ? '—' : String(row.event_count)),
-    },
-    {
-      id: 'anomaly', tab: 'anomaly', title: '即時流入異常',
-      rows: overviewTopRows(((state.liveAnomalies && state.liveAnomalies.live_board) || [])
-        .map((row, i) => Object.assign({ rank: i + 1 }, row))),
-      num: (row) => moneyWan(row.amount),
-    },
-  ];
-  const ready = state.liveBoard || state.liveConsensus || state.liveRankPoints;
-  if (!ready) {
-    box.innerHTML = '<p class="empty">載入中…</p>';
-    return;
-  }
-  if ($('liveOverviewMeta')) {
-    const life = state.lifecycle ? lifeZh(state.lifecycle) : '';
-    $('liveOverviewMeta').textContent = (state.scene != null ? ('場次 ' + state.scene) : '')
-      + (life ? (' · ' + life) : '')
-      + ' · 只列目前靠前馬號和數字 · 金額以萬 · 落飛和位置追趕以點，1 點＝1%';
-  }
-  let html = '<div class="live-overview-rows">';
-  boards.forEach((board) => {
-    html += '<div class="live-overview-row">'
-      + '<button type="button" class="live-overview-label" data-open-tab="' + board.tab + '">'
-      + board.title + '</button>';
-    if (!board.rows.length) {
-      html += '<p class="empty">尚無靠前馬號</p>';
-    } else {
-      html += '<div class="live-overview-picks">';
-      board.rows.forEach((row) => {
-        const heat = winHeatBand(currentWinOdds(row.horse));
-        html += '<span class="live-overview-pick"><span class="horse' + (heat ? (' ' + heat) : '') + '">' + row.horse + '</span>'
-          + '<span class="num">' + board.num(row) + '</span>'
-          + overviewChange(board.id, row.horse, row.rank)
-          + '</span>';
-      });
-      html += '</div>';
-    }
-    html += '<button type="button" class="live-overview-copy" data-copy-live-board="'
-      + board.id + '" data-label="複製" title="複製此策略的 API 地址">複製</button>';
-    html += '</div>';
-    rememberOverviewRanks(board.id, board.rows);
-  });
-  html += '</div>';
-  box.innerHTML = html;
 }
 
 function render(data) {

@@ -438,9 +438,8 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert 'id="statsSectionTabs"' in PAGE_HTML
     assert 'id="opsSectionTabs"' in PAGE_HTML
     assert 'id="versionsSectionTabs"' in PAGE_HTML
-    assert "sectionTab: { live: 'overview', history: 'returns', stats: 'returns', ops: 'monitor', versions: 'current' }" in PAGE_HTML
-    assert "defaultTab: 'overview'" in PAGE_HTML
-    assert "{ id: 'overview', title: '總覽' }" in PAGE_HTML
+    assert "sectionTab: { live: 'money', history: 'returns', stats: 'returns', ops: 'monitor', versions: 'current' }" in PAGE_HTML
+    assert "defaultTab: 'money'" in PAGE_HTML
     assert "{ id: 'money', title: '資金表（展示）' }" in PAGE_HTML
     assert "/api/fund-board" in PAGE_HTML
     assert "1萬＝0.1分" in PAGE_HTML
@@ -503,23 +502,13 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "落飛指數" in PAGE_HTML
     assert "key: 'combined', dir: 'desc'" in PAGE_HTML
     assert "data-fund-sort" in PAGE_HTML
-    assert 'id="liveOverviewPanel" data-section-tab="overview"' in PAGE_HTML
-    assert 'id="moneyListPanel" data-section-tab="money" hidden' in PAGE_HTML
+    assert 'id="liveOverviewPanel"' not in PAGE_HTML
+    assert 'id="moneyListPanel" data-section-tab="money">' in PAGE_HTML
     assert "function renderLiveOverview(" in PAGE_HTML
     assert "function fmtScore(" in PAGE_HTML
     assert "return Number(n).toFixed(4);" not in PAGE_HTML[PAGE_HTML.find("function fmtScore("):PAGE_HTML.find("function renderIndexRank(")]
     assert "<th>分數（點）</th>" in PAGE_HTML
     assert "分數以點顯示，1 點＝1%" in PAGE_HTML
-    assert "落飛和位置追趕以點" in PAGE_HTML
-    assert "moneyWan(row.delta_investment_est)" in PAGE_HTML
-    assert 'id="liveOverviewLegend"' in PAGE_HTML
-    assert "馬號由熱到冷" in PAGE_HTML
-    assert "function winHeatBand(" in PAGE_HTML
-    assert "heat-hot" in PAGE_HTML
-    assert "heat-mid" in PAGE_HTML
-    assert "heat-cold" in PAGE_HTML
-    assert "只列目前靠前馬號和數字" in PAGE_HTML
-    assert "完整排名留在該指數分頁" in PAGE_HTML
     assert "{ id: 'returns', title: '模擬投注回報' }" in PAGE_HTML
     assert "{ id: 'rankcurve', title: '歷史區間排名曲線' }" in PAGE_HTML
     assert 'data-section-tab="money"' in PAGE_HTML
@@ -541,10 +530,11 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "<details class=\"header-pool\" id=\"livePoolFold\">" in live_html
     assert "open" not in live_html[live_html.find('id="livePoolFold"') - 40 : live_html.find('id="livePoolFold"') + 20]
     assert live_html.find('id="sceneNav"') < live_html.find('id="liveSectionTabs"')
-    assert live_html.find('id="liveSectionTabs"') < live_html.find('id="liveOverviewPanel"')
-    assert live_html.find('id="liveOverviewPanel"') < live_html.find('id="moneyListPanel"')
-    overview_html = live_html[live_html.find('id="liveOverviewPanel"') : live_html.find('id="moneyListPanel"')]
-    assert "<table" not in overview_html
+    assert live_html.find('id="liveSectionTabs"') < live_html.find('id="moneyListPanel"')
+    home_html = live_html[live_html.find('id="moneyListPanel"') : live_html.find('id="intervalTopPanel"')]
+    for part in ('id="liveMoveList"', 'id="offdayHistoryBtn"', 'id="liveApiCopy"'):
+        assert part in home_html
+    assert home_html.count("data-copy-live-board=") == 8
     hist_html = PAGE_HTML[PAGE_HTML.find('id="view-history"') : PAGE_HTML.find('id="view-stats"')]
     assert 'id="histRaceCard"' in hist_html
     assert 'id="histPoolFold"' in hist_html
@@ -567,11 +557,6 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert "觀察指引，不是保證命中" not in PAGE_HTML
     assert 'id="liveGuide"' not in PAGE_HTML
     assert "function renderLiveGuide(" not in PAGE_HTML
-    overview_js = PAGE_HTML[
-        PAGE_HTML.find("function renderLiveOverview()") : PAGE_HTML.find("function render(data)")
-    ]
-    assert "title: '綜合指數'" in overview_js
-    assert "title: '區間資金指數'" in overview_js
     assert "查看最近已存賽日" in PAGE_HTML
     assert 'id="histMoneyListPanel"' in PAGE_HTML
     assert "金額由彩池和賠率估算，不是官方單馬投注額。" in PAGE_HTML

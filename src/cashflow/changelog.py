@@ -1178,6 +1178,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 106,
+        "version": "",
+        "status": "未上線",
+        "title": "資金表取代臨場總覽",
+        "summary": "臨場頁預設打開資金表，移除總覽分頁。異動列搬到資金表上方，內容和點擊跳到該馬的行為不變。休市時的「查看最近已存賽日」和複製 API 地址也一併搬過去。計分和 API 不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",
