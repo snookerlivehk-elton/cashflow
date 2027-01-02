@@ -52,13 +52,13 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
-Live board copy: **資金表（展示）** shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶; **區間資金指數** is the money inflow of the latest adjacent snapshot interval that changed (WIN + PLA, plus 連贏 and 位置Q when stored; 孖寶 is separate and not scored), with 累計名次指數 under the same page; **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
+Live board copy: **資金表（展示）** shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶; **區間資金指數** is the money inflow of the latest rolling time window (WIN + PLA, plus 連贏 and 位置Q when stored; 孖寶 is separate and not scored), with 累計名次指數 under the same page; **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
 | `GET /` | SPA: 臨場 / 歷史 / 運維 |
 | `GET /api/health` | Health check |
-| `GET /api/leaderboard?scene=&window=` | Live rank from the latest adjacent snapshot interval (`window` is ignored) |
+| `GET /api/leaderboard?scene=&window=` | Live rank over a rolling time window (`window` is ignored) |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
 | `GET /api/checkpoints?scene=&date_id=` | T-30…T-1 + 封盤 interval rank/flow frames + rank curve. 已封盤場次只讀已存檔 |
 | `GET /api/candles?scene=&date_id=` | 已存每匹馬資金陰陽燭。歷史頁只讀此檔，打開頁面不重算 |
@@ -70,13 +70,16 @@ Live board copy: **資金表（展示）** shows each horse's estimated bets, an
 | `GET /api/fund-horse?scene=&horse=&date_id=&at=` | One horse's category scores, raw amounts, odds, name, draw, jockey and trainer. `at` lists minute snapshots plus that frame. Read only |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
 | `GET /api/pool-index?scene=&date_id=` | Display-only 區間資金 and 累計名次 for 獨贏, 位置, 連贏 and 位置Q separately, computed in one pass. Not part of 綜合指數. Read only. This and the existing index builders share a bounded in-memory cache (`index_cache.py`) |
-| `GET /api/index-frames?scene=&date_id=` | 區間資金 and 累計名次 (combined and per pool) for every timeline frame of a sealed race. Built with `/api/fund-frames` and kept in the same file under `data/fund_frames/` |
+| `GET /api/index-frames?scene=&date_id=` | 區間資金 for every timeline frame of a sealed race and 累計名次 at its eight nodes (combined and per pool). Built with `/api/fund-frames` and kept in the same file under `data/fund_frames/` |
+| History reads (`?date_id=`) | For sealed races, `money-list`, `fund-board`, `curves`, `checkpoints`, `rank-points`, `index-boards`, `anomalies`, `consensus` and `pool-index` are served from precomputed `data/fund_frames/views_*` files. They are rebuilt when the snapshots, stored checkpoints, results or horse cards change. Larger JSON responses are gzipped |
 | `GET /api/index-boards?scene=&date_id=` | 落飛 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |
 | `GET /api/history` | Retained ~15 race days from the day index; does not scan every snapshot |
 | `GET /api/hypothetical-returns?pool=&from=&to=` | Read stored 模擬投注 and total them. Does not load snapshots, re-judge 封盤, or fetch results |
 | `GET /api/ops` | Lean ops: event ring + snapshot gaps + retention |
+| `GET /api/fetch-monitor?date_id=` | Per-race fetch success, gaps, update intervals and final odds/payout check. Reads `data/fetch_log/{date_id}.jsonl` (one line per fetch; 15 race days, 30 MB a day, 150 MB total) |
+| `GET /api/data-delay?scene=` | Whether live data of a race is overdue (3× its interval, at least 30 s) |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 
 ### J18 pull API (`/api/v1`)
@@ -90,7 +93,7 @@ Stable JSON for J18 (or any poller). Reuses the same ranking / curve / checkpoin
 | `GET /api/v1/scenes` | Per-scene lifecycle list |
 | `GET /api/v1/history` | Retained ~15 race days + scene inventory |
 | `GET /api/v1/ops` | Ops events + dense-window snapshot gaps |
-| `GET /api/v1/leaderboard?scene=&window=` | Live adjacent-interval board (combined + WIN/PLA breakdown; `window` ignored) |
+| `GET /api/v1/leaderboard?scene=&window=` | Live rolling-window board (combined + WIN/PLA breakdown; `window` ignored) |
 | `GET /api/v1/curves?scene=&date_id=` | Lean late-window cum WIN/PLA series |
 | `GET /api/v1/checkpoints?scene=&label=&date_id=` | T-30…T-1 + SEALED interval rank/flow (`label` optional filter) |
 | `GET /api/v1/replay?scene=&index=&date_id=` | Curve scrub slice |
@@ -124,7 +127,7 @@ Suggested env vars:
 | `STORE_PATH` | `/data/snapshots.jsonl` (in image) / `data/snapshots.jsonl` locally | Snapshot JSONL |
 | `SCENE` | first of `SCENES` | Default scene in UI |
 | `SCENES` | `1,2,…,11` | Scene list + poller targets |
-| `WINDOW_SECONDS` | `0` | Ignored; live ranking uses the latest adjacent snapshot interval |
+| `WINDOW_SECONDS` | `0` | Ignored; live ranking picks the rolling window by time to post |
 | `ENABLE_POLLER` | `0` | `1` = background lifecycle poller thread |
 | `REFRESH_MODE` | `auto` | UI default: `auto` \| `5` \| `8` \| `10` \| `20` \| `30` \| `off` |
 | `MIN_INTERVAL` | `2` | Per-scene snapshot floor in seconds; timely/rank/odds for the same frame may run together |
@@ -189,7 +192,7 @@ cashflow poll --dry-run --max-polls 3 -v
 ### Leaderboard from store
 
 ```bash
-# latest adjacent snapshot interval (default)
+# rolling time window (default)
 cashflow rank --store data/snapshots.jsonl --scene 5
 
 cashflow rank --store data/snapshots.jsonl --scene 5 --json
@@ -272,7 +275,9 @@ cashflow checkpoints --store data/snapshots.jsonl --scene 5
 cashflow checkpoints --store data/snapshots.jsonl --scene 5 --label SEALED --json
 ```
 
-UI: live top board is the latest adjacent-snapshot interval; after 封盤 it freezes on the last interval before 封盤. **檢查點區間資金／排名** tabs stay for T-30…封盤 replay (SEALED shown as **封盤**). Cumulative boards remain as reference.
+UI: live top board covers a rolling window that ends at the latest changed frame and is recomputed on every update. The window is 20 minutes before T-120, 10 minutes from T-120 to T-30, 1 minute from T-30 to T-5 and 30 seconds from T-5. After 封盤 it freezes on the window ending at 封盤. Checkpoint nodes keep their node-to-node span.
+
+Inflow over any span is the direct difference between its two ends. When the pool grew and a horse's difference is negative, that horse gets 0 and the positive differences are scaled to the pool change. A shrinking pool keeps the raw differences. **檢查點區間資金／排名** tabs stay for T-30…封盤 replay (SEALED shown as **封盤**). Cumulative boards remain as reference.
 
 ### 累計名次指數
 
@@ -310,7 +315,7 @@ cashflow results --store data/snapshots.jsonl
 
 ### Scoring version and rebuild
 
-Checkpoints and 模擬投注 records carry `scoring_version` (currently 5; 孖寶 is independent and excluded from official scoring; unversioned records count as 1). Online reads keep older records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
+Checkpoints and 模擬投注 records carry `scoring_version` (currently 6; 孖寶 is independent and excluded from official scoring; unversioned records count as 1). Online reads keep older records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
 
 ```bash
 cashflow rebuild --date-id 572          # dry run: show differences

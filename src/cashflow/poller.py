@@ -5,13 +5,13 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 from .combo_store import ComboStore, combo_record, default_combo_dir
-from .client import J18Client
+from .client import J18Client, RateLimited
 from .lifecycle import (
     DEFAULT_STAGNANT_FRAMES,
     LAST_RACE_GRACE_SEC,
@@ -43,12 +43,43 @@ from .store import JsonlSnapshotStore
 
 log = logging.getLogger(__name__)
 
+# Waits before each retry, by polling interval. The retry time of one round
+# (rank and odds together) never exceeds that interval.
+RETRY_WAITS_FAST = (0.5,)            # interval <= 5 s
+RETRY_WAITS_MID = (1.0, 2.0)         # 5 s < interval <= 15 s
+RETRY_WAITS_SLOW = (1.0, 3.0, 6.0)   # interval > 15 s
+MAX_RETRY_WAIT_SEC = 2.0
+LIVE_TIMEOUT_SEC = 3.0
+SPARSE_TIMEOUT_SEC = 8.0
+MIN_ATTEMPT_SEC = 0.5
+RATE_LIMIT_DEFAULT_SEC = 10.0
+RATE_LIMIT_MAX_SEC = 300.0
+HELPER_RETRY_SEC = 60.0
+# How long a background cycle waits for its scenes before moving on.
+CYCLE_WAIT_SEC = 1.0
+
 
 def _scene_int(value: Any) -> int | None:
     try:
         return int(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+
+
+def retry_waits(interval: float) -> tuple[float, ...]:
+    if interval <= 5:
+        return RETRY_WAITS_FAST
+    return RETRY_WAITS_MID if interval <= 15 else RETRY_WAITS_SLOW
+
+
+def fetch_timeout(interval: float) -> float:
+    return LIVE_TIMEOUT_SEC if interval < SPARSE_STAGGER_MIN_SEC else SPARSE_TIMEOUT_SEC
+
+
+@dataclass
+class _Budget:
+    interval: float
+    left: float
 
 
 @dataclass
@@ -79,6 +110,8 @@ class PollerConfig:
     off_meeting_sleep_sec: float = OFF_MEETING_SLEEP_SEC
     curve_dir: str | None = None
     retention_race_days: int = 15
+    # Background loop: a slow scene keeps running and later cycles skip it.
+    detach_slow_scenes: bool = False
 
 
 class Poller:
@@ -119,11 +152,12 @@ class Poller:
         self._rank_scenes: set[int] = set()
         self._rank_posts: dict[int, datetime] = {}
         self._state_lock = threading.RLock()
-        self._needs_retry = False
-        # Failed scenes stay due, but retries still honor the snapshot floor.
-        self._retry_scenes: set[int] = set()
-        self._retry_after: dict[int, float] = {}
-        self._timely_retry_after = 0.0
+        self._cycle_failed = False
+        self._inflight: dict[int, Future] = {}
+        self._pool: ThreadPoolExecutor | None = None
+        self._cooldown_until = 0.0
+        self._helper_retry_at = 0.0
+        self._local = threading.local()
 
     def _init_runtime(self, *, stagger: bool) -> None:
         now = self.clock()
@@ -155,10 +189,6 @@ class Poller:
         self.first_running_time = None
         self._rank_scenes = set()
         self._rank_posts = {}
-        self._needs_retry = False
-        self._retry_scenes = set()
-        self._retry_after = {}
-        self._timely_retry_after = 0.0
         self._init_runtime(stagger=True)
         self._apply_retention()
 
@@ -187,7 +217,7 @@ class Poller:
             self.ops.record("retention_fail", str(exc))
 
     def _ensure_schedule(self) -> None:
-        if self.schedule:
+        if self.schedule or self.clock() < self._helper_retry_at:
             return
         try:
             helper = self.client.fetch_helper(all_races=True)
@@ -198,6 +228,7 @@ class Poller:
             log.warning("helper schedule fetch failed: %s", exc)
             self.ops.record("helper_fail", str(exc))
             self.schedule = {}
+            self._helper_retry_at = self.clock() + HELPER_RETRY_SEC
 
     def _save_rank_runners(self, scene_num: int, rank_raw: dict[str, Any]) -> None:
         if self.date_id is None or self.config.dry_run:
@@ -348,37 +379,59 @@ class Poller:
             return False
         return rt.polled or self._cadence_minutes(scene_num) is None
 
-    def _mark_retry(self, scene_num: int | None = None) -> None:
-        """A failed request should be retried on the snapshot floor, not cadence."""
-        now = self.clock()
-        floor = self._snapshot_floor_sec()
-        with self._state_lock:
-            self._needs_retry = True
-            if scene_num is None:
-                self._timely_retry_after = now + floor
-                return
-            self._retry_scenes.add(int(scene_num))
-            self._retry_after[int(scene_num)] = now + floor
+    def _cooldown_left(self) -> float:
+        return max(0.0, self._cooldown_until - self.clock())
 
-    def _clear_scene_retry(self, scene_num: int) -> None:
-        with self._state_lock:
-            self._retry_scenes.discard(int(scene_num))
-            self._retry_after.pop(int(scene_num), None)
-            if not self._retry_scenes and self._timely_retry_after <= self.clock():
-                self._needs_retry = False
+    def _begin_round(self, interval: float) -> None:
+        self._local.budget = _Budget(interval, interval)
 
-    def _scene_retry_ready(self, scene_num: int, *, now: float | None = None) -> bool:
-        stamp = self.clock() if now is None else now
-        ready_at = self._retry_after.get(int(scene_num), 0.0)
-        return stamp >= ready_at
+    def _fetch(self, call: Callable[[], Any]) -> Any:
+        """Run one request with the retries its interval allows. 429 pauses all scenes."""
+        if self._cooldown_left() > 0:
+            raise RateLimited("paused after HTTP 429", self._cooldown_left())
+        budget = getattr(self._local, "budget", None) or _Budget(2.0, 2.0)
+        waits = retry_waits(budget.interval)
+        limit = fetch_timeout(budget.interval)
+        set_timeout = getattr(self.client, "set_timeout", lambda _s: None)
+        attempt = 0
+        try:
+            while True:
+                set_timeout(limit if not attempt else min(limit, budget.left))
+                began = self.clock()
+                try:
+                    return call()
+                except Exception as exc:  # noqa: BLE001
+                    if attempt:
+                        budget.left -= max(0.0, self.clock() - began)
+                    delay = waits[attempt] if attempt < len(waits) else None
+                    if isinstance(exc, RateLimited):
+                        pause = RATE_LIMIT_DEFAULT_SEC if exc.retry_after is None else exc.retry_after
+                        pause = min(pause, RATE_LIMIT_MAX_SEC)
+                        with self._state_lock:
+                            self._cooldown_until = max(self._cooldown_until, self.clock() + pause)
+                        if delay is not None:
+                            delay = max(delay, pause)
+                            if not attempt and delay > MAX_RETRY_WAIT_SEC:
+                                delay = None
+                    if delay is None or delay + MIN_ATTEMPT_SEC > budget.left:
+                        raise
+                    log.info("fetch failed, retry %s in %ss: %s", attempt + 1, delay, exc)
+                    self.sleep_fn(delay)
+                    budget.left -= delay
+                    attempt += 1
+        finally:
+            set_timeout(None)
+
+    def _give_up(self, scene_num: int) -> None:
+        """Drop this round; the scene waits for its next scheduled poll."""
+        self.runtime[scene_num].last_poll_at = self.clock()
+        self._cycle_failed = True
 
     def next_sleep_seconds(self) -> float:
         """How long the outer loop should wait before the next poll_once."""
-        if self._needs_retry:
-            # Retry failed requests as soon as the existing 2 s floor allows.
-            # Successful scenes still wait their own cadence inside poll_once.
-            floor = self._snapshot_floor_sec()
-            return floor if floor > 0 else 0.0
+        return max(self._scheduled_sleep(), self._cooldown_left())
+
+    def _scheduled_sleep(self) -> float:
         if not self.meeting_active:
             return float(self.config.off_meeting_sleep_sec)
 
@@ -419,7 +472,7 @@ class Poller:
         """
         floor = self._snapshot_floor_sec()
         stamp = self.clock() if now is None else now
-        if scene_num in self._retry_scenes and not self._scene_retry_ready(scene_num, now=stamp):
+        if scene_num in self._inflight:
             return False
         if floor <= 0:
             return True
@@ -470,17 +523,17 @@ class Poller:
 
     def poll_once(self) -> list[OddsSnapshot]:
         self._throttle()
+        self._cycle_failed = False
+        self._reap_inflight()
+        self._begin_round(self._scheduled_sleep())
         try:
-            timely_raw = self.client.fetch_timely()
+            timely = self._fetch(lambda: parse_timely(self.client.fetch_timely()))
         except Exception as exc:  # noqa: BLE001 — retry soon; do not invent snapshots
             log.warning("timely fetch failed: %s", exc)
             self.ops.record("timely_fail", str(exc), date_id=self.date_id)
             self.ops.mark_poll(ok=False)
-            self._mark_retry()
             return []
-        timely = parse_timely(timely_raw)
         self._last_global_poll = self.clock()
-        self._timely_retry_after = 0.0
 
         running = timely.get("running_status")
         try:
@@ -594,9 +647,6 @@ class Poller:
                     continue
 
             due = (now - rt.last_poll_at) >= cad
-            retry_due = scene_num in self._retry_scenes and self._scene_retry_ready(
-                scene_num, now=now
-            )
             focus_hot = focus == scene_num and life in {
                 Lifecycle.LATE,
                 Lifecycle.NEAR,
@@ -607,7 +657,7 @@ class Poller:
             # inside the per-scene snapshot floor.
             if not self._scene_snapshot_ready(scene_num, now=now):
                 continue
-            if not (due or focus_hot or retry_due):
+            if not (due or focus_hot):
                 continue
 
             item = (scene_num, cad)
@@ -647,11 +697,6 @@ class Poller:
             candidates = candidates_dense + candidates_sparse[:1]
         else:
             candidates = list(due_items)
-        seen = {n for n, _ in candidates}
-        for item in due_items:
-            if item[0] in self._retry_scenes and item[0] not in seen:
-                candidates.append(item)
-                seen.add(item[0])
 
         focus_scene = focus if isinstance(focus, int) else None
         focus_type_i = focus_type if isinstance(focus_type, int) else None
@@ -688,10 +733,16 @@ class Poller:
             )
 
         self.polls_done += 1
-        if not self._retry_scenes:
-            self._needs_retry = False
-        self.ops.mark_poll(ok=not self._needs_retry)
+        self.ops.mark_poll(ok=not self._cycle_failed)
         return written
+
+    def _read_rank(self, scene_num: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        raw = self.client.fetch_rank(scene_num)
+        return raw, parse_rank_lifecycle(raw)
+
+    def _read_odds(self, scene_num: int) -> tuple[dict[str, Any], OddsSnapshot]:
+        raw = self.client.fetch_odds(scene_num)
+        return raw, parse_odds_response(raw, scene_num=scene_num)
 
     def refresh_scene(self, scene_num: int) -> OddsSnapshot | None:
         """Fetch timely + one scene (for UI live refresh). Ensures scene is tracked."""
@@ -795,9 +846,9 @@ class Poller:
             return False
         try:
             self._throttle()
-            odds_raw = self.client.fetch_odds(scene_num)
+            self._begin_round(self._scheduled_sleep())
+            _raw, snap = self._fetch(lambda: self._read_odds(scene_num))
             self._last_global_poll = self.clock()
-            snap = parse_odds_response(odds_raw, scene_num=scene_num)
         except Exception as exc:  # noqa: BLE001
             log.warning("odds probe failed scene=%s: %s", scene_num, exc)
             self.ops.record(
@@ -806,7 +857,7 @@ class Poller:
                 scene_num=scene_num,
                 date_id=date_id,
             )
-            self._mark_retry(scene_num)
+            self._cycle_failed = True
             return False
         usable = odds_are_usable(snap, date_id=date_id)
         log.info(
@@ -958,6 +1009,8 @@ class Poller:
             "focus_type": focus_type,
             "result_scene": result_scene,
         }
+        if self.config.detach_slow_scenes:
+            return self._dispatch_scenes(scene_nums, kwargs)
         if len(scene_nums) == 1:
             snap = self._poll_scene(scene_nums[0], **kwargs)
             return [snap] if snap is not None else []
@@ -970,7 +1023,7 @@ class Poller:
                 snap = self._poll_scene(scene_num, **kwargs)
             except Exception as exc:  # noqa: BLE001 — one scene must not abort others
                 log.exception("scene poll failed scene=%s: %s", scene_num, exc)
-                self._mark_retry(scene_num)
+                self._give_up(scene_num)
                 return
             if snap is not None:
                 with lock:
@@ -980,6 +1033,33 @@ class Poller:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cashflow-scene") as pool:
             list(pool.map(_one, scene_nums))
         return [written[n] for n in scene_nums if n in written]
+
+    def _reap_inflight(self) -> None:
+        for scene_num in [n for n, job in self._inflight.items() if job.done()]:
+            del self._inflight[scene_num]
+
+    def _dispatch_scenes(self, scene_nums: list[int], kwargs: dict[str, Any]) -> list[OddsSnapshot]:
+        """Start each scene on its own; slow ones finish in the background."""
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix="cashflow-scene")
+
+        def _one(scene_num: int) -> OddsSnapshot | None:
+            try:
+                return self._poll_scene(scene_num, **kwargs)
+            except Exception as exc:  # noqa: BLE001
+                log.exception("scene poll failed scene=%s: %s", scene_num, exc)
+                self._give_up(scene_num)
+                return None
+
+        jobs = {n: self._pool.submit(_one, n) for n in scene_nums}
+        wait(jobs.values(), timeout=CYCLE_WAIT_SEC)
+        written = []
+        for n, job in jobs.items():
+            if not job.done():
+                self._inflight[n] = job
+            elif job.result() is not None:
+                written.append(job.result())
+        return written
 
     def _poll_scene(
         self,
@@ -995,9 +1075,15 @@ class Poller:
         was_at_post = rt.ever_at_post
         rank_raw = None
         try:
+            known = Lifecycle(rt.lifecycle)
+        except ValueError:
+            known = Lifecycle.OPEN
+        if known == Lifecycle.SKIP:
+            known = Lifecycle.OPEN
+        self._begin_round(max(self._scene_cadence(scene_num, known), self._snapshot_floor_sec()))
+        try:
             self._throttle()
-            rank_raw = self.client.fetch_rank(scene_num)
-            rank = parse_rank_lifecycle(rank_raw)
+            rank_raw, rank = self._fetch(lambda: self._read_rank(scene_num))
             self._save_rank_runners(scene_num, rank_raw)
             self._last_global_poll = self.clock()
         except Exception as exc:  # noqa: BLE001 — keep poller alive
@@ -1008,9 +1094,8 @@ class Poller:
                 scene_num=scene_num,
                 date_id=self.date_id,
             )
-            # Do not treat a failed rank as SKIP, and do not advance last_poll_at.
-            # Other scenes keep sampling; this scene retries after the snapshot floor.
-            self._mark_retry(scene_num)
+            # A failed rank is not SKIP; keep the scene's lifecycle.
+            self._give_up(scene_num)
             return None
 
         status = rank.get("scene_status")
@@ -1048,16 +1133,14 @@ class Poller:
                 pre = Lifecycle.AT_POST
             if not should_poll_odds(pre) and pre != Lifecycle.SEALED:
                 rt.last_poll_at = self.clock()
-                self._clear_scene_retry(scene_num)
                 return None
             if pre == Lifecycle.CLOSED:
                 rt.last_poll_at = self.clock()
-                self._clear_scene_retry(scene_num)
                 return None
 
         try:
             self._throttle()
-            odds_raw = self.client.fetch_odds(scene_num)
+            odds_raw, _parsed = self._fetch(lambda: self._read_odds(scene_num))
             self._last_global_poll = self.clock()
         except Exception as exc:  # noqa: BLE001
             log.warning("odds fetch failed scene=%s: %s", scene_num, exc)
@@ -1067,10 +1150,9 @@ class Poller:
                 scene_num=scene_num,
                 date_id=self.date_id,
             )
-            self._mark_retry(scene_num)
+            self._give_up(scene_num)
             return None
         rt.last_poll_at = self.clock()
-        self._clear_scene_retry(scene_num)
 
         snap = parse_odds_response(
             odds_raw,
@@ -1185,7 +1267,6 @@ class Poller:
                 log.exception("poll cycle failed: %s", exc)
                 self.ops.record("poll_cycle_fail", str(exc), date_id=self.date_id)
                 self.ops.mark_poll(ok=False)
-                self._mark_retry()
             if self.config.max_polls is not None and self.polls_done >= self.config.max_polls:
                 log.info("reached max_polls=%s", self.config.max_polls)
                 return

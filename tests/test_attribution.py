@@ -120,7 +120,7 @@ def test_no_negative_delta_keeps_holding_difference():
         assert abs(horse.investment_t2 - after[horse.horse]) < 1e-6
 
 
-def test_negative_delta_uses_lowest_horse_as_baseline():
+def test_negative_delta_is_zeroed_and_rest_scaled():
     t1 = _win_snap(
         "2026-12-16T20:00:00+08:00",
         1_000_000,
@@ -146,9 +146,7 @@ def test_negative_delta_uses_lowest_horse_as_baseline():
     assert abs(sum(amounts.values()) - delta.delta_pool) < 1e-6
     assert abs(delta.consistency_error or 0) < 1e-6
 
-    floor_horse = min(raw, key=raw.get)
-    assert abs(amounts[floor_horse]) < 1e-6
-    weights = {horse: raw[horse] - raw[floor_horse] for horse in raw}
+    weights = {horse: max(0.0, raw[horse]) for horse in raw}
     weight_sum = sum(weights.values())
     for horse, weight in weights.items():
         expected = delta.delta_pool * weight / weight_sum
@@ -158,6 +156,11 @@ def test_negative_delta_uses_lowest_horse_as_baseline():
     for horse in delta.horses:
         assert abs(horse.investment_t1 - before[horse.horse]) < 1e-6
         assert abs(horse.investment_t2 - after[horse.horse]) < 1e-6
+
+
+def test_allocate_interval_scales_positive_deltas():
+    raw = {"1": 60_000.0, "2": 20_000.0, "3": -40_000.0}
+    assert allocate_interval_from_floor(raw, 40_000.0) == {"1": 30_000.0, "2": 10_000.0, "3": 0.0}
 
 
 def test_allocate_interval_from_floor_leaves_non_negative_raw():
