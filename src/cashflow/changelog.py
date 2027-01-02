@@ -1270,6 +1270,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 115,
+        "version": "",
+        "status": "未上線",
+        "title": "修正馬匹詳細資料在回放節點顯示開售初期賠率",
+        "summary": "馬匹詳細資料在各回放節點改用與封盤相同的起點，不再列出開售初期的 999 賠率。最新一筆排在最前，與列表一致，前一日的紀錄加上日期。沒有排位紀錄時改用賽果的檔位。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

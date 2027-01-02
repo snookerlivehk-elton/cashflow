@@ -1,7 +1,8 @@
 """Horse identity cards for the funds table.
 
 Names, jockeys and trainers come from the stored helper form. Barrier
-draws come from the rank ``horse_list``. Missing fields stay empty.
+draws come from the rank ``horse_list``, or from the official result in the
+stored form when no rank card was kept. Missing fields stay empty.
 Nothing here is scored.
 """
 
@@ -106,7 +107,7 @@ def horse_card(
     form = form or {}
     rank = rank or {}
     name = _text(form.get("name")) or _text(rank.get("name"))
-    draw = _text(rank.get("draw"))
+    draw = _text(rank.get("draw")) or _text(form.get("draw"))
     jockey = _text(form.get("jockey")) or _text(rank.get("jockey"))
     trainer = _text(form.get("trainer")) or _text(rank.get("trainer"))
     return {"name": name, "draw": draw, "jockey": jockey, "trainer": trainer}
