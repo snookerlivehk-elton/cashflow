@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "8c5cc4c"
+LIVE_VERSION = "6a9b331"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,19 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-02",
+        "version": "6a9b331",
+        "pr": 103,
+        "title": "資金棒形圖移到區間資金指數頁並按分類顯示",
+        "summary": "每匹馬資金棒形圖由資金表移到區間資金指數頁。合併分頁顯示總資金，獨贏、位置、連贏、QP 分頁只顯示該分類金額。未封盤場次也可回看，歷史累計名次指數頁加入同樣的棒形圖和時間軸。計分不變。",
+        "features": [
+            "資金棒形圖移到區間資金指數頁",
+            "獨贏、位置、連贏、QP 各自的棒形圖",
+            "未封盤場次可回看",
+            "新增 /api/index-step",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "8c5cc4c",
@@ -1140,13 +1153,6 @@ RELEASES: list[dict[str, Any]] = [
 
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
-    {
-        "pr": 103,
-        "version": "",
-        "status": "未上線",
-        "title": "資金棒形圖移到區間資金指數頁並按分類顯示",
-        "summary": "每匹馬資金棒形圖由資金表移到區間資金指數頁。合併分頁顯示總資金，獨贏、位置、連贏、QP 分頁只顯示該分類金額。未封盤場次也可回看，歷史累計名次指數頁加入同樣的棒形圖和時間軸。計分不變。",
-    },
     {
         "pr": 82,
         "version": "940ae4d",
