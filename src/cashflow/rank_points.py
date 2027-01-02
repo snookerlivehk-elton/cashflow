@@ -19,6 +19,7 @@ from typing import Any
 
 from .attribution import attribute_pla_delta, attribute_win_side_delta
 from .combo_inflow import combo_changed, combo_delta, combo_ready
+from .index_cache import cached
 from .leaderboard import (
     DISCLAIMER,
     build_leaderboard_from_delta,
@@ -101,6 +102,12 @@ def bucket_rank_points(
     snaps: list[OddsSnapshot], grid: SampleGrid
 ) -> list[tuple[int, dict[str, int]]]:
     """Points awarded by each changed time bucket, keyed by its end index."""
+    return cached("rank_buckets", snaps, lambda: _bucket_rank_points(snaps, grid), grid)
+
+
+def _bucket_rank_points(
+    snaps: list[OddsSnapshot], grid: SampleGrid
+) -> list[tuple[int, dict[str, int]]]:
     out: list[tuple[int, dict[str, int]]] = []
     for start, point in grid.intervals():
         t1, t2 = snaps[start], snaps[point.index]

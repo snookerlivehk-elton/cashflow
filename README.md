@@ -66,6 +66,7 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | `GET /api/fund-board?scene=&date_id=&at=` | Display-only funds table: one horse per row, category scores at 1萬＝0.1分. Includes stored horse name, draw, jockey and trainer when present. Combined score sums available category estimated amounts, then converts at 1萬＝0.1分. 孖寶 is not added yet. `at` reads the stored snapshot cumulative amounts at that time. `timeline` lists steppable frames (snapshots whose odds or pools changed) and the T30, T15, T10, T5, T3, T2, T1 and 封盤 nodes. Does not change official indices |
 | `GET /api/fund-horse?scene=&horse=&date_id=&at=` | One horse's category scores, raw amounts, odds, name, draw, jockey and trainer. `at` lists minute snapshots plus that frame. Read only |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
+| `GET /api/pool-index?scene=&date_id=` | Display-only 區間資金 and 累計名次 for 獨贏, 位置, 連贏 and 位置Q separately, computed in one pass. Not part of 綜合指數. Read only. This and the existing index builders share a bounded in-memory cache (`index_cache.py`) |
 | `GET /api/index-boards?scene=&date_id=` | 落飛 and 位置錢追上來 reference boards (first-frame cumulative; freezes at 封盤) |
 | `GET /api/replay?scene=&index=&date_id=` | Curve scrub slice |
 | `GET /api/replay?scene=&label=&date_id=` | Replay one checkpoint node’s interval rank/flow |

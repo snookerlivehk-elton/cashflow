@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 
 from .checkpoint_stats import attach_stat_boards, board_has_stat_boards, drop_absent_horses
+from .index_cache import cached_checkpoint_board
 from .checkpoints import (
     CHECKPOINT_OFFSETS_MIN,
     DEFAULT_MIN_ABS_DELTA_I,
@@ -98,7 +99,8 @@ class CheckpointBoardStore:
                     attach_stat_boards(existing, snapshots)
                     self.save(existing)
                 return existing
-        board = build_checkpoint_board(
+        build = build_checkpoint_board if force else cached_checkpoint_board
+        board = build(
             snapshots,
             late_window_sec=late_window_sec,
             top_n=top_n,
