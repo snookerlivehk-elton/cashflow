@@ -1212,6 +1212,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 109,
+        "version": "",
+        "status": "未上線",
+        "title": "J18 - 智識算跟隨上方場次切換",
+        "summary": "J18 - 智識算跟隨臨場頁上方的場次選擇自動切換，非賽馬日試算也一樣，並移除重複的場次選單。只在上方沒有場次可選時保留選單。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

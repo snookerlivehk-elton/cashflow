@@ -2187,10 +2187,12 @@ async function refreshSceneStatus() {
   if (scenes.length && !scenes.includes(Number(state.scene))) {
     state.scene = scenes[0];
     setQs({ scene: state.scene });
+    calcFollow();
   }
   renderSceneNav('sceneNav', scenes, state.scene, async (n) => {
     const token = beginSceneSwitch();
     state.scene = n;
+    calcFollow();
     state.fundReplayAt = null;
     state.lastJumpedFrom = null;
     await refreshSceneStatus();
@@ -2329,6 +2331,7 @@ async function checkSealedScene() {
     clearSealedHold();
     state.lastJumpedFrom = null;
     state.scene = watch.scene;
+    calcFollow();
     clearLiveSceneView();
     setQs({ scene: watch.scene });
   }
@@ -2464,6 +2467,7 @@ async function maybeJumpScene(opts) {
   clearSealedHold();
   state.lastJumpedFrom = cur;
   state.scene = next;
+  calcFollow();
   clearLiveSceneView();
   setQs({ scene: next });
   showBanner('第 ' + cur + ' 場已封盤／開賽 → 自動切到第 ' + next + ' 場', 'info');
@@ -7106,7 +7110,7 @@ def stake_calc_payload(app: "AppState", qs: dict[str, list[str]]) -> dict[str, A
         live_date = None
     payload, row = stake_calc.race_odds(
         app.store, live_date=live_date, live=live, date_id=date_id, scene=scene,
-        at=arg("at") or None,
+        at=arg("at") or None, follow=arg("follow") == "1",
     )
     if row is None:
         return payload
