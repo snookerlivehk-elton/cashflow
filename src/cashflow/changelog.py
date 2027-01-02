@@ -1270,6 +1270,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 114,
+        "version": "",
+        "status": "未上線",
+        "title": "資金表再點同一匹馬可取消選取",
+        "summary": "臨場和歷史資金表的圖表與列表共用選取的馬匹。再點一次同一匹馬即取消選取和橙色框，點其他馬則切換。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

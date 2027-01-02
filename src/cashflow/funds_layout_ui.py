@@ -279,6 +279,25 @@ function flMark(hist, horse) {
   const row = horse != null && L.list.querySelector('tr[data-horse="' + horse + '"]');
   if (row) row.classList.add('ml-focus');
 }
+function flSelect(hist, horse) {
+  const st = flowTrendState(hist);
+  st.horse = horse == null ? null : String(horse);
+  if (st.data && st.packed) showFlowTrend(st, st.packed);
+  flMark(hist, st.horse);
+}
+// Chart and list share one selection: the same horse again clears it.
+function flToggle(hist, horse, data, detailId, detail) {
+  const st = flowTrendState(hist);
+  const box = $(detailId || 'fundHorseDetail');
+  if (st.horse != null && String(st.horse) === String(horse)) {
+    flSelect(hist, null);
+    if (box) { box.hidden = true; box.replaceChildren(); }
+    return;
+  }
+  flSelect(hist, horse);
+  if (detail) openFundHorse(horse, data, detailId);
+  else if (box && !box.hidden) { box.hidden = true; box.replaceChildren(); }
+}
 function flCloseDetail(box) {
   if (!box || (box.id !== 'fundHorseDetail' && box.id !== 'histFundHorseDetail') || box.querySelector('.fl-close')) return;
   const b = document.createElement('button');

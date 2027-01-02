@@ -252,7 +252,7 @@ BODY = r"""
       if (!pick) return [shown, walked, false];
       pick.click();
       if (!box.querySelector('.trend-info').textContent.includes('佔比')) return [shown, walked, false];
-      tap('.trend-col');
+      tap('.trend-col:not(.picked)');
       const detail = document.getElementById(st.detailId);
       await until(() => detail.querySelector('table'));
       return [shown, walked, !!detail.querySelector('table')];
