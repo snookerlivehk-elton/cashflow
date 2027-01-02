@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "6a9b331"
+LIVE_VERSION = "4e61b7d"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,18 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-02",
+        "version": "4e61b7d",
+        "pr": 104,
+        "title": "資金棒形圖按熱門排序並顯示間隔段流入",
+        "summary": "棒形圖底部列出馬號和當時獨贏賠率，所有分頁都按獨贏賠率由熱到冷排列。另顯示上一個節點到目前這一幀的流入、流入佔比、相對原有佔比的超額和倍數。每條柱分為 T30 前累計、T30 後累計和本次流入三段，點擊可看三段數值。圖表改用白底和刻度格線。計分不變。",
+        "features": [
+            "柱子分為 T30 前、T30 後和本次流入三段",
+            "按獨贏賠率由熱到冷排列",
+            "顯示間隔段流入和傾向",
+        ],
+    },
     {
         "date": "2027-01-02",
         "version": "6a9b331",
