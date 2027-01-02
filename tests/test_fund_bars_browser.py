@@ -7,7 +7,7 @@ from test_fund_frames import BROWSER, _get, _store
 from test_fund_replay_browser import _serve
 
 from cashflow import fund_frames as ff
-from cashflow.fund_bars import pack_bars
+from cashflow.fund_bars import pack_bars, segment_start, segment_starts
 from cashflow.fund_board import CATEGORY_KEYS, build_fund_board, fund_timeline
 from cashflow.index_frames import build_index_step
 
@@ -45,9 +45,16 @@ BODY = r"""
         const cells = packed[4][src.categories.indexOf(poolIndexState['${scope}'].pool)];
         const bars = Array.from(box.querySelectorAll('.fund-bar-col'));
         if (!cells) return !bars.length && box.textContent.includes('組合賠率');
-        return bars.length === packed[3].length && bars.every((el, i) => el.dataset.fundHorse === String(packed[3][i])
+        const order = packed[3].map((_, i) => i).sort((x, y) => packed[5][x] - packed[5][y] || packed[3][x] - packed[3][y]);
+        const axis = box.querySelector('.fund-bars-axis').textContent;
+        const flows = packed[6] && packed[6][2][src.categories.indexOf(poolIndexState['${scope}'].pool)];
+        const level = Math.abs(box.querySelector('.fund-bars-axis .fund-row-odds').getBoundingClientRect().top
+          - bars[0].querySelector('.fund-row-odds').getBoundingClientRect().top) < 1;
+        return level && axis.includes('馬號獨贏') && !!flows === !!box.querySelector('.fund-row-lean')
+          && bars.length === packed[3].length && bars.every((el, k) => { const i = order[k]; return el.dataset.fundHorse === String(packed[3][i])
+          && el.querySelector('.fund-row-odds').textContent === fmtFundOddsShort(packed[5][i])
           && el.querySelector('.fund-bar-total').textContent === fundScoreText(cells[0][i] / 100000)
-          && !!el.querySelector('.fund-bar-add:not(.none)') === (cells[1][i] != null && cells[0][i] - cells[1][i] >= 5000));
+          && !!el.querySelector('.fund-bar-add:not(.none)') === (cells[1][i] != null && cells[0][i] - cells[1][i] >= 5000); });
       };
       const add = box.querySelector('.fund-bar .fund-bar-add:not(.none)');
       r.bars = ok() && !!add && add.getBoundingClientRect().bottom <= add.previousElementSibling.getBoundingClientRect().top + 0.5;
@@ -76,6 +83,11 @@ BODY = r"""
       r.detail = await until(() => document.querySelector('#' + f.prefix + 'Horse table'));
       const cell = (score) => ({score, score_text: String(score)});
       const t = document.createElement('div');
+      t.innerHTML = fundBarsHtml({segment: {label: 'T10', to: 'T5', flows: true}}, [
+        {horse: '1', odds: 30, combined: cell(5), flow: 40, held: 100}, {horse: '2', odds: 3, combined: cell(9), flow: 60, held: 900}]);
+      const col = (c) => Array.from(t.querySelectorAll('.fund-bar-col ' + c)).map((e) => e.textContent).join();
+      r.lean = [col('.fund-bar-no'), col('.fund-row-odds'), col('.fund-row-share'), col('.fund-row-lean'), col('.fund-row-times'),
+        t.querySelector('.fund-seg-head b').textContent].join('|');
       t.innerHTML = fundBarsHtml({}, [{horse: '1', combined: cell(5), combined_ref: cell(7)}, {horse: '2', combined: cell(3)}]);
       r.edge = Array.from(t.querySelectorAll('em')).map((e) => e.textContent).join() + t.querySelectorAll('.fund-bar-col .fund-bar-add:not(.none)').length;
       tap('[data-fund-bars-toggle]');
@@ -109,7 +121,7 @@ def test_fund_bars(tmp_path):
         for query, got in out.items():
             want = dict.fromkeys(
                 ["removed", "moving", "bars", "fits", "pools", "follows", "back", "detail", "closed"], True)
-            assert got == {**want, "edge": "-2.0,—0"}, query
+            assert got == {**want, "edge": "-2.0,—0", "lean": "2,1|3.0,30|60,40|-30,+30|0.7,4.0|T10 → T5 流入"}, query
     finally:
         httpd.shutdown()
 
@@ -122,15 +134,37 @@ def test_bars_match_fund_board(tmp_path):
         board = build_fund_board(snaps, at=at, with_timeline=False)
         ref = build_fund_board(snaps, at=board["ref_at"]) if board["ref_at"] else {"rows": []}
         past = {r["horse"]: r for r in ref["rows"]}
-        as_of, ref_at, lookback, horses, cells = pack_bars([s for s in snaps if not at or s.fetched_at <= at])
+        as_of, ref_at, lookback, horses, cells, odds, seg = pack_bars([s for s in snaps if not at or s.fetched_at <= at])
         assert (as_of, ref_at, lookback) == (board["as_of"], board["ref_at"], board["ref_lookback_sec"])
         assert horses == [r["horse"] for r in board["rows"]]
+        assert odds == [r["odds_win"] for r in board["rows"]] and seg is None
         for c, key in enumerate(("combined", *CATEGORY_KEYS)):
             for i, row in enumerate(board["rows"]):
                 before = row["combined_ref"] if c == 0 else (past.get(row["horse"]) or {}).get(key)
                 assert cells[c][0][i] == round(row[key]["money"])
                 assert cells[c][1][i] == (None if before is None else round(before["money"]))
                 assert cells[c][2][i] == marks[row[key]["mark"]]
+
+
+def test_segment_runs_from_previous_node(tmp_path):
+    from cashflow.pool_index import pool_flows
+
+    snaps = _store(tmp_path).load_scene(5, date_id=571)
+    tl = fund_timeline(snaps)
+    starts = segment_starts(tl)
+    at = {n["label"]: n["fetched_at"] for n in tl["nodes"]}
+    assert segment_start(starts, tl["frames"][0]) is None
+    assert segment_start(starts, at["T30"]) == (tl["frames"][0], "起點")
+    assert segment_start(starts, at["T5"]) == (at["T10"], "T10")
+    assert segment_start(starts, at["封盤"]) == (at["T1"], "T1")
+    bars = pack_bars([s for s in snaps if s.fetched_at <= at["T5"]], starts)
+    label, begin, cells = bars[6]
+    assert (label, begin) == ("T10", at["T10"])
+    by = {s.fetched_at: s for s in snaps}
+    flows, delta = pool_flows(by[begin], by[at["T5"]], "WIN")
+    assert cells[1][0] == [round(flows[h]) for h in bars[3]]
+    assert abs(sum(cells[1][0]) - delta) <= len(bars[3])
+    assert abs(sum(cells[0][0]) - sum(sum(c[0]) for c in cells[1:] if c)) <= 4 * len(bars[3])
 
 
 def test_single_step_matches_precomputed_frames(tmp_path):

@@ -1154,6 +1154,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 104,
+        "version": "",
+        "status": "未上線",
+        "title": "資金棒形圖按熱門排序並顯示間隔段流入",
+        "summary": "棒形圖底部列出馬號和當時獨贏賠率，所有分頁都按獨贏賠率由熱到冷排列。另顯示上一個節點到目前這一幀的流入、流入佔比、相對原有佔比的超額和倍數。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

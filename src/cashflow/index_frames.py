@@ -13,7 +13,7 @@ import time
 from bisect import bisect_right
 from typing import Any
 
-from .fund_bars import pack_bars
+from .fund_bars import pack_bars, segment_starts
 from .fund_board import fund_timeline, snapshots_through
 from .index_cache import IndexCache, cached
 from .leaderboard import build_live_leaderboard
@@ -113,6 +113,7 @@ def build_index_frames(
     intervals = _Table()
     frames = []
     bars = []
+    starts = segment_starts(timeline)
     for i, at in enumerate(times):
         began = time.monotonic()
         scope = scope_at(i)
@@ -122,7 +123,7 @@ def build_index_frames(
             len(nodes) - 1 if nodes else None,
             [intervals.add(iv) for iv in frame_intervals(scope)],
         ])
-        bars.append(pack_bars(scope))
+        bars.append(pack_bars(scope, starts))
         if duty < 1.0:
             time.sleep((time.monotonic() - began) * (1.0 / duty - 1.0))
     return {
@@ -154,12 +155,20 @@ def build_index_step(snaps: list[OddsSnapshot], at: str | None = None) -> dict[s
         "at": at or None,
         "empty_reason": BASELINE_PENDING_ZH if snaps else "尚無快照",
     }
+    starts = segment_starts(timeline)
+
+    def bars_of(series: list[OddsSnapshot]) -> list[Any] | None:
+        # Later nodes leave the key of an earlier frame unchanged.
+        last = max((s.fetched_at for s in series), default="")
+        known = tuple(s for s in starts if s[0] < last)
+        return _STEP_CACHE.get("bars", series, lambda: pack_bars(series, starts), known)
+
     if not at:
-        out["bars"] = _STEP_CACHE.get("bars", snaps, lambda: pack_bars(snaps))
+        out["bars"] = bars_of(snaps)
         return out
     ordered = sorted(snaps, key=lambda s: s.fetched_at)
     scope = snapshots_through(ordered, at)
-    out["bars"] = _STEP_CACHE.get("bars", scope, lambda: pack_bars(scope))
+    out["bars"] = bars_of(scope)
     out["intervals"] = _STEP_CACHE.get("intervals", scope, lambda: frame_intervals(scope))
     passed = [n for n in timeline["nodes"] if n.get("fetched_at") and n["fetched_at"] <= at]
     out["node"] = None
