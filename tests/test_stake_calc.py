@@ -65,7 +65,11 @@ def test_race_choice(tmp_path):
     store = _store(tmp_path)
     live, _ = race_odds(store, live_date=571, live=True, scene=5)
     assert live["available"] and not live["trial"] and len(live["horses"]) == 3
-    off, _ = race_odds(store, live_date=572, live=False, scene=1)
+    assert not race_odds(store, live_date=572, live=False, scene=1)[0]["available"]
+    assert not race_odds(store, live_date=572, live=False, scene=5, follow=True)[0]["available"]
+    same, _ = race_odds(store, live_date=571, live=False, scene=5, follow=True)
+    assert same["trial"] and not same["live"] and same["scene_num"] == 5
+    off, _ = race_odds(store, live_date=572, live=False)
     assert (off["date_id"], off["scene_num"], off["trial"]) == (571, 5, True)
     combos = ComboStore(default_combo_dir(store.path))
     first = combos.load_scene(571, 5)[0]
@@ -107,7 +111,7 @@ def test_endpoint(tmp_path):
     try:
         state.poller.meeting_active = False
         body = json.loads(_get(url + "?scene=5")[1])
-        assert body["trial"] and body["scene_num"] == 6 and body["scenes"] == [5, 6]
+        assert body["trial"] and body["scene_num"] == 5 and body["scenes"] == [5, 6]
         body = json.loads(_get(url + "?date_id=571&scene=5&pool=QIN&banker=1&legs=2,3&budget=600")[1])
         assert [r["stake"] for r in body["result"]["pools"][0]["rows"]] == [400, 200]
         with pytest.raises(urllib.error.HTTPError):
@@ -128,7 +132,11 @@ BODY = r"""
     const go = async () => { tap('[data-calc=run]'); await until(() => !calc.busy); };
     tap('#liveSectionTabs [data-section=calc]');
     await until(() => q('[data-calc-horse]'));
-    const r = {off: !!q('#calcScene')};
+    const r = {off: !q('#calcScene') && calc.data.trial && calc.data.scene_num === 5};
+    tap('#sceneNav [data-scene="6"]');
+    r.follows = await until(() => calc.data && calc.data.scene_num === 6);
+    setSectionTab('live', 'money'); tap('#sceneNav [data-scene="5"]'); setSectionTab('live', 'calc');
+    r.follows = r.follows && await until(() => calc.data && calc.data.scene_num === 5 && !!q('[data-calc-horse]'));
     tap('[data-calc-horse="1"]'); tap('[data-calc-horse="2"]'); tap('[data-calc-horse="3"]');
     await go();
     r.dropped = !!q('[data-calc-add="QIN:2_3"]') && document.querySelectorAll('.calc-table tbody tr').length === 2;

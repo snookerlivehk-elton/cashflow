@@ -194,7 +194,8 @@ def resolve_race(
     """Race to calculate on, the races offered, and whether it is a trial race.
 
     During a meeting only that meeting's odds are served, for exactly the race
-    asked. Otherwise the latest race with odds is offered for practice.
+    asked. Otherwise the same race of the latest stored day is offered for
+    practice, or that day's last race when none is asked.
     """
     days: dict[int, list[int]] = {}
     for d, s in combos.list_scenes():
@@ -210,21 +211,31 @@ def resolve_race(
         return None
     day = max(days)
     races = days[day]
-    if date_id is None:
-        return day, races[-1], races, True
-    return (day, scene, races, True) if date_id == day and scene in races else None
+    if date_id is None and scene is None:
+        scene = races[-1]
+    if date_id is not None and date_id != day:
+        return None
+    return (day, scene, races, True) if scene in races else None
 
 
 def race_odds(
     store, *, live_date: int | None, live: bool, date_id: int | None = None,
-    scene: int | None = None, at: str | None = None,
+    scene: int | None = None, at: str | None = None, follow: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Payload for the calculator and the raw row it was read from."""
+    """Payload for the calculator and the raw row it was read from.
+
+    ``follow`` ties practice to the day the page's race selector shows.
+    """
     combos = ComboStore(default_combo_dir(store.path))
     stored = combos.list_scenes()
+    if follow and not live and live_date is not None:
+        live = True
+        practice = True
+    else:
+        practice = False
     current = live_date if live else (stored[-1][0] if stored else None)
     empty = {
-        "available": False, "live": live, "current_date_id": current,
+        "available": False, "live": live and not practice, "current_date_id": current,
         "date_id": current if date_id is None else date_id, "scene_num": scene,
         "scenes": [s for d, s in stored if d == current],
         "stale": date_id is not None and date_id != current,
@@ -248,13 +259,13 @@ def race_odds(
     known = {h for s in snaps for h in (s.win or {})} | quoted
     payload = {
         "available": True,
-        "live": live,
+        "live": live and not practice,
         "current_date_id": current,
         "date_id": day,
         "race_date": store.race_date_for(day) or stamp[:10],
         "scene_num": race,
         "scenes": races,
-        "trial": trial,
+        "trial": trial or practice,
         "sealed": bool(store.scene_is_sealed(race, day)),
         "fetched_at": stamp,
         "changed_at": _changed_at(rows),
