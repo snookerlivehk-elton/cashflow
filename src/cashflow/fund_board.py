@@ -11,14 +11,13 @@ until each node has combination odds. 熱錢 does not add 孖寶.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from .anomalies import (
-    LARGE_INFLOW_MULTIPLE,
     LATE_BUCKET_THRESHOLDS,
     MAX_SHORT_INTERVAL_SEC,
-    bucket_interval,
     build_anomaly_boards,
     nominal_gap_sec,
     scaled_threshold,
@@ -32,21 +31,22 @@ from .attribution import (
 from .checkpoints import build_checkpoint_board
 from .consensus import METHOD_LABELS, consensus_from_boards
 from .curves import DEFAULT_LATE_WINDOW_SEC
-from .index_boards import (
-    baseline_snapshot,
-    build_index_boards,
-    gap_widen_scores,
-    odds_above_one,
-    shorten_ratios,
-    shorten_scores,
-)
+from .index_boards import build_index_boards, odds_above_one
 from .leaderboard import DISCLAIMER, build_live_leaderboard, race_state_for
+from .lifecycle import estimate_minutes_from_time_bar
 from .models import OddsSnapshot, parse_fetched_at
 from .money_list import inflow_mark
 from .rank_points import build_interval_rank_points
 from .ranking import horse_sort_key
 from .result_store import ResultStore, default_results_dir
-from .sampling import BASELINE_PENDING_ZH, LATE_BUCKET_SEC, sample_grid
+from .sampling import (
+    BASELINE_PENDING_ZH,
+    FAR_BUCKET_SEC,
+    LATE_BUCKET_SEC,
+    sample_grid,
+    scene_post_time,
+    snapshot_time,
+)
 from .seal import effective_lifecycle, sealed_view
 
 # 1萬 = 0.1分 → 10萬 = 1分.
@@ -59,14 +59,33 @@ HINT_ZH = (
     "熱錢是該馬獨贏、位置、連贏、位置Q、孖寶的估算投注額直接加總，再按 1萬＝0.1分 顯示。"
     "孖寶還沒有每個節點組合賠率，加總先不加孖寶。"
     "連贏和位置Q 沒有組合賠率時不顯示每匹馬拆分，這兩類也不加入熱錢。"
-    "落飛標在獨贏賠率，位置追趕標在位置賠率。"
-    "分類流入達到現行突發門檻標突發；展示上同時以綠色標異常，超過門檻 4 倍以棕色標非常異常。"
+    "列表只多顯示獨贏賠率3' 和熱錢3'。"
+    "開跑前 5 分鐘以前，對照取不晚於 3 分鐘前的最後一幀已存快照；"
+    "開跑前 5 分鐘起，對照取不晚於 30 秒前的最後一幀。"
+    "臨場和歷史時間軸用同一套快照時間。沒有可對照幀時顯示「—」。"
+    "獨贏、位置賠率以對照幀比較：落飛用上三角，回飛用下三角，持平用「-」。"
+    "位置用同一對照規則，但不顯示位置賠率3'。"
+    "熱錢和各資金類別以這一段對照判斷。持平或下降不標。"
+    "3 分鐘窗：升幅至少 20% 且增加金額達到該時段現行絕對門檻，標異常；升幅至少 80% 且金額達標，標非常異常。"
+    "30 秒窗：升幅至少 30% 且金額達標標異常；升幅至少 80% 且金額達標標非常異常。"
+    "金額門檻沿用現行各時段絕對門檻。對照間隔超過 12 分鐘不標。"
+    "其他資金類別用同一規則對照各自前值，但不展示前值。"
+    "正式突發流入指數和突發次數仍用現行絕對金額。"
+    "對照欄那一幀在它自己的時刻已有警示時，賠率3' 和熱錢3' 保留那一刻的警示。"
+    "落飛指數、位置追趕指數和突發流入指數只在上方指數區；突發流入指數前 6 補上次數。"
     "孖寶上、孖寶下欄先留空，未有每個節點組合賠率前不顯示、不估算。"
-    "馬號旁的突是合計突發次數，0 次不顯示，不塗進分類分數格。"
     "表上方可用指數選擇看綜合指數、落飛指數及其他指數前 6，按下總覽列出各類前 6，不計入分類分數。"
-    "回放以 1 分鐘快照顯示該刻已累計的投注額和分數，不重算區間。"
+    "回放以 1 分鐘快照顯示該刻已累計的投注額和分數。對照欄和標記跟著該時刻更新。"
     "此表不進入正式綜合指數，也不改突發正式計分。"
 )
+
+# Display comparison windows. Official burst buckets stay unchanged.
+REF_EARLY_SEC = 180.0
+REF_LATE_SEC = 30.0
+REF_LATE_FROM_MIN = 5.0
+RISE_EARLY_ANOM = 0.20
+RISE_LATE_ANOM = 0.30
+RISE_SEVERE = 0.80
 
 CATEGORY_KEYS = ("win", "pla", "qin", "qpl")
 
@@ -153,11 +172,37 @@ def _inflows(before: OddsSnapshot, after: OddsSnapshot) -> dict[str, dict[str, f
     return {"win": win, "pla": pla, "qin": qin, "qpl": qpl}
 
 
+def rise_mark(
+    now_money: float | None,
+    ref_money: float | None,
+    threshold: float | None,
+    lookback_sec: float | None,
+) -> str | None:
+    """Display alert from holding rise. Flat or down stays unmarked."""
+    if threshold is None or now_money is None or ref_money is None:
+        return None
+    increase = float(now_money) - float(ref_money)
+    if increase <= 0 or increase < float(threshold):
+        return None
+    if float(ref_money) <= 0:
+        pct = float("inf")
+    else:
+        pct = increase / float(ref_money)
+    need = RISE_LATE_ANOM if lookback_sec is not None and float(lookback_sec) <= REF_LATE_SEC else RISE_EARLY_ANOM
+    if pct + 1e-12 < need:
+        return None
+    return "large" if pct + 1e-12 >= RISE_SEVERE else "burst"
+
+
+_MARK_UNSET = object()
+
+
 def _cell(
     money: float | None,
     *,
     inflow: float | None,
     threshold: float | None,
+    mark: Any = _MARK_UNSET,
 ) -> dict[str, Any] | None:
     if money is None:
         return None
@@ -167,7 +212,7 @@ def _cell(
         "score": score,
         "score_text": format_fund_score(score),
         "inflow": inflow,
-        "mark": inflow_mark(inflow, threshold),
+        "mark": inflow_mark(inflow, threshold) if mark is _MARK_UNSET else mark,
     }
 
 
@@ -180,7 +225,12 @@ def _category_money(holdings: dict[str, dict[str, float]], key: str, horse: str,
     return float(table[horse])
 
 
-def _sum_cells(cells: list[dict[str, Any] | None]) -> dict[str, Any] | None:
+def _sum_cells(
+    cells: list[dict[str, Any] | None],
+    *,
+    threshold: float | None = None,
+    mark_from_inflow: bool = False,
+) -> dict[str, Any] | None:
     present = [cell for cell in cells if cell is not None]
     if not present:
         return None
@@ -188,8 +238,11 @@ def _sum_cells(cells: list[dict[str, Any] | None]) -> dict[str, Any] | None:
     score = money_to_score(money)
     inflows = [cell.get("inflow") for cell in present if cell.get("inflow") is not None]
     inflow = sum(float(v) for v in inflows) if inflows else None
-    marks = [cell.get("mark") for cell in present]
-    mark = "large" if "large" in marks else ("burst" if "burst" in marks else None)
+    if mark_from_inflow:
+        mark = inflow_mark(inflow, threshold)
+    else:
+        marks = [cell.get("mark") for cell in present]
+        mark = "large" if "large" in marks else ("burst" if "burst" in marks else None)
     return {
         "money": money,
         "score": score,
@@ -274,36 +327,102 @@ def _duration_sec(t1: str, t2: str) -> float:
         return 0.0
 
 
-def _previous_index(grid) -> int:
-    """Last finished sample before the current frame, else the baseline."""
-    for point in reversed(grid.points):
-        if point.index < grid.end:
-            return point.index
-    return grid.start
+def _minutes_to_post(now: OddsSnapshot, post_dt) -> float | None:
+    now_ts = snapshot_time(now)
+    if post_dt is not None and now_ts is not None:
+        post = post_dt if getattr(post_dt, "tzinfo", None) is not None else post_dt.replace(tzinfo=now_ts.tzinfo)
+        if now_ts.tzinfo is None:
+            now_ts = now_ts.replace(tzinfo=post.tzinfo)
+        return (post - now_ts).total_seconds() / 60.0
+    return estimate_minutes_from_time_bar(now.time_bar)
 
 
-def _live_threshold(before: OddsSnapshot, now: OddsSnapshot, grid) -> tuple[float | None, float]:
-    duration = _duration_sec(before.fetched_at, now.fetched_at)
-    short = duration <= MAX_SHORT_INTERVAL_SEC
-    if not short or duration <= 0:
-        return None, duration
-    bucket_sec = float(grid.points[-1].bucket_sec) if grid.points else duration
+def comparison_lookback_sec(now: OddsSnapshot, snaps: list[OddsSnapshot], post_dt=None) -> float:
+    """3 minutes before T-5; 30 seconds from T-5 onward. Display only."""
+    if post_dt is None:
+        post_dt = scene_post_time(snaps)
+    minutes = _minutes_to_post(now, post_dt)
+    if minutes is not None and minutes <= REF_LATE_FROM_MIN:
+        return REF_LATE_SEC
+    return REF_EARLY_SEC
+
+
+def reference_snapshot(
+    scope: list[OddsSnapshot],
+    now: OddsSnapshot,
+    lookback_sec: float,
+) -> OddsSnapshot | None:
+    """Last stored snapshot at or before ``now`` minus the lookback."""
+    now_ts = snapshot_time(now)
+    if now_ts is None:
+        return None
+    target = now_ts - timedelta(seconds=float(lookback_sec))
+    chosen = None
+    for snap in scope:
+        if snap.fetched_at >= now.fetched_at:
+            break
+        ts = snapshot_time(snap)
+        if ts is None:
+            continue
+        if ts <= target:
+            chosen = snap
+        else:
+            break
+    return chosen
+
+
+def odds_move(now_odds: Any, ref_odds: Any) -> str | None:
+    """落飛 fly, 回飛 back, 持平 flat. Missing usable odds stay unmarked."""
+    current = odds_above_one(now_odds)
+    previous = odds_above_one(ref_odds)
+    if current is None or previous is None:
+        return None
+    if current < previous:
+        return "fly"
+    if current > previous:
+        return "back"
+    return "flat"
+
+
+def _period_threshold(now: OddsSnapshot, grid) -> float | None:
+    """Current absolute fund-board threshold. Amount unchanged; window is separate.
+
+    Uses the published period amounts. The 30-second board does not fall back
+    to the unscaled $20,000 nominal.
+    """
+    minutes = _minutes_to_post(now, grid.post_dt)
+    if minutes is None:
+        minutes = None
+    if minutes is not None:
+        if minutes > 120:
+            return 100_000.0
+        if minutes > 30:
+            return 100_000.0
+        if minutes > 5:
+            return 40_000.0
+        if minutes > 3:
+            return 60_000.0
+        return 675_000.0
+    bucket_sec = float(grid.points[-1].bucket_sec) if grid.points else float(FAR_BUCKET_SEC)
     nominal = nominal_gap_sec(now, bucket_sec, post_dt=grid.post_dt)
     if bucket_sec == LATE_BUCKET_SEC and nominal in LATE_BUCKET_THRESHOLDS:
-        return float(LATE_BUCKET_THRESHOLDS[nominal]), duration
-    # Scale by the sample bucket, matching finished-bucket burst marks.
-    return float(scaled_threshold(nominal, bucket_sec)), duration
+        return float(LATE_BUCKET_THRESHOLDS[nominal])
+    if bucket_sec == LATE_BUCKET_SEC:
+        # 30-second display window: scale the nominal up to 30 seconds, never leave $20,000.
+        return float(scaled_threshold(nominal, LATE_BUCKET_SEC))
+    return float(scaled_threshold(nominal, bucket_sec))
 
 
-def _latest_bucket(snaps: list[OddsSnapshot], grid) -> tuple[OddsSnapshot, OddsSnapshot, dict[str, Any]] | None:
-    scope = snaps[: grid.end + 1]
-    bucket = None
-    for start, point in reversed(grid.intervals()):
-        row = bucket_interval(scope, start, point, grid.post_dt)
-        if row is not None:
-            bucket = (scope[start], scope[point.index], row)
-            break
-    return bucket
+def _plain_combined(snap: OddsSnapshot, horse: str) -> dict[str, Any] | None:
+    hold = _holdings(snap)
+    split = _has_combo_split(snap)
+    parts = []
+    for key in CATEGORY_KEYS:
+        money = _category_money(hold, key, horse, split)
+        cell = _cell(money, inflow=None, threshold=None)
+        if cell is not None and (key in {"win", "pla"} or split):
+            parts.append(cell)
+    return _sum_cells(parts)
 
 
 def _replay_meta(payload: dict[str, Any], minutes: list[dict[str, str]], at: str | None) -> dict[str, Any]:
@@ -312,6 +431,124 @@ def _replay_meta(payload: dict[str, Any], minutes: list[dict[str, str]], at: str
     payload["replay_at"] = at or payload.get("as_of")
     payload["snapshot_zh"] = "該刻累計快照，不重算區間"
     return payload
+
+
+def _frame_rows(
+    snaps: list[OddsSnapshot],
+    seal,
+    *,
+    attach_ref_columns: bool,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Rows and comparison meta for the latest frame in ``snaps``."""
+    grid = sample_grid(snaps, seal=seal)
+    scope = snaps[: grid.end + 1]
+    now = scope[grid.end]
+    post_dt = grid.post_dt if grid.post_dt is not None else scene_post_time(snaps)
+    lookback = comparison_lookback_sec(now, snaps, post_dt)
+    ref = reference_snapshot(scope, now, lookback)
+    duration = 0.0 if ref is None else _duration_sec(ref.fetched_at, now.fetched_at)
+    period = _period_threshold(now, grid)
+    if ref is None or duration <= 0 or duration > MAX_SHORT_INTERVAL_SEC:
+        threshold = None
+    else:
+        threshold = period
+
+    now_hold = _holdings(now)
+    split_now = _has_combo_split(now)
+    flows = _inflows(ref, now) if ref is not None else {k: {} for k in CATEGORY_KEYS}
+    ref_hold = _holdings(ref) if ref is not None else None
+    ref_split = _has_combo_split(ref) if ref is not None else False
+
+    past_by_horse: dict[str, dict[str, Any]] = {}
+    if attach_ref_columns and ref is not None:
+        past_snaps = [snap for snap in snaps if snap.fetched_at <= ref.fetched_at]
+        past_view, past_seal = sealed_view(past_snaps)
+        if past_view and sample_grid(past_view, seal=past_seal).start is not None:
+            past_rows, _past_meta = _frame_rows(
+                past_view, past_seal, attach_ref_columns=False
+            )
+            past_by_horse = {str(row["horse"]): row for row in past_rows}
+
+    rows: list[dict[str, Any]] = []
+    for horse in now.win:
+        if odds_above_one(now.win.get(horse)) is None:
+            continue
+        cells: dict[str, dict[str, Any] | None] = {}
+        for key in CATEGORY_KEYS:
+            money = _category_money(now_hold, key, horse, split_now)
+            ref_money = None if ref_hold is None else _category_money(ref_hold, key, horse, ref_split)
+            cells[key] = _cell(
+                money,
+                inflow=(flows.get(key) or {}).get(horse),
+                threshold=threshold,
+                mark=rise_mark(money, ref_money, threshold, lookback),
+            )
+        combined_parts = [cells["win"], cells["pla"]]
+        if split_now:
+            combined_parts.extend([cells["qin"], cells["qpl"]])
+        combined = _sum_cells(
+            combined_parts, threshold=threshold, mark_from_inflow=True
+        )
+        if combined is not None:
+            ref_combined = None if ref is None else _plain_combined(ref, horse)
+            combined["mark"] = rise_mark(
+                combined.get("money"),
+                None if ref_combined is None else ref_combined.get("money"),
+                threshold,
+                lookback,
+            )
+        ref_win = None if ref is None else ref.win.get(horse)
+        ref_pla = None if ref is None else ref.pla.get(horse)
+        win_move = None if ref is None else odds_move(now.win.get(horse), ref_win)
+        pla_move = None if ref is None else odds_move(now.pla.get(horse), ref_pla)
+        combined_ref = None
+        odds_win_ref_move = None
+        if attach_ref_columns and ref is not None and odds_above_one(ref_win) is not None:
+            combined_ref = _plain_combined(ref, horse)
+            past = past_by_horse.get(horse) or {}
+            if combined_ref is not None:
+                past_combined = past.get("combined") or {}
+                combined_ref = {
+                    **combined_ref,
+                    "mark": past_combined.get("mark"),
+                }
+            odds_win_ref_move = past.get("win_move")
+        rows.append({
+            "horse": horse,
+            "odds_win": now.win.get(horse),
+            "odds_pla": now.pla.get(horse),
+            "odds_win_ref": None if ref is None or odds_above_one(ref_win) is None else ref_win,
+            "odds_win_ref_move": odds_win_ref_move,
+            "win_move": win_move,
+            "pla_move": pla_move,
+            "win": cells["win"],
+            "pla": cells["pla"],
+            "qin": cells["qin"],
+            "qpl": cells["qpl"],
+            "combined": combined,
+            "combined_ref": combined_ref if attach_ref_columns else None,
+            "dbl_up": None,
+            "dbl_down": None,
+            "burst_count": 0,
+        })
+    rows.sort(key=lambda row: horse_sort_key(row["horse"]))
+    first = scope[grid.start]
+    meta = {
+        "now": now,
+        "ref": ref,
+        "lookback": lookback,
+        "duration": duration,
+        "threshold": threshold,
+        "split_now": split_now,
+        "baseline_at": first.fetched_at,
+        "window": None if ref is None else {
+            "t1": ref.fetched_at,
+            "t2": now.fetched_at,
+            "bucket_sec": duration,
+            "lookback_sec": lookback,
+        },
+    }
+    return rows, meta
 
 
 def build_fund_board(
@@ -336,55 +573,10 @@ def build_fund_board(
         payload["sealed_zh"] = "封盤" if payload["sealed"] else None
         return _replay_meta(payload, minutes, at)
 
-    scope = snaps[: grid.end + 1]
-    now = scope[grid.end]
-    prev_idx = _previous_index(grid)
-    before = scope[prev_idx] if prev_idx != grid.end else None
-    threshold, duration = (None, 0.0) if before is None else _live_threshold(before, now, grid)
-    bucket = _latest_bucket(snaps, grid)
-    if bucket and before is not None and bucket[1].fetched_at == now.fetched_at:
-        threshold = float(bucket[2]["threshold"]) if bucket[2].get("short") else None
-
-    now_hold = _holdings(now)
-    split_now = _has_combo_split(now)
-    flows = _inflows(before, now) if before is not None else {k: {} for k in CATEGORY_KEYS}
-
-    first = baseline_snapshot(snaps) or scope[grid.start]
-    fly_scores = shorten_scores(shorten_ratios(now.win, first.win))
-    chase_scores = gap_widen_scores(now.win, now.pla, first.win, first.pla)
-
-    rows: list[dict[str, Any]] = []
-    for horse in now.win:
-        if odds_above_one(now.win.get(horse)) is None:
-            continue
-        cells: dict[str, dict[str, Any] | None] = {}
-        for key in CATEGORY_KEYS:
-            money = _category_money(now_hold, key, horse, split_now)
-            cells[key] = _cell(
-                money,
-                inflow=(flows.get(key) or {}).get(horse),
-                threshold=threshold,
-            )
-        combined_parts = [cells["win"], cells["pla"]]
-        if split_now:
-            combined_parts.extend([cells["qin"], cells["qpl"]])
-        combined = _sum_cells(combined_parts)
-        rows.append({
-            "horse": horse,
-            "odds_win": now.win.get(horse),
-            "odds_pla": now.pla.get(horse),
-            "fly": float(fly_scores.get(horse) or 0.0) > 0,
-            "chase": float(chase_scores.get(horse) or 0.0) > 0,
-            "win": cells["win"],
-            "pla": cells["pla"],
-            "qin": cells["qin"],
-            "qpl": cells["qpl"],
-            "combined": combined,
-            "dbl_up": None,
-            "dbl_down": None,
-            "burst_count": 0,
-        })
-    rows.sort(key=lambda row: horse_sort_key(row["horse"]))
+    rows, meta = _frame_rows(snaps, seal, attach_ref_columns=True)
+    now = meta["now"]
+    split_now = meta["split_now"]
+    threshold = meta["threshold"]
 
     life = effective_lifecycle(snaps, seal)
     state, message = race_state_for(life, snaps)
@@ -402,21 +594,29 @@ def build_fund_board(
             "QPL": _pool_amount(now, "QPL"),
         },
         "rows": rows,
-        "window": None if before is None else {
-            "t1": before.fetched_at,
-            "t2": now.fetched_at,
-            "bucket_sec": duration,
-        },
+        "window": meta["window"],
         "threshold": threshold,
-        "large_threshold": None if threshold is None else threshold * LARGE_INFLOW_MULTIPLE,
+        "large_threshold": None if threshold is None else threshold,
+        "rise_rule_zh": (
+            "30 秒窗升幅至少 30% 標異常，至少 80% 標非常異常"
+            if meta["lookback"] == REF_LATE_SEC
+            else "3 分鐘窗升幅至少 20% 標異常，至少 80% 標非常異常"
+        ),
         "has_combos": split_now,
         "empty_reason": None,
         "hint_zh": HINT_ZH,
         "disclaimer": DISCLAIMER,
         "score_rule_zh": "1萬＝0.1分",
         "combined_rule_zh": "熱錢＝獨贏＋位置＋連贏＋位置Q 的估算投注額加總後換算。孖寶先不加。沒有組合賠率的連贏、位置Q 不加。",
-        "baseline_at": first.fetched_at,
+        "baseline_at": meta["baseline_at"],
         "as_of": now.fetched_at,
+        "ref_at": None if meta["ref"] is None else meta["ref"].fetched_at,
+        "ref_lookback_sec": meta["lookback"],
+        "ref_rule_zh": (
+            "開跑前 5 分鐘起對照 30 秒前"
+            if meta["lookback"] == REF_LATE_SEC
+            else "開跑前 5 分鐘以前對照 3 分鐘前"
+        ),
     }
     return _replay_meta(payload, minutes, at)
 
@@ -554,11 +754,21 @@ def _cumulative_rows(snaps: list[OddsSnapshot], *, at: str | None) -> list[dict[
     return [horse.to_dict() for horse in chosen.cumulative_leaderboard]
 
 
-def _pick_rows(horses: list[str], places: dict[str, int]) -> list[dict[str, Any]]:
-    return [
-        {"horse": str(horse), "finish_place": places.get(str(horse))}
-        for horse in horses
-    ]
+def _pick_rows(
+    horses: list[str],
+    places: dict[str, int],
+    counts: dict[str, int] | None = None,
+) -> list[dict[str, Any]]:
+    rows = []
+    for horse in horses:
+        item: dict[str, Any] = {
+            "horse": str(horse),
+            "finish_place": places.get(str(horse)),
+        }
+        if counts is not None:
+            item["event_count"] = int(counts.get(str(horse), 0))
+        rows.append(item)
+    return rows
 
 
 def _ranked_horses(
@@ -612,6 +822,7 @@ def attach_fund_display(
     consensus_horses: list[str] = []
     shorten_horses: list[str] = []
     board_horses: dict[str, list[str]] = {key: [] for key in METHOD_LABELS}
+    sudden_counts: dict[str, int] = {}
     if scoped:
         indexes = build_index_boards(scoped)
         points = build_interval_rank_points(scoped)
@@ -641,15 +852,24 @@ def attach_fund_display(
             "cumulative": _ranked_horses(cumulative_rows),
             "sudden": _ranked_horses(sudden_rows, score_key="event_count", positive_only=True),
         }
+        sudden_counts = {
+            str(row.get("horse")): int(row.get("event_count") or 0)
+            for row in sudden_rows
+        }
 
     boards = [
         {"key": "consensus", "title": "綜合指數", "picks": _pick_rows(consensus_horses, places)},
     ]
     for key, title in METHOD_LABELS.items():
+        picks = _pick_rows(
+            board_horses.get(key) or [],
+            places,
+            counts=sudden_counts if key == "sudden" else None,
+        )
         boards.append({
             "key": key,
             "title": title,
-            "picks": _pick_rows(board_horses.get(key) or [], places),
+            "picks": picks,
         })
 
     payload["index_summary"] = {
