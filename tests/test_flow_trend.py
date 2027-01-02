@@ -211,7 +211,7 @@ BODY = r"""
       const tap = (s) => box.querySelector(s).click();
       const until = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 100)); };
       const card = box.querySelector('.trend-card');
-      const shown = st.el.previousElementSibling.hasAttribute('data-fund-replay')
+      const shown = st.el.closest('.fl-body').previousElementSibling.querySelector('[data-fund-replay]')
         && getComputedStyle(card).backgroundColor === 'rgb(251, 252, 251)' && card.scrollWidth <= card.clientWidth
         && !document.querySelector('#intervalTopPanel .trend-card');
       const kept = box.querySelector('.trend-col');

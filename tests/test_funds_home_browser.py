@@ -27,7 +27,7 @@ BODY = r"""
       const one = (h, n) => ({id: 'x' + n, kind: 'green', first_priority: 2, priority: 2, t: Date.parse(at) / 1000 - n, at, horses: [h], title: h + ' 號轉綠', text: '指數 70', brief: '', group: '轉綠', pop: true, extras: []});
       takeAlerts(v, {alerts: [one('2', 2), one('3', 1)], sealed: true});
       const items = Array.from($('liveAlerts').querySelectorAll('.alert-list button'));
-      const list = items.length === 2 && items[0].textContent.includes('3 號轉綠') && !v.fold.open;
+      const list = items.length === 2 && items[0].textContent.includes('3 號轉綠');
       items[1].click();
       await new Promise((r) => setTimeout(r, 100));
       const jump = document.querySelector('#moneyListBoard tr.ml-focus').dataset.horse === '2';

@@ -1247,6 +1247,13 @@ RELEASES: list[dict[str, Any]] = [
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
     {
+        "pr": 112,
+        "version": "",
+        "status": "未上線",
+        "title": "資金表改為固定時間軸和圖表／列表分頁",
+        "summary": "臨場和歷史資金表的時間軸精簡並固定在頂端，逐幀箭嘴並排。圖表和列表可左右滑動切換並保留所選節點，寬螢幕左右並排。說明收進「?」，入圍率點指數名稱才顯示，提醒從時間軸下方浮出。計分不變。",
+    },
+    {
         "pr": 82,
         "version": "940ae4d",
         "status": "未上線",

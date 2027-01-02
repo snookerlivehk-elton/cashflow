@@ -1,39 +1,31 @@
 """Markup, style and script of the 異動提醒 popup and log, spliced into the page."""
 
 CSS = r"""
-  .alert-log { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.3rem 0.5rem; max-width: 56rem; margin: 0.2rem 0 0.6rem; }
-  .alert-log details { flex: 1 1 14rem; min-width: 0; margin: 0; }
-  .alert-log summary { color: var(--text); font-size: 0.85rem; }
-  .alert-unread { display: inline-block; margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 999px; background: #c0392b; color: #fff; font-size: 0.72rem; }
-  .alert-unread[hidden] { display: none; }
-  .alert-mute { padding: 0.3rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: #121b24; color: var(--muted); font: inherit; font-size: 0.78rem; cursor: pointer; }
-  .alert-list { display: flex; flex-direction: column; gap: 0.3rem; max-height: 15rem; overflow-y: auto; margin-top: 0.2rem; padding-right: 2px; }
+  .alert-log { display: flex; flex-direction: column; gap: 0.5rem; }
+  .alert-log details { order: 2; min-width: 0; margin: 0; padding: 0; border: 0; background: none; }
+  .alert-log summary { display: none; }
+  .alert-mute { align-self: flex-end; padding: 0.3rem 0.7rem; border: 1px solid #3a4858; border-radius: 6px; background: #121b24; color: var(--muted); font: inherit; font-size: 0.78rem; cursor: pointer; }
+  .alert-list { display: flex; flex-direction: column; gap: 0.3rem; }
   .alert-list .empty { margin: 0; padding: 0.2rem 0; font-size: 0.8rem; }
-  .alert-list button { flex: none; text-align: left; background: transparent; border: 1px solid var(--line); border-left: 4px solid var(--edge, #5b8def); color: var(--text); border-radius: 6px; padding: 0.35rem 0.55rem; cursor: pointer; font: inherit; font-size: 0.8rem; line-height: 1.45; }
-  .alert-list button:hover { border-top-color: var(--focus); border-right-color: var(--focus); border-bottom-color: var(--focus); }
+  .fl-bar .alert-list button { flex: none; height: auto; text-align: left; white-space: normal; background: transparent; border: 1px solid var(--line); border-left: 4px solid var(--edge, #5b8def); color: var(--text); border-radius: 6px; padding: 0.4rem 0.55rem; cursor: pointer; font-weight: 400; font-size: 0.8rem; line-height: 1.45; }
   .alert-list time { color: var(--muted); margin-right: 0.4rem; font-variant-numeric: tabular-nums; }
   .alert-list small { display: block; color: var(--muted); font-size: 0.75rem; }
-  .alert-note { margin: 0.4rem 0 0; color: var(--muted); font-size: 0.72rem; }
+  .fl-drop .alert-note { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.72rem; }
   .alert-p0 { --edge: #d64533; } .alert-p1 { --edge: #e08a1e; } .alert-p2 { --edge: #4f9a4a; }
-  #flowTrend, #histFlowTrend { position: relative; }
-  .alert-pop { position: absolute; z-index: 30; left: 0; top: 0; box-sizing: border-box; display: flex; align-items: stretch; background: #1a222c; color: #f2f5f8; border-left: 6px solid var(--edge, #5b8def); border-radius: 8px 8px 6px 6px; box-shadow: 0 3px 10px rgba(0,0,0,0.25); opacity: 1; transition: opacity 300ms ease; }
-  .alert-pop.fixed { position: fixed; top: 0.6rem; left: 50%; width: min(34rem, calc(100% - 1.2rem)); transform: translateX(-50%); z-index: 1000; border-radius: 8px; }
+  .alert-pop { position: absolute; z-index: 30; top: 100%; left: 0; right: 0; max-width: 34rem; margin: 0 auto; display: flex; align-items: stretch; background: #1a222c; color: #f2f5f8; border-left: 6px solid var(--edge, #5b8def); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.45); opacity: 1; transition: opacity 300ms ease; }
+  .fl[data-fl-mode="split"] .alert-pop { margin: 0; }
+  .alert-pop.fixed { position: fixed; top: 0.6rem; left: 0.6rem; right: 0.6rem; z-index: 1000; }
   .alert-pop.out { opacity: 0; }
-  .alert-pop button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-  .alert-pop .alert-body { flex: 1; min-width: 0; align-self: center; text-align: left; padding: 0.5rem 0.4rem 0.5rem 0.8rem; font-size: 0.9rem; line-height: 1.4; }
+  .fl-bar .alert-pop button, .alert-pop button { height: auto; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; white-space: normal; cursor: pointer; }
+  .fl-bar .alert-pop .alert-body, .alert-pop .alert-body { flex: 1; min-width: 0; text-align: left; padding: 0.5rem 0.4rem 0.5rem 0.8rem; font-size: 0.9rem; line-height: 1.4; }
   .alert-pop b { display: block; font-size: 1rem; }
   .alert-pop time { margin-left: 0.5rem; color: #a9b6c4; font-weight: 400; font-size: 0.78rem; }
   .alert-pop small { display: block; color: #c3cdd8; font-size: 0.8rem; }
-  .alert-pop .alert-x { flex: 0 0 2.4rem; font-size: 1.2rem; color: #a9b6c4; }
+  .fl-bar .alert-pop .alert-x, .alert-pop .alert-x { flex: 0 0 2.4rem; font-size: 1.2rem; color: #a9b6c4; }
   @media (max-width: 640px) {
-    .alert-pop .alert-body { padding: 0.4rem 0.2rem 0.4rem 0.6rem; font-size: 0.82rem; line-height: 1.35; }
-    .alert-pop b { font-size: 0.9rem; }
-    .alert-pop small { font-size: 0.75rem; }
+    .fl-bar .alert-pop .alert-body, .alert-pop .alert-body { font-size: 0.82rem; }
+    .alert-pop b { font-size: 0.92rem; }
   }
-  .alert-pop.tight .alert-body { padding-top: 0.25rem; padding-bottom: 0.25rem; font-size: 0.78rem; line-height: 1.3; }
-  .alert-pop.tight b { font-size: 0.85rem; }
-  .alert-pop.tight small { font-size: 0.72rem; }
-  .alert-pop.bare small { display: none; }
 """
 
 HTML = r"""      <div class="alert-log" id="liveAlerts">
@@ -78,9 +70,8 @@ function alertView(hist) {
   v.list.onclick = (ev) => {
     const btn = ev.target.closest('[data-alert]');
     const a = btn && v.alerts.find((x) => x.id === btn.getAttribute('data-alert'));
-    if (a) alertJump(v, a);
+    if (a) { flOpen(fundLayout(v.hist), ''); alertJump(v, a); }
   };
-  v.fold.addEventListener('toggle', () => { if (v.fold.open) { v.unread = 0; paintAlerts(v); } });
   el.querySelector('.alert-mute').onclick = () => {
     alertMuted = !alertMuted;
     try { localStorage.setItem('cashflow.alertMuted', alertMuted ? '1' : '0'); } catch (e) {}
@@ -225,7 +216,8 @@ function takeAlerts(v, body) {
   }
   paintAlerts(v);
 }
-function alertMiss(v, n) { if (!v.fold.open) v.unread += n; }
+function alertLogOpen(v) { const L = fundLayouts[v.hist ? 'hist' : 'live']; return !!L && L.open === 'alerts'; }
+function alertMiss(v, n) { if (!alertLogOpen(v)) v.unread += n; }
 // Called just before the timeline moves one frame forward.
 function alertStepping(hist) {
   if (!alertsReady()) return;
@@ -241,7 +233,7 @@ function alertStep(v, from, to) {
   });
 }
 function alertPush(v, item, up) {
-  if (alertMuted) return;
+  if (alertMuted || alertLogOpen(v)) return;
   item = Object.assign({}, item, { up: !!up, queued: Date.now() });
   if (v.cur && up && v.cur.id === item.id) { alertShow(v, item); return; }
   const same = v.queue.findIndex((q) => q.id === item.id);
@@ -274,7 +266,7 @@ function alertShow(v, item) {
   v.left = ALERT_SHOW_MS; v.paused = false;
   v.pop.className = 'alert-pop alert-p' + item.priority;
   paintAlertPop(v);
-  alertPlace(v, true);
+  alertPlace(v);
   alertArm(v);
   alertPreempt(v);
 }
@@ -283,37 +275,15 @@ function paintAlertPop(v) {
   const html = '<button type="button" class="alert-body"><b>' + alertEsc(c.title) + (c.at ? '<time>' + shortTime(c.at) + '</time>' : '') + '</b>'
     + alertEsc(c.text) + c.more.slice(0, 2).map((m) => '<small>' + alertEsc(m) + '</small>').join('') + '</button>'
     + '<button type="button" class="alert-x" aria-label="關閉提醒">×</button>';
-  if (v.popHtml !== html) { v.pop.innerHTML = html; v.popHtml = html; if (v.pop.isConnected) alertPlace(v); }
+  if (v.popHtml !== html) { v.pop.innerHTML = html; v.popHtml = html; }
 }
-// The popup covers the title and notes at the top of the chart card and stops above the T10 picks.
-function alertPlace(v, choose) {
-  if (!v.cur) return;
-  const st = flowTrends[v.hist ? 'hist' : 'live'];
-  const host = st && st.el;
-  if (!host || !host.isConnected) { v.pop.remove(); return; }
-  const card = host.querySelector('.trend-card');
-  const box = host.getBoundingClientRect();
-  const c = card ? card.getBoundingClientRect() : box;
-  const below = card && card.querySelector('.trend-picks, .trend-grid');
-  const room = below ? below.getBoundingClientRect().top - c.top - 4 : c.height;
-  if (choose) {
-    const y = c.top;
-    v.pop.classList.toggle('fixed', !!host.offsetParent && (y + room < 20 || y > window.innerHeight - 60));
-  }
-  if (host.lastChild !== v.pop) host.appendChild(v.pop);
-  const s = v.pop.style;
-  v.pop.classList.remove('tight', 'bare');
-  s.minHeight = ''; s.top = ''; s.left = ''; s.width = '';
-  if (v.pop.classList.contains('fixed')) return;
-  s.left = (c.left - box.left) + 'px';
-  s.width = c.width + 'px';
-  if (!below || !room) return;
-  if (v.pop.offsetHeight > room) v.pop.classList.add('tight');
-  if (v.pop.offsetHeight > room) v.pop.classList.add('bare');
-  // Still too tall for a short header: grow upward, away from the picks and bars.
-  const over = Math.max(0, v.pop.offsetHeight - room);
-  s.top = (c.top - box.top - over) + 'px';
-  s.minHeight = room + 'px';
+// The popup hangs under the sticky timeline, over whichever pane is showing.
+function alertPlace(v) {
+  const L = fundLayouts[v.hist ? 'hist' : 'live'];
+  if (!v.cur || !L || !L.bar.isConnected) { v.pop.remove(); return; }
+  const low = L.bar.getBoundingClientRect().bottom > window.innerHeight - 80;
+  v.pop.classList.toggle('fixed', low);
+  if (v.pop.parentNode !== L.bar) L.bar.appendChild(v.pop);
 }
 function alertArm(v) {
   clearTimeout(v.timer);
@@ -342,22 +312,16 @@ function alertHide(v, quiet) {
   if (!quiet) alertNext(v);
 }
 function alertClear(v) { v.queue = []; alertHide(v, true); }
-function alertOpenLog(v) {
-  v.fold.open = true; v.unread = 0; paintAlerts(v);
-  v.el.scrollIntoView({ block: 'nearest' });
-}
+function alertOpenLog(v) { flOpen(fundLayout(v.hist), 'alerts'); }
 function alertFocus(v, horse, scroll) {
   if (horse == null) return;
   const st = flowTrends[v.hist ? 'hist' : 'live'];
-  const col = st && st.packed && st.el.querySelector('.trend-col[data-trend-horse="' + horse + '"]');
-  if (!col) { jumpToMoneyHorse(horse, v.hist); return; }
-  st.horse = String(horse);
-  showFlowTrend(st, st.packed);
-  const box = $(v.hist ? 'histMoneyListBoard' : 'moneyListBoard');
-  box.querySelectorAll('tr.ml-focus').forEach((el) => el.classList.remove('ml-focus'));
-  const row = box.querySelector('tr[data-horse="' + horse + '"]');
-  if (row) row.classList.add('ml-focus');
-  if (scroll) st.el.scrollIntoView({ block: 'nearest' });
+  if (st && st.packed) { st.horse = String(horse); showFlowTrend(st, st.packed); }
+  flMark(v.hist, horse);
+  if (!scroll) return;
+  const L = fundLayout(v.hist);
+  const el = flMode() === 'list' ? L.list.querySelector('tr.ml-focus') : L.chart;
+  if (el) el.scrollIntoView({ block: flMode() === 'list' ? 'center' : 'nearest' });
 }
 async function alertJump(v, a) {
   const nav = fundTimelineState(v.hist);
@@ -379,6 +343,7 @@ function paintAlerts(v) {
   mute.title = alertMuted ? '恢復彈出提醒' : '停止彈出提醒，紀錄照常保留';
   const list = v.alerts.filter((a) => v.cut == null || a.t <= v.cut + 0.001);
   v.el.querySelector('.alert-count').textContent = v.loaded ? '（' + list.length + '）' : '';
+  flBell(v, list.length);
   const badge = v.el.querySelector('.alert-unread');
   badge.hidden = !v.unread;
   badge.textContent = v.unread ? v.unread + ' 則未讀' : '';
