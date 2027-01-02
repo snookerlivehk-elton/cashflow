@@ -52,11 +52,12 @@ Advanced overrides (window / refresh / reload) live under **運維 → 進階覆
 **Sealed:** UI shows 「已開賽／已封盤」. Watching a race that seals still auto-jumps to the next open/臨場 race, then stays there if that next race is still open. The previous race’s seal is not reused for the newly opened race. Manually opening a sealed race stays there until 5 minutes after that race’s seal time, then auto-jumps if the page is still on it. Opening a sealed race after those 5 minutes have already passed stays and does not jump on load.  
 Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 status); poller / snapshot / gap noise lives under **運維**.
 
-Live board copy: **資金表（展示）** shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶; **區間資金指數** is the money inflow of the latest rolling time window (WIN + PLA, plus 連贏 and 位置Q when stored; 孖寶 is separate and not scored), with bar charts and 累計名次指數 on the same page; **檢查點區間資金／排名** is each latest-snapshot-before / 封盤前 interval; **累計資金參考** keeps late-window cumulative amounts as reference only.
+Live board copy: **資金表（展示）** is the live home tab. It shows each horse's estimated bets, and 熱錢 is the converted sum of WIN, PLA, 連贏 and 位置Q, without 孖寶. The same tab holds the move list and **資金趨向指數**. **區間資金指數** is the money inflow of the latest rolling time window (WIN + PLA, plus 連贏 and 位置Q when stored; 孖寶 is separate and not scored), with bar charts and 累計名次指數 on the same page. **J18 - 智識算** estimates stakes from the current odds. **累計資金參考** keeps cumulative amounts as reference only.
 
 | Route | Purpose |
 | --- | --- |
 | `GET /` | SPA: 臨場 / 歷史 / 運維 |
+| `GET /api/stake-calc?scene=&date_id=&pool=QIN\|QPL\|BOTH&banker=&legs=1,2&budget=&at=&include=` | J18 - 智識算. Latest 連贏 and 位置Q odds of a race; with `pool`, stakes that even out the payout. During a meeting only that meeting is served; otherwise the latest race with combination odds. Read only |
 | `GET /api/health` | Health check |
 | `GET /api/leaderboard?scene=&window=` | Live rank over a rolling time window (`window` is ignored) |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
@@ -66,6 +67,7 @@ Live board copy: **資金表（展示）** shows each horse's estimated bets, an
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q half-share money (reference only; freezes at 封盤) |
 | `GET /api/fund-board?scene=&date_id=&at=` | Display-only funds table: one horse per row, category scores at 1萬＝0.1分. Includes stored horse name, draw, jockey and trainer when present. Combined score sums available category estimated amounts, then converts at 1萬＝0.1分. 孖寶 is not added yet. `at` reads the stored snapshot cumulative amounts at that time. `timeline` lists steppable frames (snapshots whose odds or pools changed) and the T30, T15, T10, T5, T3, T2, T1 and 封盤 nodes. Does not change official indices |
+| `GET /api/flow-trend?scene=&date_id=&at=` | Display-only 資金趨向指數 of one frame. Read only, cached in memory. Sealed races also carry every frame in `/api/fund-frames` |
 | `GET /api/fund-frames?scene=&date_id=` | Every timeline frame of a sealed race, precomputed in a low-priority background process and stored under `data/fund_frames/` (gzip). The page loads it once and steps locally. Returns `ready: false` until built, and the page keeps using `/api/fund-board`. Files are rebuilt when the code or the race's snapshots change. `FUND_FRAMES=0` turns it off |
 | `GET /api/fund-horse?scene=&horse=&date_id=&at=` | One horse's category scores, raw amounts, odds, name, draw, jockey and trainer. `at` lists minute snapshots plus that frame. Read only |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
@@ -131,7 +133,7 @@ Suggested env vars:
 | `WINDOW_SECONDS` | `0` | Ignored; live ranking picks the rolling window by time to post |
 | `ENABLE_POLLER` | `0` | `1` = background lifecycle poller thread |
 | `REFRESH_MODE` | `auto` | UI default: `auto` \| `5` \| `8` \| `10` \| `20` \| `30` \| `off` |
-| `MIN_INTERVAL` | `2` | Per-scene snapshot floor in seconds; timely/rank/odds for the same frame may run together |
+| `MIN_INTERVAL` | `3.05` | Per-scene snapshot floor in seconds; timely/rank/odds for the same frame may run together |
 | `BASE_URL` | `https://api.j18.hk` | j18 API base |
 | `MIN_DELTA_I` | `100` | Min \|ΔI\| to list (trial-friendly) |
 | `MIN_DELTA_P` | `100` | Flag small Δ pool |
@@ -168,7 +170,7 @@ ssh -i ~/.ssh/<your-aliyun-key> -p "${ALIYUN_PORT:-22}" "${ALIYUN_USER}@${ALIYUN
 
 ### Live poller → JSONL snapshots
 
-Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. From 30 minutes before post the late scene tightens toward a 2-second floor. The floor applies to one scene snapshot: timely, rank, and odds for the same frame may run together, and the next snapshot of that scene waits at least 2 seconds. Scenes are not all polled every 2 seconds. While any scene is on the late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). Only the scenes that exist for the meeting are polled, using `timely.scene_count`, or the helper schedule and `rank.racing_status` when that is absent. If helper parse fails, the poller uses the `rank` post time or `timely` first/last post times, then `time_bar` / lifecycle; an open scene with no T-30 flag stays on the 2-minute interval.
+Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list_v1` + `calculate/v1/odds` with **minutes-to-post** cadences. From market open until 120 minutes before post, **every** open scene is polled on the 5-minute interval; from 120 to 30 minutes, every due scene is polled on its own 2-minute interval. From 30 minutes before post the late scene tightens toward a 3.05-second floor. The floor applies to one scene snapshot: timely, rank, and odds for the same frame may run together, and the next snapshot of that scene waits at least 3.05 seconds. Scenes are not all polled every 3.05 seconds. While any scene is on the late cadence, at most one far/mid scene is added per cycle so late polls stay tight. Schedule is cached by `date_id`; changing `date_id` resets `SceneRuntime` (`ever_at_post` / stagnant). Only the scenes that exist for the meeting are polled, using `timely.scene_count`, or the helper schedule and `rank.racing_status` when that is absent. If helper parse fails, the poller uses the `rank` post time or `timely` first/last post times, then `time_bar` / lifecycle; an open scene with no T-30 flag stays on the 2-minute interval.
 
 | Condition | Cadence |
 | --- | --- |
@@ -178,8 +180,8 @@ Polls `delay/timely.txt`, helper titles for post times, then `rank_position/list
 | **120 ≥ m > 30** | **2 min** (every due scene) |
 | **30 ≥ m > 15** | **15 s** |
 | **15 ≥ m > 5** | **10 s** |
-| **5 ≥ m > 3** | **5 s** |
-| **3 ≥ m** until 封盤 | **2 s** |
+| **5 ≥ m > 1** | **5 s** |
+| **1 ≥ m** until 封盤, including a delayed start | **3.05 s** |
 | SEALED / CLOSED | **20–45 s** confirm or skip; no attribution (封盤 = WIN and PLA pools unchanged for 90 s after at_post; the anchor is the last pool change, ignoring trailing adjustments under 0.5% of the final WIN+PLA pool) |
 
 Post time source: helper title e.g. `2026年12月16日 18:40 跑馬地…` per scene.
@@ -299,7 +301,7 @@ Stats count positive-score top 6 entries on the same fixed time buckets. Checkpo
 
 Reference boards only. Computed on the same fixed time buckets from the baseline frame through 封盤. Ranking is **event count**.
 
-- **突發流入指數:** an event is one bucket whose money inflow reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. Inflow includes 連贏 and 位置Q when combination odds are stored. The 30-second buckets use 40,000 from T-15 to T-5 and 60,000 from T-5 to T-3. Over 4× that threshold is 大額流入. Thresholds are unchanged pending real next-race-day combo data.
+- **突發流入指數:** thresholds use their own fixed gap table (2 s from T-3 on), independent of the polling schedule. An event is one bucket whose money inflow reaches the absolute threshold for that poll gap (5 min 100,000; 2 min 100,000; 15 s 20,000; 10 s 25,000; 5 s 30,000; 2 s 45,000), scaled by bucket seconds ÷ nominal seconds. Inflow includes 連贏 and 位置Q when combination odds are stored. The 30-second buckets use 40,000 from T-15 to T-5 and 60,000 from T-5 to T-3. Over 4× that threshold is 大額流入. Thresholds are unchanged pending real next-race-day combo data.
 - **即時流入異常:** horses whose latest bucket reaches that money threshold, ordered by that bucket's combined amount from largest to smallest. Equal amounts keep horse-number order. The live overview, the live anomaly tab, and `/api/v1/live-picks?board=anomaly` use this order.
 
 Raw snapshots stay through 封盤 (`PRUNE_RAW_WHEN_SEALED` remains off by default).
@@ -367,4 +369,4 @@ railway.toml
 - Attributes **WIN and PLA** (`pool.WIN` / `pool.PLA` + odds); do not use `raceTotal*` as WIN delta.
 - Late rank = ΔWIN + ΔPLA + Δ連贏 + Δ位置Q when combo odds are stored; every pool at full weight. `PLA_SCORE_WEIGHT` stays 1.0.
 - Unit tests never call the live API.
-- Informal j18 endpoints; throttle ≥2s globally; single process.
+- Informal j18 endpoints; throttle ≥3.05s per scene; single process.

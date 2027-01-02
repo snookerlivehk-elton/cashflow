@@ -13,6 +13,7 @@ from typing import Any, Callable
 from .combo_store import ComboStore, combo_record, default_combo_dir
 from .client import J18Client, RateLimited
 from .lifecycle import (
+    FINAL_CADENCE_SEC,
     DEFAULT_STAGNANT_FRAMES,
     LAST_RACE_GRACE_SEC,
     OFF_MEETING_SLEEP_SEC,
@@ -104,7 +105,7 @@ class PollerConfig:
     scenes: list[int] = field(default_factory=lambda: list(range(1, 12)))
     store_path: str = "data/snapshots.jsonl"
     max_polls: int | None = None
-    global_min_interval: float = 2.0
+    global_min_interval: float = FINAL_CADENCE_SEC
     stagnant_threshold: int = DEFAULT_STAGNANT_FRAMES
     dry_run: bool = False
     off_meeting_sleep_sec: float = OFF_MEETING_SLEEP_SEC
@@ -382,6 +383,21 @@ class Poller:
     def _cooldown_left(self) -> float:
         return max(0.0, self._cooldown_until - self.clock())
 
+    @staticmethod
+    def _retry_budget(interval: float) -> float:
+        # The fastest cadence keeps the retry budget of the earlier 2 s one.
+        return 2.0 if interval == FINAL_CADENCE_SEC else interval
+
+    def _scene_budget(self, scene_num: int, interval: float) -> float:
+        """From T-3 on, retries keep the budget of the earlier 2 s cadence."""
+        mins = self._cadence_minutes(scene_num)
+        if mins is None:
+            rt = self.runtime.get(scene_num)
+            mins = estimate_minutes_from_time_bar(rt.time_bar if rt is not None else None)
+        if mins is not None and mins <= 3 and interval <= 5:
+            return 2.0
+        return self._retry_budget(interval)
+
     def _begin_round(self, interval: float) -> None:
         self._local.budget = _Budget(interval, interval)
 
@@ -479,10 +495,10 @@ class Poller:
         rt = self.runtime[scene_num]
         if rt.last_poll_at <= 0:
             return True
-        return (stamp - rt.last_poll_at) >= floor
+        return (stamp - rt.last_poll_at) >= floor - 1e-6
 
     def _throttle(self) -> None:
-        """No per-request delay. The 2 s floor is enforced per scene snapshot."""
+        """No per-request delay. The floor is enforced per scene snapshot."""
         return
 
     def _scene_cadence(
@@ -525,7 +541,7 @@ class Poller:
         self._throttle()
         self._cycle_failed = False
         self._reap_inflight()
-        self._begin_round(self._scheduled_sleep())
+        self._begin_round(self._retry_budget(self._scheduled_sleep()))
         try:
             timely = self._fetch(lambda: parse_timely(self.client.fetch_timely()))
         except Exception as exc:  # noqa: BLE001 — retry soon; do not invent snapshots
@@ -646,7 +662,9 @@ class Poller:
                 if now - rt.last_poll_at < cad:
                     continue
 
-            due = (now - rt.last_poll_at) >= cad
+            due = (now - rt.last_poll_at) >= cad - 1e-6
+            # From T-3 on even the focus scene waits out its interval.
+            paced = cad in (5.0, FINAL_CADENCE_SEC) and self._scene_budget(scene_num, cad) == 2.0
             focus_hot = focus == scene_num and life in {
                 Lifecycle.LATE,
                 Lifecycle.NEAR,
@@ -658,6 +676,8 @@ class Poller:
             if not self._scene_snapshot_ready(scene_num, now=now):
                 continue
             if not (due or focus_hot):
+                continue
+            if not due and paced:
                 continue
 
             item = (scene_num, cad)
@@ -680,6 +700,10 @@ class Poller:
                     pass
                 else:
                     focus_cad = self._scene_cadence(focus, focus_life)
+                if self._scene_snapshot_ready(focus, now=now) and not (
+                    focus_cad in (5.0, FINAL_CADENCE_SEC) and self._scene_budget(focus, focus_cad) == 2.0
+                    and now - self.runtime[focus].last_poll_at < focus_cad - 1e-6
+                ):
                     focus_item = (focus, focus_cad)
                     if focus_cad >= SPARSE_STAGGER_MIN_SEC:
                         candidates_sparse.append(focus_item)
@@ -743,6 +767,10 @@ class Poller:
     def _read_odds(self, scene_num: int) -> tuple[dict[str, Any], OddsSnapshot]:
         raw = self.client.fetch_odds(scene_num)
         return raw, parse_odds_response(raw, scene_num=scene_num)
+
+    def refresh_too_soon(self, scene_num: int) -> bool:
+        """True when a manual refresh would fetch this scene inside the floor."""
+        return scene_num in self.runtime and not self._scene_snapshot_ready(scene_num)
 
     def refresh_scene(self, scene_num: int) -> OddsSnapshot | None:
         """Fetch timely + one scene (for UI live refresh). Ensures scene is tracked."""
@@ -846,7 +874,7 @@ class Poller:
             return False
         try:
             self._throttle()
-            self._begin_round(self._scheduled_sleep())
+            self._begin_round(self._retry_budget(self._scheduled_sleep()))
             _raw, snap = self._fetch(lambda: self._read_odds(scene_num))
             self._last_global_poll = self.clock()
         except Exception as exc:  # noqa: BLE001
@@ -1080,7 +1108,7 @@ class Poller:
             known = Lifecycle.OPEN
         if known == Lifecycle.SKIP:
             known = Lifecycle.OPEN
-        self._begin_round(max(self._scene_cadence(scene_num, known), self._snapshot_floor_sec()))
+        self._begin_round(self._scene_budget(scene_num, max(self._scene_cadence(scene_num, known), self._snapshot_floor_sec())))
         try:
             self._throttle()
             rank_raw, rank = self._fetch(lambda: self._read_rank(scene_num))

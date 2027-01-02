@@ -29,6 +29,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable
 
+from .flow_trend import trend_frames
 from .fund_board import _finish_places, attach_fund_display, build_fund_board, fund_timeline
 from .horse_cards import attach_horse_cards
 from .index_frames import build_index_frames
@@ -39,7 +40,7 @@ from .seal import resolve_seal
 
 log = logging.getLogger(__name__)
 
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
 MEMORY_RACES = 12
 SCAN_SEC = 60.0
@@ -51,7 +52,8 @@ LIVE_DUTY = 0.3
 
 _FILE_RE = re.compile(r"^(?P<date_id>\d+)_scene(?P<scene>\d+)\.(?P<key>[0-9a-f-]+)\.json\.gz$")
 # Modules that cannot change what a frame shows.
-_UNRELATED = {"web.py", "changelog.py", "cli.py", "api.py", "ops.py", "client.py"}
+_UNRELATED = {"web.py", "changelog.py", "cli.py", "api.py", "ops.py", "client.py",
+              "stake_calc.py", "stake_calc_ui.py"}
 
 CELL_KEYS = ("combined_ref", "combined", "win", "pla", "qin", "qpl")
 POOL_KEYS = ("WIN", "PLA", "QIN", "QPL")
@@ -154,7 +156,15 @@ def build_frames(
         "boards": [[b["key"], b["title"]] for b in payload["index_summary"]["boards"]],
         "horses": list(horses),
         "frames": frames,
+        "trend": _trend(snaps, times),
     }
+
+
+def _trend(snaps: list[OddsSnapshot], times: list[str]) -> list[Any] | None:
+    try:
+        return trend_frames(snaps, times)
+    except Exception:  # noqa: BLE001 - the funds table must not depend on this
+        return None
 
 
 def _dumps(value: Any) -> bytes:

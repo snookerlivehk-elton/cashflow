@@ -399,8 +399,6 @@ def test_index_boards_http_and_ui_copy(tmp_path):
         html = conn.getresponse().read().decode()
         assert "落飛指數" in html
         assert "位置追趕指數" in html
-        assert "歷史落飛指數" in html
-        assert "歷史位置追趕指數" in html
         assert "不取代區間資金指數" in html
         assert "基準" in html
         assert "/api/index-boards" in html
@@ -411,7 +409,7 @@ def test_index_boards_http_and_ui_copy(tmp_path):
         hist_html = html[html.find('id="view-history"') : html.find('id="view-ops"')]
         assert "落飛指數" in live_html
         assert "位置追趕指數" in live_html
-        assert "歷史落飛指數" in hist_html
+        assert "落飛指數" in hist_html
         assert "區間資金指數" in live_html
         assert "累計名次指數" in live_html
 
@@ -442,8 +440,6 @@ def test_index_boards_http_and_ui_copy(tmp_path):
 def test_page_html_uses_traditional_index_names():
     assert "落飛指數" in PAGE_HTML
     assert "位置追趕指數" in PAGE_HTML
-    assert "歷史落飛指數" in PAGE_HTML
-    assert "歷史位置追趕指數" in PAGE_HTML
     assert "赔率缩短" not in PAGE_HTML
     assert "位置钱追上来" not in PAGE_HTML
     assert "歷史命中率見" in PAGE_HTML
