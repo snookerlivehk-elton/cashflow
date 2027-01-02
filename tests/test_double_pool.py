@@ -131,7 +131,7 @@ def test_double_pool_stays_out_of_official_scoring():
 
 
 def test_display_stays_out_of_official_scoring():
-    assert SCORING_VERSION == 5
+    assert SCORING_VERSION == 6
     assert "dbl" not in WEIGHTS and "DBL" not in WEIGHTS
     assert "孖寶上（估算）" not in PAGE_HTML
     assert "fund-dbl\">孖寶上" in PAGE_HTML

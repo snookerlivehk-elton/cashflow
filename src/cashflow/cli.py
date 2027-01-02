@@ -64,7 +64,7 @@ def cmd_rank(args: argparse.Namespace) -> int:
         )
         return 1
 
-    del args.window  # Live ranking is the latest adjacent interval only.
+    del args.window  # Live ranking uses the rolling window for the time to post.
     board = build_live_leaderboard(
         snaps,
         min_abs_delta_i=args.min_delta_i,
@@ -425,7 +425,7 @@ def build_parser() -> argparse.ArgumentParser:
     rank.add_argument("--store", default="data/snapshots.jsonl")
     rank.add_argument("--scene", type=int, required=True)
     rank.add_argument("--date-id", type=int, default=None)
-    rank.add_argument("--window", type=float, default=0.0, help="ignored; live rank uses the latest adjacent interval")
+    rank.add_argument("--window", type=float, default=0.0, help="ignored; live rank uses the rolling window for the time to post")
     rank.add_argument("--min-delta-i", type=float, default=500.0)
     rank.add_argument("--min-delta-p", type=float, default=1000.0)
     rank.add_argument(
@@ -441,7 +441,7 @@ def build_parser() -> argparse.ArgumentParser:
     replay = sub.add_parser("replay", help="Rank from a snapshots JSONL file")
     replay.add_argument("input", help="path to snapshots.jsonl")
     replay.add_argument("--scene", type=int, default=None)
-    replay.add_argument("--window", type=float, default=0.0, help="ignored; rank uses the latest adjacent interval")
+    replay.add_argument("--window", type=float, default=0.0, help="ignored; rank uses the rolling window for the time to post")
     replay.add_argument("--min-delta-i", type=float, default=500.0)
     replay.add_argument("--min-delta-p", type=float, default=1000.0)
     replay.add_argument(
@@ -459,7 +459,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--store", default="data/snapshots.jsonl")
     serve_p.add_argument("--scenes", default="1,2,3,4,5,6,7,8,9,10,11")
     serve_p.add_argument("--scene", type=int, default=None, help="default scene in UI")
-    serve_p.add_argument("--window", type=float, default=0.0, help="ignored; live rank uses the latest adjacent interval")
+    serve_p.add_argument("--window", type=float, default=0.0, help="ignored; live rank uses the rolling window for the time to post")
     serve_p.add_argument("--base-url", default="https://api.j18.hk")
     serve_p.add_argument("--poller", action="store_true", help="background lifecycle poller")
     serve_p.add_argument("--min-interval", type=float, default=2.0)

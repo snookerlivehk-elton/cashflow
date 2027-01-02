@@ -17,14 +17,13 @@ def allocate_interval_from_floor(
 ) -> dict[str, float]:
     """Turn negative interval deltas into a non-negative split of the pool change.
 
-    ``raw_deltas`` are holding differences, not current holdings. Current
-    holdings stay non-negative; only the interval difference can be negative.
+    ``raw_deltas`` are holding differences, not current holdings. Real bets
+    cannot be negative, so a negative difference while the pool grows is noise
+    from truncated odds or unsynced updates.
 
     When every horse is already non-negative, the raw deltas are kept.
-    When any horse is negative and the pool did not shrink, the most negative
-    horse becomes the baseline 0. Each other horse is weighted by how far its
-    raw delta sits above that baseline, and those weights split ``pool_delta``.
-    Amounts are not lifted and then clawed back.
+    When any horse is negative and the pool grew, negative deltas become 0 and
+    the positive ones are scaled in proportion to sum to ``pool_delta``.
 
     A shrinking pool cannot be written as non-negative horse amounts that still
     sum to the pool change, so those frames keep the raw deltas.
@@ -36,8 +35,7 @@ def allocate_interval_from_floor(
     if pool_delta < -_DELTA_EPS:
         return dict(raw_deltas)
 
-    floor = min(raw_deltas.values())
-    weights = {horse: max(0.0, value - floor) for horse, value in raw_deltas.items()}
+    weights = {horse: max(0.0, value) for horse, value in raw_deltas.items()}
     weight_sum = sum(weights.values())
     if weight_sum <= _DELTA_EPS or abs(pool_delta) <= _DELTA_EPS:
         return {horse: 0.0 for horse in raw_deltas}
@@ -51,7 +49,7 @@ def interval_holding_deltas(
     after: dict[str, float],
     pool_delta: float,
 ) -> dict[str, float]:
-    """Holding difference between two frames, then the same floor allocation.
+    """Holding difference between two frames, then the same non-negative allocation.
 
     Holdings themselves are inputs only. The returned amounts are interval
     deltas. Missing horses count as zero on that frame.
@@ -87,7 +85,7 @@ def attribute_pool_delta(
     odds_lag_min_delta_p: float = DEFAULT_ODDS_LAG_MIN_DELTA_P,
     skip_unchanged: bool = True,
 ) -> WinAttributionDelta | None:
-    """Compute per-horse ΔI between two adjacent snapshots for WIN or PLA.
+    """Compute per-horse ΔI between two snapshots for WIN or PLA.
 
     Returns None when both pool and all odds are unchanged (noise skip),
     unless skip_unchanged is False.
@@ -218,20 +216,51 @@ def attribute_pla_delta(
     )
 
 
-def accumulate_deltas(
-    deltas: list[WinAttributionDelta],
-    *,
-    drop_flagged: bool = True,
-) -> dict[str, float]:
-    """Sum ΔI per horse across a window; optionally drop unreliable frames."""
-    totals: dict[str, float] = {}
+class SpanInflow:
+    """Inflow of one pool over a span, as end holdings minus start holdings.
+
+    Raw holding differences are chained frame by frame, which equals the direct
+    difference between the two ends. The non-negative allocation runs once, on
+    the whole span. Only the step where the field changes is left out. Steps
+    whose odds lag the pool stay in, because later odds catch up.
+    """
+
+    def __init__(self) -> None:
+        self.raw: dict[str, float] = {}
+        self.pool = 0.0
+
+    def add(self, raw: dict[str, float], pool_delta: float) -> None:
+        self.pool += pool_delta
+        for horse, value in raw.items():
+            self.raw[horse] = self.raw.get(horse, 0.0) + value
+
+    def add_delta(self, delta: WinAttributionDelta | None) -> None:
+        if delta is None or "field_changed" in delta.flags:
+            return
+        self.add(
+            {h.horse: h.investment_t2 - h.investment_t1 for h in delta.horses},
+            delta.delta_pool,
+        )
+
+    def add_holdings(
+        self, before: dict[str, float], after: dict[str, float], pool_delta: float
+    ) -> None:
+        self.add(
+            {
+                h: float(after.get(h, 0.0)) - float(before.get(h, 0.0))
+                for h in set(before) | set(after)
+            },
+            pool_delta,
+        )
+
+    def inflow(self) -> dict[str, float]:
+        return allocate_interval_from_floor(self.raw, self.pool)
+
+
+def span_inflow(deltas: list[WinAttributionDelta]) -> dict[str, float]:
+    """Per-horse inflow from the first to the last of consecutive frames."""
+    span = SpanInflow()
     for d in deltas:
-        if drop_flagged and (
-            "field_changed" in d.flags
-            or "odds_lag" in d.flags
-            or "sealed" in d.flags
-        ):
-            continue
-        for h in d.horses:
-            totals[h.horse] = totals.get(h.horse, 0.0) + h.delta_investment_est
-    return totals
+        if "sealed" not in d.flags:
+            span.add_delta(d)
+    return span.inflow()

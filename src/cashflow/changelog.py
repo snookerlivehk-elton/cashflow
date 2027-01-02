@@ -14,7 +14,7 @@ LIVE_VERSION = "501de1d"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-02"
 SCORING_VERSION_NOTE = (
-    "線上計分版本 scoring_version 為 5，孖寶不再併入獨贏。"
+    "線上計分版本 scoring_version 為 5，孖寶不再併入獨贏。PR 101 把 scoring_version 提高到 6，尚未上線。"
     "572–576 已存的檢查點和模擬投注仍是計分版本 4，標為舊版計分，沒有重建。"
     "這四個賽日仍沒有連贏和位置Q 組合賠率的時間序列，576 起才有。"
     "PR 81 改了區間流入分配，已存的檢查點和模擬投注沒有重建。"
@@ -1063,6 +1063,13 @@ RELEASES: list[dict[str, Any]] = [
 
 # Open or otherwise not live. Status text must not describe these as already online.
 UNRELEASED: list[dict[str, Any]] = [
+    {
+        "pr": 101,
+        "version": "",
+        "status": "未上線",
+        "title": "區間流入改用滾動時間窗和頭尾相減",
+        "summary": "負差額改為歸零，其餘按比例分攤彩池增量。區間資金指數改看滾動時間窗：T-120 前 20 分鐘，T-120 至 T-30 10 分鐘，T-30 至 T-5 2 分鐘，T-5 起 1 分鐘，每次更新都重算。一段時間的累計流入改用頭尾直接相減。突發流入的時間格、門檻和綜合指數權重不變，scoring_version 提高到 6。已鎖定的資料保持原樣。",
+    },
     {
         "pr": 98,
         "version": "",

@@ -60,7 +60,7 @@ def test_combo_split_is_half_and_field_equals_pool():
     assert abs(sum(attached.money["QIN"].values()) - 120_000) < 1e-6
     assert abs(sum(attached.money["QPL"].values()) - 90_000) < 1e-6
     assert PLA_SCORE_WEIGHT == 1.0
-    assert SCORING_VERSION == 5
+    assert SCORING_VERSION == 6
     assert combined_amount(100.0, 40.0, delta_combo=25.0) == 165.0
 
 
@@ -173,7 +173,7 @@ def test_rank_points_burst_and_cumulative_use_combo(tmp_path):
     sealed = board.frames[-1]
     assert any(row.delta_combo is not None for row in sealed.leaderboard)
     assert any(row.cum_combo is not None for row in sealed.cumulative_leaderboard)
-    assert board.scoring_version == 5
+    assert board.scoring_version == 6
 
 
 def test_load_scene_attaches_only_matching_combo_rows(tmp_path):

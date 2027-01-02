@@ -37,7 +37,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 | GET | `/api/v1/scenes` | 仅场次列表 |
 | GET | `/api/v1/history` | 保留约 15 个赛马日 + 每场曲线/检查点有无 |
 | GET | `/api/v1/ops` | 运维事件环 + 临场间隔缺口（代理/协调覆盘用） |
-| GET | `/api/v1/leaderboard?scene=&window=` | 临场榜：该场上一帧到最新一帧的全彩池流入（全场有可用赔率的马）。独赢侧含孖宝；有组合赔率时包含连赢和位置Q。`window` 已忽略，不再做 60 秒滚动加总。封盘后只返回封盘前最后一个间隔。 |
+| GET | `/api/v1/leaderboard?scene=&window=` | 临场榜：该场最近一段滚动时间窗内的全彩池流入（全场有可用赔率的马）。独赢侧含孖宝；有组合赔率时包含连赢和位置Q。`window` 已忽略，窗长按距开跑时间决定。封盘后停在封盘前最后一段窗口。 |
 | GET | `/api/v1/curves?scene=&date_id=` | 降采样累计 WIN/PLA 曲线（历史可带 `date_id`） |
 | GET | `/api/v1/checkpoints?scene=&label=&date_id=` | T-30…封盤全场区间全彩池流入与该区间排名；累计金额仅参考；`label` 可筛单帧 |
 | GET | `/api/v1/replay?scene=&index=&date_id=` | 曲线回放切片 |
@@ -134,11 +134,11 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 
 字段要点：
 
-- `leaderboard`：列出该场有可用赔率的全部马匹（含合计为 0 或负数）；按这一段相邻快照的全彩池流入由大到小。没有金额的马排在后面，对应金额字段为 `null`
-- `delta_investment_est` / `score`：这一段相邻间隔的合计增量（有组合赔率时为独赢侧＋ΔPLA＋Δ连赢＋Δ位置Q，否则为独赢侧＋ΔPLA），不是 60 秒加总，也不是累计金额
+- `leaderboard`：列出该场有可用赔率的全部马匹（含合计为 0 或负数）；按这一段滚动时间窗的全彩池流入由大到小。没有金额的马排在后面，对应金额字段为 `null`
+- `delta_investment_est` / `score`：这一段窗口首尾相减的合计增量（有组合赔率时为独赢侧＋ΔPLA＋Δ连赢＋Δ位置Q，否则为独赢侧＋ΔPLA），不是累计金额
 - `delta_win` / `delta_pla`：同一间隔的分池增量。`delta_win` 是独赢加孖宝后的独赢侧增量
 - `delta_combo`：同一间隔的连赢和位置Q 流入；缺少组合赔率时不返回
-- `window.kind`：`adjacent`。封盘后 `t1`/`t2` 停在封盘前最后一个有变化的间隔
+- `window.kind`：`rolling_<秒数>s`。T-120 前 1200 秒，T-120 至 T-30 600 秒，T-30 至 T-5 120 秒，T-5 起 60 秒。封盘后 `t2` 停在封盘前最后一次变化
 - `suggested_refresh_sec`：建议轮询间隔（秒）
 
 ### `GET /api/v1/curves?scene=5`（节选）
@@ -191,7 +191,7 @@ curl -sS -H "X-API-Key: $KEY" "$HOST/api/v1/leaderboard?scene=5"
 ## 建议的 J18 轮询流程
 
 1. `GET /api/v1/meeting`（或 `/scenes`）→ 选开放／临场场次；跳过 `sealed` / `finished`。
-2. 按接近 `suggested_refresh_sec` 的节奏请求 `GET /api/v1/leaderboard?scene=N`。每次新快照后，榜面是上一帧到这一帧的全彩池流入，不是 60 秒滚动加总。独赢侧含孖宝；有组合赔率时包含连赢和位置Q。榜面含该场有可用赔率的全部马匹。封盘后该接口只返回封盘前最后一个间隔，不加总、不改成累计。
+2. 按接近 `suggested_refresh_sec` 的节奏请求 `GET /api/v1/leaderboard?scene=N`。每次新快照后，榜面是截至这一帧的滚动时间窗内的全彩池流入，每次更新都重算。独赢侧含孖宝；有组合赔率时包含连赢和位置Q。榜面含该场有可用赔率的全部马匹。封盘后该接口停在封盘前最后一段窗口，不改成累计。
 3. 需要图表或 T-N 区间榜时再拉 `curves` / `checkpoints`。`checkpoints` 仍保留 T-30 到封盘的节点区间，主排序是该节点区间的全彩池流入，不是累计金额；每帧返回全场马匹。按节点回放用 `replay?label=`。
 4. 当 `sealed=true` 时冻结该场，再从 `/meeting` 切到下一开放场次。
 

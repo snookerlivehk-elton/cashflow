@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
-from .attribution import attribute_pla_delta, attribute_win_delta
+from .attribution import SpanInflow, attribute_pla_delta, attribute_win_delta
 from .seal import sealed_view
 from .models import OddsSnapshot, parse_fetched_at
 from .ranking import PLA_SCORE_WEIGHT, combined_amount
@@ -157,18 +157,6 @@ def downsample_points(
     return kept
 
 
-def _apply_delta(
-    cum: dict[str, float],
-    delta,
-) -> None:
-    if delta is None:
-        return
-    if "field_changed" in delta.flags or "odds_lag" in delta.flags:
-        return
-    for h in delta.horses:
-        cum[h.horse] = cum.get(h.horse, 0.0) + h.delta_investment_est
-
-
 def build_late_curve(
     snapshots: list[OddsSnapshot],
     *,
@@ -189,6 +177,7 @@ def build_late_curve(
     if len(windowed) < 2:
         windowed = snaps[-min(len(snaps), max(2, max_points)) :]
 
+    win_span, pla_span = SpanInflow(), SpanInflow()
     cum_win: dict[str, float] = {}
     cum_pla: dict[str, float] = {}
     raw_points: list[CurvePoint] = []
@@ -221,26 +210,9 @@ def build_late_curve(
         d_pla = attribute_pla_delta(t1, t2)
         if d_win is None and d_pla is None:
             continue
-        _apply_delta(cum_win, d_win)
-        _apply_delta(cum_pla, d_pla)
-        # Still emit a marker when only flagged frames advanced time
-        if d_win is not None and (
-            "field_changed" in d_win.flags or "odds_lag" in d_win.flags
-        ):
-            if d_pla is None or (
-                "field_changed" in d_pla.flags or "odds_lag" in d_pla.flags
-            ):
-                raw_points.append(
-                    CurvePoint(
-                        t=t2.fetched_at,
-                        cum=dict(cum_win),
-                        odds=dict(t2.win),
-                        lifecycle=t2.lifecycle,
-                        cum_pla=dict(cum_pla),
-                        odds_pla=dict(t2.pla),
-                    )
-                )
-                continue
+        win_span.add_delta(d_win)
+        pla_span.add_delta(d_pla)
+        cum_win, cum_pla = win_span.inflow(), pla_span.inflow()
         raw_points.append(
             CurvePoint(
                 t=t2.fetched_at,

@@ -1097,7 +1097,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">最近一次有變動的間隔的全彩池流入排名。孖寶獨立，不計入；有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。節點回放封盤前從最新快照前 30 分鐘到封盤，封盤後從封盤前 30 分鐘到封盤</p>
+      <p class="sub">最近一段滾動時間窗內的全彩池流入排名。孖寶獨立，不計入；有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後停在封盤前最後一段時間窗。節點回放封盤前從最新快照前 30 分鐘到封盤，封盤後從封盤前 30 分鐘到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -1141,7 +1141,7 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="intervalTopPanel" data-section-tab="interval" hidden>
       <h2>區間資金指數</h2>
-      <p class="hint">按最近一次彩池或賠率有變動的相鄰幀排名。全彩池流入＝獨贏＋位置，有組合賠率時再加連贏和位置Q。孖寶獨立，不計入。缺少組合賠率時仍按獨贏＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。已封盤場次可用時間軸回看當時的區間資金和累計名次。</p>
+      <p class="hint">按最近一段滾動時間窗內的流入排名，每次更新都重算。時間窗長度：T-120 前 20 分鐘，T-120 至 T-30 10 分鐘，T-30 至 T-5 2 分鐘，T-5 起 1 分鐘。全彩池流入＝獨贏＋位置，有組合賠率時再加連贏和位置Q。孖寶獨立，不計入。缺少組合賠率時仍按獨贏＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後停在封盤前最後一段時間窗。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。已封盤場次可用時間軸回看當時的區間資金和累計名次。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
       <div class="interval-cum" id="intervalCum">
@@ -1448,7 +1448,7 @@ PAGE_HTML = """<!DOCTYPE html>
       <div class="bar">
         <label>視窗
           <select id="window">
-            <option value="0" selected>相鄰幀</option>
+            <option value="0" selected>滾動窗</option>
           </select>
         </label>
         <label>自動刷新
@@ -1985,7 +1985,7 @@ function syncOverrideControls() {
 function paintLiveTune() {
   const el = $('liveTune');
   if (!el) return;
-  const winLabel = '相鄰幀';
+  const winLabel = '滾動窗';
   const mode = state.refreshMode;
   const armed = effectiveIntervalSec();
   let refreshLabel = 'Off';
@@ -4589,7 +4589,7 @@ function renderPoolIndex(scope) {
       meta.textContent = pool.label + ' · ' + meta.textContent.replace('參考', '展示');
       return;
     }
-    meta.textContent = pool.label + ' · 相鄰幀 ' + shortTime(part.window.t1) + ' → ' + shortTime(part.window.t2)
+    meta.textContent = pool.label + ' · 滾動窗 ' + shortTime(part.window.t1) + ' → ' + shortTime(part.window.t2)
       + ' · 金額單位：萬 · 區間ΔP ' + moneyWan(part.delta_pool);
     let html = '<table><thead><tr><th>#</th><th>馬</th><th>' + pool.label + '流入</th><th>佔 ΔP</th><th>$/s</th><th>'
       + (combo ? '獨贏賠率' : '賠率') + '</th></tr></thead><tbody>';
@@ -5127,7 +5127,7 @@ function frameByLabel(board, label) {
 }
 
 function renderLiveIntervalBoard() {
-  /* Live board is painted from the adjacent-frame leaderboard, not checkpoint nodes. */
+  /* Live board is painted from the rolling-window leaderboard, not checkpoint nodes. */
 }
 
 function rankingHorses(frame) {
@@ -5999,7 +5999,7 @@ function paintIntervalBoard(data, replay) {
   const win = data.window || {};
   if (metaBox) {
     if (win.t1 && win.t2) {
-      metaBox.textContent = '相鄰幀 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2)
+      metaBox.textContent = '滾動窗 ' + shortTime(win.t1) + ' → ' + shortTime(win.t2)
         + ' · 金額單位：萬 · 區間ΔP ' + moneyWan(data.delta_pool);
     } else {
       metaBox.textContent = '';
@@ -6492,7 +6492,7 @@ async function loadOps() {
       ['賽日', raceDayLabel(data.date_id)],
       ['會議', data.off_day ? '休市' : (data.meeting_active ? '進行中' : '休市')],
       ['Poller', data.poller_running ? 'on' : 'off'],
-      ['瀏覽器視窗', '相鄰幀'],
+      ['瀏覽器視窗', '滾動窗'],
       ['瀏覽器刷新', state.refreshMode === 'auto'
         ? ('自動 ' + (state.armedSec != null ? state.armedSec + 's' : '—'))
         : state.refreshMode],
@@ -7279,7 +7279,7 @@ def leaderboard_payload(
     running_status: int | None = None,
     date_id: int | None = None,
 ) -> dict[str, Any]:
-    del window  # Live ranking is always the latest adjacent interval.
+    del window  # Live ranking always uses the rolling window for the time to post.
     snaps = store.load_scene(scene, date_id=date_id)
     if date_id is None and snaps and snaps[-1].date_id is not None:
         latest_date = snaps[-1].date_id
