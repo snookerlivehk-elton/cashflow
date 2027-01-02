@@ -213,6 +213,9 @@ def test_http_endpoints(tmp_path):
         assert "資金棒形圖" in html
         assert "六項入圍率" in html
         assert "時間軸可回看當時的資金棒形圖、區間資金和累計名次" in html
+        assert "柱子按當時獨贏賠率由熱到冷排列" in html
+        assert "T30 前累計、T30 後累計和本次流入" in html
+        assert "上一個節點到目前這一幀的流入、佔比和傾向" in html
         assert "該區間" in html
         assert "晚窗起點到所選節點" in html
         assert "全彩池流入" in html
