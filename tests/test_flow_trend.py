@@ -10,7 +10,10 @@ from test_fund_frames import BROWSER, _get, _store
 from test_fund_replay_browser import _serve
 
 from cashflow import fund_frames as ff
-from cashflow.flow_trend import FlowTrend, pack_trend, race_trend, trend_at
+from cashflow.flow_trend import (
+    FlowTrend, node_scale, pack_trend, picks_at, race_picks, race_trend, top_picks, trend_at,
+)
+from cashflow.trend_picks import PicksLocker, load_picks, picks_for
 
 FIX = Path(__file__).parent / "fixtures"
 FRAMES = json.loads((FIX / "flow-trend-frames.json").read_text())
@@ -81,10 +84,14 @@ def test_t30_starts_with_base_only(tmp_path):
     from cashflow.fund_board import fund_timeline
 
     snaps = _store(tmp_path).load_scene(5, date_id=571)
-    at = {n["label"]: n["fetched_at"] for n in fund_timeline(snaps)["nodes"]}
+    from cashflow.sampling import scene_post_time
+
+    assert fund_timeline(snaps)["nodes"]
     model, stamps = race_trend(snaps)
-    start, end, flags, rows = pack_trend(model, stamps, at["T30"])
-    assert flags == "s" and start == end == at["T30"] and all(r[4] == 0 for r in rows)
+    assert model.ref == scene_post_time(snaps).timestamp()
+    t30 = stamps[model.index_at(model.ref - 1800)]
+    start, end, flags, rows = pack_trend(model, stamps, t30)
+    assert flags == "s" and start == end == t30 and all(r[4] == 0 for r in rows)
     # Nothing after the frame is read.
     cut = FlowTrend([f for f in FRAMES if f["t"] <= END - 300], END)
     full = FlowTrend(FRAMES, END)
@@ -104,12 +111,82 @@ def test_precomputed_and_single_step_agree(tmp_path):
         assert trend_at(snaps, times[i]) == doc["trend"][i]
 
 
+def test_scale_by_node():
+    assert node_scale(40) == node_scale(30) == node_scale(15) == 0.11
+    assert node_scale(12.5) == pytest.approx(0.115) and node_scale(0.5) == pytest.approx(0.135)
+    assert node_scale(-3) == 0.15
+    model = FlowTrend(FRAMES, END, live=True, scaled=True)
+    b = model.index_at(END - 600)
+    a = model.index_at(END - 1800)
+    plain = FlowTrend(FRAMES, END).score(a, b)
+    assert max(r["trend"] for r in model.score(a, b).values()) > max(r["trend"] for r in plain.values())
+    late = FlowTrend(FRAMES, END - 300, live=True, scaled=True)
+    assert 0.15 <= late.scale(late.index_at(END - 2100), len(FRAMES) - 1) <= 0.4
+
+
+def _flat(rise):
+    out = []
+    for i in range(40):
+        k = 1 + rise * i / 39
+        win = {"1": 4.0, "2": 6.0 / k, "3": 8.0, "4": 9.0}
+        out.append({"t": 1000.0 + i * 45, "win": win, "pla": {h: 1 + v / 4 for h, v in win.items()},
+                    "pool_win": 1e6 + i * 5e4, "pool_pla": 1e6 + i * 5e4})
+    return out
+
+
+def test_no_green_without_a_real_move():
+    frames = _flat(0.03)
+    got = FlowTrend(frames, frames[-1]["t"] + 600, live=True, scaled=True).build()
+    assert all(r["trend"] < 5 for r in got["rows"])
+    frames = _flat(0.8)
+    got = FlowTrend(frames, frames[-1]["t"] + 600, live=True, scaled=True).build()
+    top = max(got["rows"], key=lambda r: r["trend"])
+    assert top["horse"] == "2" and top["green"] and not top["by_place"] and top["times"] > 1
+
+
+def test_place_led_mark():
+    frames = _flat(0.0)
+    for i, f in enumerate(frames):
+        f["pla"]["3"] = 3.0 - i * 0.03
+    got = FlowTrend(frames, frames[-1]["t"] + 600, live=True, scaled=True).build()
+    assert [r["horse"] for r in got["rows"] if r["by_place"]] == ["3"]
+
+
+def test_top_picks_order():
+    rows = [{"horse": str(i), "index": 90 - i * 5, "trend": t} for i, t in enumerate([0, 4.9, 8, 0, 20, 5, 1, 0], 1)]
+    assert [(p[0], p[3]) for p in top_picks(rows)] == [("5", False), ("3", False), ("6", False),
+                                                       ("1", True), ("2", True), ("4", True)]
+
+
+def test_picks_lock_once(tmp_path):
+    from datetime import timedelta
+
+    from cashflow.sampling import scene_post_time
+
+    store = _store(tmp_path)
+    snaps = store.load_scene(5, date_id=571)
+    model, stamps = race_trend(snaps)
+    got = race_picks(snaps)
+    assert got["status"] == "ready" and len(got["picks"]) == 3
+    i = model.index_at(model.ref - 600)
+    early = FlowTrend(model.frames[:i], model.ref, live=True, scaled=True)
+    early.scheduled = True
+    assert picks_at(early, stamps[:i], sealed=False)["status"] == "pending"
+    post = scene_post_time(snaps)
+    assert PicksLocker(store).check(571, [5], post + timedelta(days=1), every=0) == 0
+    assert PicksLocker(store).check(571, [5], post, every=0) == 1
+    assert PicksLocker(store).check(571, [5], post, every=0) == 0
+    saved = load_picks(store.path, 571, 5)
+    assert saved["locked"] and saved["picks"] == got["picks"]
+    assert picks_for(store.path, [], 571, 5) == saved
+
+
 def test_endpoint(tmp_path):
     httpd, _state, _s, port = _serve(tmp_path)
     try:
         url = f"http://127.0.0.1:{port}/api/flow-trend?scene=6"
         now = json.loads(_get(url)[1])
-        assert now["date_id"] == 571 and len(now["trend"][3]) == 3
+        assert now["date_id"] == 571 and len(now["trend"][3]) == 3 and now["picks"]["status"] == "ready"
         assert json.loads(_get(url + "&at=2026-12-16T20:50:00%2B08:00")[1])["trend"][1].startswith("2026-12-16T20:50")
         assert json.loads(_get(url.replace("=6", "=9"))[1])["trend"] is None
     finally:
@@ -152,6 +229,10 @@ BODY = r"""
         if ('${query}' !== '?scene=6') walked = walked && kept.isConnected && calls === 0;
       }
       window.fetch = real;
+      const pick = box.querySelector('.trend-picks button');
+      if (!pick) return [shown, walked, false];
+      pick.click();
+      if (!box.querySelector('.trend-info').textContent.includes('佔比')) return [shown, walked, false];
       tap('.trend-col');
       const detail = document.getElementById(st.detailId);
       await until(() => detail.querySelector('table'));
