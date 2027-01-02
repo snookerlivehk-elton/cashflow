@@ -13,3 +13,4 @@ data/form/
 data/runners/
 !data/.gitkeep
 data/fund_frames/
+data/fetch_log/

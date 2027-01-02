@@ -75,6 +75,8 @@ Consumer meta stays lean (狀態 / Δ合計 / ΔWIN / ΔPLA + 視窗／刷新 st
 | `GET /api/history` | Retained ~15 race days from the day index; does not scan every snapshot |
 | `GET /api/hypothetical-returns?pool=&from=&to=` | Read stored 模擬投注 and total them. Does not load snapshots, re-judge 封盤, or fetch results |
 | `GET /api/ops` | Lean ops: event ring + snapshot gaps + retention |
+| `GET /api/fetch-monitor?date_id=` | Per-race fetch success, gaps, update intervals and final odds/payout check. Reads `data/fetch_log/{date_id}.jsonl` (one line per fetch; 15 race days, 30 MB a day, 150 MB total) |
+| `GET /api/data-delay?scene=` | Whether live data of a race is overdue (3× its interval, at least 30 s) |
 | `POST /api/refresh?scene=&window=` | Live poll once → store → rank |
 
 ### J18 pull API (`/api/v1`)
