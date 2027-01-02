@@ -213,7 +213,9 @@ def test_http_endpoints(tmp_path):
         assert "1萬＝0.1分" in html
         assert "觀察指引，不是保證命中" not in html
         assert "資金陰陽燭" in html
-        assert "點一筆會跳到該馬在資金表的位置" in html
+        assert "異動提醒" in html
+        assert "表定開跑前 30 分鐘" in html
+        assert "T10 前 6" in html
         assert "不進入正式綜合指數" in html
         assert "該時間窗<strong>全彩池流入</strong>合計" in html
         assert "基準幀到現在，直至封盤" in html
@@ -561,7 +563,7 @@ def test_in_page_section_tabs_keep_one_heavy_section():
     assert live_html.find('id="sceneNav"') < live_html.find('id="liveSectionTabs"')
     assert live_html.find('id="liveSectionTabs"') < live_html.find('id="moneyListPanel"')
     home_html = live_html[live_html.find('id="moneyListPanel"') : live_html.find('id="intervalTopPanel"')]
-    for part in ('id="liveMoveList"', 'id="offdayHistoryBtn"', 'id="liveApiCopy"'):
+    for part in ('id="liveAlerts"', 'id="offdayHistoryBtn"', 'id="liveApiCopy"'):
         assert part in home_html
     assert home_html.count("data-copy-live-board=") == 8
     hist_html = PAGE_HTML[PAGE_HTML.find('id="view-history"') : PAGE_HTML.find('id="view-stats"')]

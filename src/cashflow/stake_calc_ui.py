@@ -44,7 +44,7 @@ CSS = r"""
 HTML = r"""    <section class="panel" id="calcPanel" data-section-tab="calc" hidden>
       <h2>J18 - 智識算</h2>
       <p class="calc-note">模擬計算，並非真實投注</p>
-      <p class="hint help">顯示 J18 智識算的模擬注碼，不是排名，也不寫入正式指數。時間窗用目前這場最新記錄的連贏和位置Q 賠率，直至<strong>封盤</strong>；封盤後改用封盤前最後記錄的賠率試算。規則：按所選組合的賠率把本金分到各注，令每個組合的預計派彩盡量一致。每注以 $10 為單位，總額不超過本金。連贏和位置Q 同買時本金平分。點一下選腳，再點一下設為膽，第三下取消；不設膽即互串。</p>
+      <p class="hint help">顯示 J18 智識算的模擬注碼，不是排名，也不寫入正式指數。時間窗用目前這場最新記錄的連贏和位置Q 賠率，直至<strong>封盤</strong>；封盤後改用封盤前最後記錄的賠率試算。切換上方場次時，智識算跟著同一場。規則：按所選組合的賠率把本金分到各注，令每個組合的預計派彩盡量一致。每注以 $10 為單位，總額不超過本金。連贏和位置Q 同買時本金平分。點一下選腳，再點一下設為膽，第三下取消；不設膽即互串。</p>
       <div id="calcBody"><p class="empty">載入中…</p></div>
     </section>
 """
@@ -57,7 +57,8 @@ const calcMoney = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const calcRange = (a, b) => Math.round(a) === Math.round(b) ? calcMoney(a) : calcMoney(a) + '–' + Math.round(b).toLocaleString('en-US');
 const calcCombo = (k) => k.replace('_', '-');
 const calcOdds = (o) => o == null ? '—' : (o < 10 ? Number(o).toFixed(1) : String(o));
-function calcUrl(params) { return '/api/stake-calc?' + new URLSearchParams(params).toString(); }
+function calcNav() { const nav = $('sceneNav'); return !!(nav && nav.querySelector('button[data-scene]')); }
+function calcUrl(params) { return '/api/stake-calc?' + new URLSearchParams(calcNav() ? { ...params, follow: 1 } : params).toString(); }
 async function calcFetch(params) {
   const res = await fetch(calcUrl(params));
   if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -88,10 +89,17 @@ function calcMove() {
   calc.moved = '賽日已更新，舊的選擇和計算結果已清除。';
   return calcLoad(calcFresh(state.scene));
 }
+function calcBehind() { return calcNav() && state.scene != null && Number(state.scene) !== calc.want; }
+function calcFollow() {
+  if (!calc.opened || !calcBehind() || !calcVisible()) return;
+  calc.moved = '';
+  calcLoad(calcFresh(state.scene));
+}
 function calcOpen(force) {
-  if (!force && calc.opened) { if (calc.data) calcRender(); calcWatch(); return; }
+  if (!force && calc.opened && !calcBehind()) { if (calc.data) calcRender(); calcWatch(); return; }
+  if (calc.opened && calcBehind()) calc.moved = '';
   calc.opened = true;
-  calcLoad(calcFresh(force ? calc.want : state.scene));
+  calcLoad(calcFresh(force && !calcNav() ? calc.want : state.scene));
 }
 function calcCount() { const n = calc.legs.length; return calc.banker ? n : n * (n - 1) / 2; }
 function calcPickText() {
@@ -153,6 +161,7 @@ function calcArm() {
 function calcVisible() { return state.page === 'live' && sectionTabOf('live') === 'calc'; }
 async function calcWatch() {
   if (!calc.opened || calc.busy || document.hidden || !calcVisible()) return;
+  if (calcBehind()) { calcFollow(); return; }
   const seq = calc.seq, old = calc.data;
   if (!old) { calcLoad(calcFresh(calc.want)); return; }
   try {
@@ -222,10 +231,10 @@ function calcRender() {
   if (!d) return;
   const moved = calc.moved ? '<div class="calc-msg info">' + calc.moved + '</div>' : '';
   const scenes = calc.scenes.includes(d.scene_num) || d.scene_num == null ? calc.scenes : calc.scenes.concat(d.scene_num).sort((a, b) => a - b);
-  const picker = calc.scenes.length ? '<div class="calc-row"><label style="flex-direction:row;align-items:center;gap:.5rem">' + (d.live ? '場次' : '試算場次') + '<select id="calcScene">'
+  const picker = calc.scenes.length && !calcNav() ? '<div class="calc-row"><label style="flex-direction:row;align-items:center;gap:.5rem">' + (d.live ? '場次' : '試算場次') + '<select id="calcScene">'
     + scenes.map((s) => '<option value="' + s + '"' + (s === d.scene_num ? ' selected' : '') + '>第 ' + s + ' 場</option>').join('') + '</select></label></div>' : '';
   if (!d.available) {
-    body.innerHTML = moved + picker + '<p class="empty">' + (d.live ? (d.scene_num != null ? '第 ' + d.scene_num + ' 場' : '本賽日') + '暫時未有組合賠率，有資料後會自動顯示。' : '暫時沒有組合賠率可供計算。') + '</p>';
+    body.innerHTML = moved + picker + '<p class="empty">' + (d.live ? (d.scene_num != null ? '第 ' + d.scene_num + ' 場' : '本賽日') + '暫時未有組合賠率，有資料後會自動顯示。' : calcNav() && calc.scenes.length ? '第 ' + d.scene_num + ' 場沒有組合賠率，請在上方選擇其他場次。' : '暫時沒有組合賠率可供計算。') + '</p>';
     return;
   }
   let h = moved;
@@ -286,16 +295,6 @@ function bindCalc() {
     if (calc.result && !calc.dirty) { calc.dirty = true; calcRenderOut(); }
   });
   body.addEventListener('change', (ev) => { if (ev.target.id === 'calcScene') { calc.moved = ''; } if (ev.target.id === 'calcScene') calcLoad({ date_id: calc.data.date_id, scene: ev.target.value }); });
-  // Only a race the user picks replaces the one being calculated.
-  $('sceneNav').addEventListener('click', (ev) => {
-    const b = ev.target.closest('button[data-scene]');
-    if (!b || !calc.opened) return;
-    const n = Number(b.getAttribute('data-scene'));
-    if (calc.data && calc.data.live && calc.want === n) return;
-    if (calc.data && !calc.data.live) return;
-    calc.moved = '';
-    calcLoad({ scene: n });
-  });
 }
 bindCalc();
 """

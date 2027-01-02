@@ -21,17 +21,19 @@ BODY = r"""
       const tabs = Array.from(document.querySelectorAll('#liveSectionTabs [data-section]')).map((b) => b.dataset.section);
       const home = tabs[0] === 'money' && !tabs.includes('overview') && !$('moneyListPanel').hidden
         && document.querySelector('#liveSectionTabs .active').dataset.section === 'money';
-      state.liveAnomalies = {events: [{horse: '3', t: '2026-12-16T20:59:00+08:00', amount: 500000, large_inflow: true, odds_win_t1: 8, odds_win_t2: 7}]};
-      state.liveBoard = {window: {t2: '2026-12-16T20:59:30+08:00'}, leaderboard: [
-        {horse: '3', odds_t1: 8, odds_t2: 7, delta_win: 1}, {horse: '2', odds_t1: 5, odds_t2: 6, delta_win: 20000}, {horse: '1', odds_t1: 3, odds_t2: 3}]};
-      renderLiveOverview();
-      const items = Array.from($('liveMoveList').querySelectorAll('button'));
-      const list = items.length === 2 && items[0].textContent.includes('3號 · 全彩池 · 50 · 大額') && items[1].textContent.includes('回飛');
+      const v = alertViews.live;
+      for (let i = 0; i < 50 && !v.loaded; i++) await new Promise((r) => setTimeout(r, 100));
+      const at = v.data.as_of;
+      const one = (h, n) => ({id: 'x' + n, kind: 'green', first_priority: 2, priority: 2, t: Date.parse(at) / 1000 - n, at, horses: [h], title: h + ' 號轉綠', text: '指數 70', brief: '', group: '轉綠', pop: true, extras: []});
+      takeAlerts(v, {alerts: [one('2', 2), one('3', 1)], sealed: true});
+      const items = Array.from($('liveAlerts').querySelectorAll('.alert-list button'));
+      const list = items.length === 2 && items[0].textContent.includes('3 號轉綠') && !v.fold.open;
       items[1].click();
+      await new Promise((r) => setTimeout(r, 100));
       const jump = document.querySelector('#moneyListBoard tr.ml-focus').dataset.horse === '2';
-      state.liveAnomalies = null; state.liveBoard = {leaderboard: []}; state.meetingActive = false;
+      takeAlerts(v, {alerts: [], sealed: true}); state.meetingActive = false;
       renderLiveOverview();
-      const empty = $('liveMoveList').textContent.includes('這一段沒有') && !$('offdayHistoryLink').hidden;
+      const empty = $('liveAlerts').textContent.includes('暫無提醒') && !$('offdayHistoryLink').hidden;
       let copied = '';
       Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async (t) => { copied = t; }}});
       $('liveApiCopy').open = true;
@@ -83,17 +85,19 @@ HIST = r"""
   await send('Page.navigate', {url: 'http://127.0.0.1:' + port + '/?page=history'});
   for (let i = 0; i < 100; i++) {
     await sleep(200);
-    if (await run(`typeof histIndexFrames !== 'undefined' && !!histIndexFrames.rank && !!histIndexFrames.board && !!state.histAnomalies && !!document.querySelector('#histMoneyListBoard table.funds')`)) break;
+    if (await run(`typeof histIndexFrames !== 'undefined' && !!histIndexFrames.rank && !!histIndexFrames.board && alertViews.hist.loaded && !!document.querySelector('#histMoneyListBoard table.funds')`)) break;
   }
   console.log(JSON.stringify(await run(`(async () => {
     const $ = (id) => document.getElementById(id);
     const names = (id) => Array.from(document.querySelectorAll('#' + id + ' > [data-section]')).map((b) => b.textContent).join();
     const r = {tabs: names('liveSectionTabs') === '資金表（展示）,J18 - 智識算,區間資金指數' && names('histSectionTabs') === '資金表（展示）,區間資金指數,模擬投注回報'
       && !$('histMoneyListPanel').hidden && !$('histRaceChrome').hidden && !!$('dayNav').children.length};
-    state.histAnomalies = {events: [{horse: '2', t: '2026-12-16T19:59:00+08:00', amount: 500000}]};
-    renderHistMoves();
-    document.querySelector('#histMoveList button').click();
-    r.jump = document.querySelector('#histMoneyListBoard tr.ml-focus').dataset.horse === '2';
+    const v = alertViews.hist;
+    const frames = v.data.timeline.frames, at = frames[Math.floor(frames.length / 2)];
+    takeAlerts(v, {alerts: [{id: 'h1', kind: 'green', first_priority: 2, priority: 2, t: Date.parse(at) / 1000, at, horses: ['2'], title: '2 號轉綠', text: '', brief: '', group: '轉綠', pop: true, extras: []}], sealed: true});
+    document.querySelector('#histAlerts .alert-list button').click();
+    for (let i = 0; i < 80 && !document.querySelector('#histMoneyListBoard tr.ml-focus'); i++) await new Promise((r) => setTimeout(r, 100));
+    r.jump = document.querySelector('#histMoneyListBoard tr.ml-focus').dataset.horse === '2' && state.histFundReplayAt === at && !v.cur;
     state.histFinish = {byHorse: {'1': '1', '2': '2', '3': '3'}, withdrawn: new Set()};
     setSectionTab('history', 'interval');
     paintLiveInterval(histIndexFrames); renderIntervalCum(histIndexFrames);

@@ -10,7 +10,7 @@ import html
 from typing import Any
 
 # Server version. Do not treat a later ``main`` commit as live until it is on the server.
-LIVE_VERSION = "be54169"
+LIVE_VERSION = "7434335"
 CURRENT_VERSION = LIVE_VERSION
 CURRENT_DATE = "2027-01-03"
 SCORING_VERSION_NOTE = (
@@ -26,6 +26,41 @@ MERGED_NOT_DEPLOYED: list[dict[str, Any]] = []
 # Newest first. ``pr`` is set only when GitHub records that pull request as merged.
 # These commits are on the server, through the live version.
 RELEASES: list[dict[str, Any]] = [
+    {
+        "date": "2027-01-03",
+        "version": "7434335",
+        "pr": 111,
+        "title": "異動列改為彈出式異動提醒",
+        "summary": "異動提醒彈出在資金趨向圖頂部的標題區，不遮住柱狀圖，約 5 秒後消失，每分鐘最多 4 則。涵蓋大筆資金湧入、資金趨向急升、轉綠、榜外轉綠、T10 前 6 名、連贏與位置Q 同步受捧、大熱門易手和退出馬匹。舊異動列改為可收合的提醒紀錄，可在時間軸回看。計分不變。",
+        "features": [
+            "8 類異動提醒彈出框",
+            "彈出框位於資金趨向圖標題區",
+            "可收合的提醒紀錄",
+        ],
+    },
+    {
+        "date": "2027-01-03",
+        "version": "8406bef",
+        "pr": 110,
+        "title": "資金趨向指數新增 T10 前 6 名並按節點調整尺度",
+        "summary": "資金趨向圖上方顯示表定開跑前 10 分鐘鎖定的前 6 名，趨向分 5 以上優先，其餘按總分補足。臨場和回放統一由表定開跑前 30 分鐘起計，趨向分按各節點調整尺度。新增位置池帶動的 P 標記和佔比明細。計分不變。",
+        "features": [
+            "T10 前 6 名",
+            "按節點調整趨向尺度",
+            "位置池 P 標記和佔比明細",
+        ],
+    },
+    {
+        "date": "2027-01-03",
+        "version": "02c4463",
+        "pr": 109,
+        "title": "J18 - 智識算跟隨上方場次切換",
+        "summary": "J18 - 智識算跟隨臨場頁上方的場次選擇自動切換，非賽馬日試算也一樣，並移除重複的場次選單。只在上方沒有場次可選時保留選單。計分不變。",
+        "features": [
+            "智識算跟隨上方場次",
+            "移除重複的場次選單",
+        ],
+    },
     {
         "date": "2027-01-03",
         "version": "be54169",

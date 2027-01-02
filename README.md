@@ -56,7 +56,7 @@ Live boards stay on the page. Each has a short Traditional Chinese note for what
 | Route | Purpose |
 | --- | --- |
 | `GET /` | SPA: 臨場 / 歷史 / 運維 |
-| `GET /api/stake-calc?scene=&date_id=&pool=QIN\|QPL\|BOTH&banker=&legs=1,2&budget=&at=&include=` | J18 - 智識算. Latest 連贏 and 位置Q odds of a race; with `pool`, stakes that even out the payout. During a meeting only that meeting is served; otherwise the latest race with combination odds. Read only |
+| `GET /api/stake-calc?scene=&date_id=&pool=QIN\|QPL\|BOTH&banker=&legs=1,2&budget=&at=&include=&follow=1` | J18 - 智識算. Latest 連贏 and 位置Q odds of a race; with `pool`, stakes that even out the payout. During a meeting only that meeting is served; otherwise the same race of the latest day (with `follow=1`, the day the page shows). Read only |
 | `GET /api/health` | Health check |
 | `GET /api/leaderboard?scene=&window=` | Live rank over a rolling time window (`window` is ignored) |
 | `GET /api/curves?scene=&date_id=` | Late-window cum WIN/PLA series (`date_id` for history) |
@@ -66,7 +66,8 @@ Live boards stay on the page. Each has a short Traditional Chinese note for what
 | `GET /api/anomalies?scene=&date_id=` | Sudden-inflow count board + live jump board (raw snapshots; reference only) |
 | `GET /api/money-list?scene=&date_id=` | 綜合資金列表: per-horse WIN and PLACE money, inflow marks, and 連贏/位置Q half-share money (reference only; freezes at 封盤) |
 | `GET /api/fund-board?scene=&date_id=&at=` | Display-only funds table: one horse per row, category scores at 1萬＝0.1分. Includes stored horse name, draw, jockey and trainer when present. Combined score sums available category estimated amounts, then converts at 1萬＝0.1分. 孖寶 is not added yet. `at` reads the stored snapshot cumulative amounts at that time. `timeline` lists steppable frames (snapshots whose odds or pools changed) and the T30, T15, T10, T5, T3, T2, T1 and 封盤 nodes. Does not change official indices |
-| `GET /api/flow-trend?scene=&date_id=&at=` | Display-only 資金趨向指數 of one frame. Read only, cached in memory. Sealed races also carry every frame in `/api/fund-frames` |
+| `GET /api/flow-trend?scene=&date_id=&at=` | Display-only 資金趨向指數 of one frame. Read only, cached in memory. Sealed races also carry every frame in `/api/fund-frames`. Counts from the scheduled post in both live and replay, with the trend scale set per node. `picks` is the top six at the scheduled T-10, locked once by the background poller under `data/trend_picks/` |
+| `GET /api/alerts?scene=&date_id=&at=` | Display-only 異動提醒 of one race from the scheduled T-30, oldest first, cut at `at`. Read only, cached in memory. `pop` is false for alerts over the limit of 4 a minute |
 | `GET /api/fund-frames?scene=&date_id=` | Every timeline frame of a sealed race, precomputed in a low-priority background process and stored under `data/fund_frames/` (gzip). The page loads it once and steps locally. Returns `ready: false` until built, and the page keeps using `/api/fund-board`. Files are rebuilt when the code or the race's snapshots change. `FUND_FRAMES=0` turns it off |
 | `GET /api/fund-horse?scene=&horse=&date_id=&at=` | One horse's category scores, raw amounts, odds, name, draw, jockey and trainer. `at` lists minute snapshots plus that frame. Read only |
 | `GET /api/rank-points?scene=&date_id=` | Adjacent-interval rank-point totals (reference only; freezes at 封盤) |
