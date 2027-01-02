@@ -145,6 +145,15 @@ BODY = r"""
     sessionStorage.clear(); v.seen = new Set(); v.loaded = false; v.catchUp = true;
     feed();
     r.enter = v.cur && v.cur.id === 'a3' && !v.queue.length && v.pop.parentNode.id === 'flowTrend';
+    const card = flowTrends.live.el.querySelector('.trend-card'), grid = card.querySelector('.trend-grid');
+    const fits = () => { const p = v.pop.getBoundingClientRect(), c = card.getBoundingClientRect();
+      return Math.abs(p.width - c.width) < 2 && p.bottom <= card.querySelector('.trend-picks, .trend-grid').getBoundingClientRect().top; };
+    const y0 = grid.getBoundingClientRect().top;
+    r.header = fits() && Math.abs(v.pop.getBoundingClientRect().top - card.getBoundingClientRect().top) < 1;
+    const keep = v.cur.text;
+    v.cur.text = '很長的內容'.repeat(80); paintAlertPop(v);
+    r.tall = fits() && grid.getBoundingClientRect().top === y0;
+    v.cur.text = keep; paintAlertPop(v);
     v.pop.querySelector('.alert-body').click();
     r.focus = !v.cur && flowTrends.live.horse === '2';
     feed();
@@ -203,6 +212,6 @@ def test_popup_in_browser(tmp_path):
                               capture_output=True, text=True, timeout=90)
         assert proc.returncode == 0, proc.stderr
         got = json.loads(proc.stdout)
-        assert len(got) == 15 and not [k for k, ok in got.items() if not ok]
+        assert len(got) == 17 and not [k for k, ok in got.items() if not ok]
     finally:
         httpd.shutdown()

@@ -16,19 +16,24 @@ CSS = r"""
   .alert-note { margin: 0.4rem 0 0; color: var(--muted); font-size: 0.72rem; }
   .alert-p0 { --edge: #d64533; } .alert-p1 { --edge: #e08a1e; } .alert-p2 { --edge: #4f9a4a; }
   #flowTrend, #histFlowTrend { position: relative; }
-  .alert-pop { position: absolute; z-index: 30; left: 0; width: min(34rem, calc(100% - 0.6rem)); box-sizing: border-box; transform: translateX(-50%); display: flex; align-items: stretch; background: #1a222c; color: #f2f5f8; border-left: 6px solid var(--edge, #5b8def); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.35); opacity: 1; transition: opacity 300ms ease; }
-  .alert-pop.fixed { position: fixed; top: 0.6rem; left: 50%; width: min(34rem, calc(100% - 1.2rem)); z-index: 1000; }
+  .alert-pop { position: absolute; z-index: 30; left: 0; top: 0; box-sizing: border-box; display: flex; align-items: stretch; background: #1a222c; color: #f2f5f8; border-left: 6px solid var(--edge, #5b8def); border-radius: 8px 8px 6px 6px; box-shadow: 0 3px 10px rgba(0,0,0,0.25); opacity: 1; transition: opacity 300ms ease; }
+  .alert-pop.fixed { position: fixed; top: 0.6rem; left: 50%; width: min(34rem, calc(100% - 1.2rem)); transform: translateX(-50%); z-index: 1000; border-radius: 8px; }
   .alert-pop.out { opacity: 0; }
   .alert-pop button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-  .alert-pop .alert-body { flex: 1; min-width: 0; text-align: left; padding: 0.55rem 0.4rem 0.55rem 0.8rem; font-size: 0.9rem; line-height: 1.4; }
+  .alert-pop .alert-body { flex: 1; min-width: 0; align-self: center; text-align: left; padding: 0.5rem 0.4rem 0.5rem 0.8rem; font-size: 0.9rem; line-height: 1.4; }
   .alert-pop b { display: block; font-size: 1rem; }
   .alert-pop time { margin-left: 0.5rem; color: #a9b6c4; font-weight: 400; font-size: 0.78rem; }
   .alert-pop small { display: block; color: #c3cdd8; font-size: 0.8rem; }
   .alert-pop .alert-x { flex: 0 0 2.4rem; font-size: 1.2rem; color: #a9b6c4; }
   @media (max-width: 640px) {
-    .alert-pop .alert-body { font-size: 0.82rem; }
-    .alert-pop b { font-size: 0.92rem; }
+    .alert-pop .alert-body { padding: 0.4rem 0.2rem 0.4rem 0.6rem; font-size: 0.82rem; line-height: 1.35; }
+    .alert-pop b { font-size: 0.9rem; }
+    .alert-pop small { font-size: 0.75rem; }
   }
+  .alert-pop.tight .alert-body { padding-top: 0.25rem; padding-bottom: 0.25rem; font-size: 0.78rem; line-height: 1.3; }
+  .alert-pop.tight b { font-size: 0.85rem; }
+  .alert-pop.tight small { font-size: 0.72rem; }
+  .alert-pop.bare small { display: none; }
 """
 
 HTML = r"""      <div class="alert-log" id="liveAlerts">
@@ -278,24 +283,37 @@ function paintAlertPop(v) {
   const html = '<button type="button" class="alert-body"><b>' + alertEsc(c.title) + (c.at ? '<time>' + shortTime(c.at) + '</time>' : '') + '</b>'
     + alertEsc(c.text) + c.more.slice(0, 2).map((m) => '<small>' + alertEsc(m) + '</small>').join('') + '</button>'
     + '<button type="button" class="alert-x" aria-label="關閉提醒">×</button>';
-  if (v.popHtml !== html) { v.pop.innerHTML = html; v.popHtml = html; }
+  if (v.popHtml !== html) { v.pop.innerHTML = html; v.popHtml = html; if (v.pop.isConnected) alertPlace(v); }
 }
+// The popup covers the title and notes at the top of the chart card and stops above the T10 picks.
 function alertPlace(v, choose) {
   if (!v.cur) return;
   const st = flowTrends[v.hist ? 'hist' : 'live'];
   const host = st && st.el;
   if (!host || !host.isConnected) { v.pop.remove(); return; }
-  const grid = host.querySelector('.trend-grid');
-  const top = grid ? grid.offsetTop - 12 : 8;
-  if (choose) {
-    const y = host.getBoundingClientRect().top + top;
-    v.pop.classList.toggle('fixed', !!host.offsetParent && (y < 0 || y > window.innerHeight - 80));
-  }
-  const fixed = v.pop.classList.contains('fixed');
   const card = host.querySelector('.trend-card');
-  v.pop.style.top = fixed ? '' : Math.max(0, top) + 'px';
-  v.pop.style.left = fixed ? '' : (card ? card.offsetLeft + card.offsetWidth / 2 : host.offsetWidth / 2) + 'px';
+  const box = host.getBoundingClientRect();
+  const c = card ? card.getBoundingClientRect() : box;
+  const below = card && card.querySelector('.trend-picks, .trend-grid');
+  const room = below ? below.getBoundingClientRect().top - c.top - 4 : c.height;
+  if (choose) {
+    const y = c.top;
+    v.pop.classList.toggle('fixed', !!host.offsetParent && (y + room < 20 || y > window.innerHeight - 60));
+  }
   if (host.lastChild !== v.pop) host.appendChild(v.pop);
+  const s = v.pop.style;
+  v.pop.classList.remove('tight', 'bare');
+  s.minHeight = ''; s.top = ''; s.left = ''; s.width = '';
+  if (v.pop.classList.contains('fixed')) return;
+  s.left = (c.left - box.left) + 'px';
+  s.width = c.width + 'px';
+  if (!below || !room) return;
+  if (v.pop.offsetHeight > room) v.pop.classList.add('tight');
+  if (v.pop.offsetHeight > room) v.pop.classList.add('bare');
+  // Still too tall for a short header: grow upward, away from the picks and bars.
+  const over = Math.max(0, v.pop.offsetHeight - room);
+  s.top = (c.top - box.top - over) + 'px';
+  s.minHeight = room + 'px';
 }
 function alertArm(v) {
   clearTimeout(v.timer);
