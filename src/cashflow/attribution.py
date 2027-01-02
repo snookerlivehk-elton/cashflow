@@ -93,8 +93,8 @@ def attribute_pool_delta(
     unless skip_unchanged is False.
     """
     pool_key = pool.upper()
-    if pool_key not in {"WIN", "PLA", "WIN_SIDE"}:
-        raise ValueError(f"unsupported pool {pool!r}; expected WIN, PLA or WIN_SIDE")
+    if pool_key not in {"WIN", "PLA"}:
+        raise ValueError(f"unsupported pool {pool!r}; expected WIN or PLA")
 
     if t1.scene_num != t2.scene_num:
         raise ValueError("scene_num mismatch between snapshots")
@@ -102,10 +102,6 @@ def attribute_pool_delta(
     if pool_key == "PLA":
         odds_t1, odds_t2 = t1.pla, t2.pla
         p1, p2 = t1.pool_pla, t2.pool_pla
-    elif pool_key == "WIN_SIDE":
-        # Official inflow folds 孖寶 into the win side. Same win odds, combined pool.
-        odds_t1, odds_t2 = t1.win, t2.win
-        p1, p2 = t1.pool_win_side, t2.pool_win_side
     else:
         odds_t1, odds_t2 = t1.win, t2.win
         p1, p2 = t1.pool_win, t2.pool_win
@@ -200,23 +196,6 @@ def attribute_win_delta(
         t1,
         t2,
         pool="WIN",
-        odds_lag_min_delta_p=odds_lag_min_delta_p,
-        skip_unchanged=skip_unchanged,
-    )
-
-
-def attribute_win_side_delta(
-    t1: OddsSnapshot,
-    t2: OddsSnapshot,
-    *,
-    odds_lag_min_delta_p: float = DEFAULT_ODDS_LAG_MIN_DELTA_P,
-    skip_unchanged: bool = True,
-) -> WinAttributionDelta | None:
-    """Win-side attribution: (獨贏池 + 孖寶池) split by win odds."""
-    return attribute_pool_delta(
-        t1,
-        t2,
-        pool="WIN_SIDE",
         odds_lag_min_delta_p=odds_lag_min_delta_p,
         skip_unchanged=skip_unchanged,
     )

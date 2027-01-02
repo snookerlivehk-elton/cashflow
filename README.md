@@ -308,7 +308,7 @@ cashflow results --store data/snapshots.jsonl
 
 ### Scoring version and rebuild
 
-Checkpoints and 模擬投注 records carry `scoring_version` (currently 3; unversioned records count as 1). Online reads keep older records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
+Checkpoints and 模擬投注 records carry `scoring_version` (currently 5; 孖寶 is independent and excluded from official scoring; unversioned records count as 1). Online reads keep older records and mark them 舊版計分. Checkpoints flag `stale_sample` when the scoring snapshot is more than 60 seconds before the node.
 
 ```bash
 cashflow rebuild --date-id 572          # dry run: show differences

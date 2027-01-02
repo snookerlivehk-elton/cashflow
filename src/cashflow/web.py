@@ -1060,7 +1060,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <div class="top">
     <div>
       <h1>臨場節點資金排名</h1>
-      <p class="sub">最近一次有變動的間隔的全彩池流入排名。獨贏側是獨贏加孖寶，有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。節點回放封盤前從最新快照前 30 分鐘到封盤，封盤後從封盤前 30 分鐘到封盤</p>
+      <p class="sub">最近一次有變動的間隔的全彩池流入排名。孖寶獨立，不計入；有組合賠率時再加連贏和位置Q。池子和賠率都沒變時保留上一輪排序。封盤後只留封盤前最後一個有變動的間隔。節點回放封盤前從最新快照前 30 分鐘到封盤，封盤後從封盤前 30 分鐘到封盤</p>
     </div>
     <nav class="page-nav" id="pageNav" aria-label="頁面">
       <button type="button" data-page="live" class="active">臨場</button>
@@ -1103,12 +1103,12 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="intervalTopPanel" data-section-tab="interval" hidden>
       <h2>區間資金指數</h2>
-      <p class="hint">按最近一次彩池或賠率有變動的相鄰幀排名。全彩池流入＝獨贏側＋位置，有組合賠率時再加連贏和位置Q。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。缺少組合賠率時仍按獨贏側＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。已封盤場次可用時間軸回看當時的區間資金和累計名次。</p>
+      <p class="hint">按最近一次彩池或賠率有變動的相鄰幀排名。全彩池流入＝獨贏＋位置，有組合賠率時再加連贏和位置Q。孖寶獨立，不計入。缺少組合賠率時仍按獨贏＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。已封盤場次可用時間軸回看當時的區間資金和累計名次。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
       <div id="board"><p class="empty">載入中…</p></div>
       <div class="interval-cum" id="intervalCum">
         <h3>累計名次指數<span id="intervalCumTitle"></span></h3>
-        <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按全彩池流入（獨贏側＋位置，有組合賠率時加連贏和位置Q）排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。獨贏側是獨贏加孖寶。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按獨贏側＋位置。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
+        <p class="hint">參考用，不取代區間資金指數。由基準幀起按固定時間格計分：T-120 前每 5 分鐘，T-120 至 T-30 每 2 分鐘，T-30 至封盤每 30 秒。每一格按全彩池流入（獨贏＋位置，有組合賠率時加連贏和位置Q）排全場名次：第 1 名 8 分，直到第 8 名 1 分，第 9 名及之後 0 分。孖寶獨立，不計入。金額相同時馬號小的排前，名次不並列。只計已結束的格子，封盤時補上最後一格。各彩池和賠率都沒變的格子不計分。缺少組合賠率的格子仍按獨贏＋位置。封盤後榜凍結在封盤時的累計。「T-30 後」一欄只計預定開跑前 30 分鐘之後的分數，僅供參考，正式名次仍按全日累計。</p>
         <div class="cp-meta" id="intervalCumMeta"></div>
         <div id="intervalCumBoard"><p class="empty">載入中…</p></div>
       </div>
@@ -1176,12 +1176,12 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="countPanel" data-section-tab="burst" hidden>
       <h2>突發流入指數（參考）</h2>
-      <p class="hint">參考用。次數按固定時間格內的全彩池流入金額門檻計算。全彩池流入＝獨贏側＋位置，有組合賠率時再加連贏和位置Q；獨贏側是獨贏加孖寶。缺少組合賠率時仍按獨贏側＋位置。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
+      <p class="hint">參考用。次數按固定時間格內的全彩池流入金額門檻計算。全彩池流入＝獨贏＋位置，有組合賠率時再加連贏和位置Q；孖寶獨立，不計入。缺少組合賠率時仍按獨贏＋位置。每格門檻：T-120 前每 5 分鐘 $100,000；T-120 至 T-30 每 2 分鐘 $100,000；T-30 至 T-5 每 30 秒 $40,000；T-5 至 T-3 每 30 秒 $60,000；T-3 至封盤每 30 秒 $675,000。同一段超過該門檻 4 倍，另記大額流入，並顯示該筆大額金額。主產品是檢查點區間的資金流向與排名。</p>
       <div id="countBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="liveAnomalyPanel" data-section-tab="anomaly" hidden>
       <h2>即時流入異常（參考）</h2>
-      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。按該格合計金額由大至小排列，金額相同時再按馬號。顯示時間、獨贏側、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏側＋位置。這一段不再達標就會下榜。</p>
+      <p class="hint">最新一段間隔剛達到突發金額門檻的馬。按該格合計金額由大至小排列，金額相同時再按馬號。顯示時間、ΔWIN、ΔPLA、連贏和位置Q、合計，以及是否大額流入、獨贏賠率有沒有落飛。缺少組合賠率時合計仍是獨贏＋位置。這一段不再達標就會下榜。</p>
       <div id="liveAnomalyBoard"><p class="empty">載入中…</p></div>
     </section>
     <section class="panel" id="consensusPanel" data-section-tab="consensus" hidden>
@@ -1301,14 +1301,14 @@ PAGE_HTML = """<!DOCTYPE html>
     </section>
     <section class="panel" id="histCheckpointPanel" data-section-tab="checkpoint" hidden>
       <h2>歷史檢查點區間資金／排名</h2>
-      <p class="hint">按鈕寫封盤前 N 分鐘。每個分頁顯示該區間的排名與全彩池流入，不是累計金額排名。獨贏側是獨贏加孖寶。累計只作參考。金額單位：萬。</p>
+      <p class="hint">按鈕寫封盤前 N 分鐘。每個分頁顯示該區間的排名與全彩池流入，不是累計金額排名。孖寶獨立，不計入。累計只作參考。金額單位：萬。</p>
       <div class="cp-tabs" id="histCpTabs"></div>
       <div class="cp-meta" id="histCpMeta"></div>
       <div id="histCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
     </section>
     <section class="panel" id="histCumPanel" data-section-tab="cum" hidden>
       <h2>歷史累計資金參考</h2>
-      <p class="hint">累計全彩池流入只作參考，不是歷史檢查點的排序依據。獨贏側是獨贏加孖寶。有組合賠率時包含連贏和位置Q。</p>
+      <p class="hint">累計全彩池流入只作參考，不是歷史檢查點的排序依據。孖寶獨立，不計入。有組合賠率時包含連贏和位置Q。</p>
       <div class="cp-tabs" id="histCumCpTabs"></div>
       <div class="cp-meta" id="histCumCpMeta"></div>
       <div id="histCumCpBoard"><p class="empty">選擇賽馬日與場次</p></div>
@@ -2638,7 +2638,7 @@ async function scrubReplay(index) {
       return;
     }
     const comboCol = rows.some((e) => e.delta_combo != null);
-    let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>獨贏側</th><th>ΔPLA</th>'
+    let html = '<table><thead><tr><th>#</th><th>馬</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th>'
       + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>賠率</th></tr></thead><tbody>';
     rows.forEach((e) => {
       html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td><td>'
@@ -2806,7 +2806,7 @@ function renderLiveAnomalies(rows) {
     return;
   }
   const comboCol = rows.some((e) => e.delta_combo != null);
-  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>獨贏側</th><th>ΔPLA</th>'
+  let html = '<table><thead><tr><th>馬</th><th>時間</th><th>合計</th><th>ΔWIN</th><th>ΔPLA</th>'
     + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>大額</th><th>獨贏落飛</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.horse + '</td><td>' + shortTime(e.t) + '</td><td class="mono">'
@@ -5014,7 +5014,7 @@ function renderIntervalTable(rows, emptyText, fin) {
     return '<p class="empty">' + (emptyText || '此區間尚無可用賠率馬匹') + '</p>';
   }
   const comboCol = rows.some((e) => e.delta_combo != null);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>區間合計</th><th>獨贏側</th><th>ΔPLA</th>'
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th>'
     + (comboCol ? '<th>Δ連贏+位置Q</th>' : '') + '<th>佔區間ΔP</th><th>累計參考</th><th>賠率</th></tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td class="mono">'
@@ -5476,7 +5476,7 @@ function renderCheckpoints(tabsId, metaId, boardId, board, selectedLabel, onLabe
     '實際時間 ' + shortTime(checkpointSampleTime(frame)),
     off,
     staleSampleZh(frame),
-    board.scoring_version && board.scoring_version !== 4 ? '舊版計分' : '',
+    board.scoring_version && board.scoring_version !== 5 ? '舊版計分' : '',
     '金額單位：萬',
     '區間ΔP ' + moneyWan(frame.delta_pool),
     '累計ΔP參考 ' + moneyWan(frame.cum_delta_pool),
@@ -5513,7 +5513,7 @@ function renderCumulativeCheckpoints(tabsId, metaId, boardId, board, selectedLab
   }
   const fin = histFinish(boardId);
   const comboCol = rows.some((e) => e.delta_combo != null || e.cum_combo != null);
-  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計合計</th><th>獨贏側</th><th>ΔPLA</th>'
+  let html = '<table><thead><tr><th>#</th><th>馬</th>' + finishHead(fin) + '<th>累計合計</th><th>ΔWIN</th><th>ΔPLA</th>'
     + (comboCol ? '<th>連贏+位置Q</th>' : '') + '</tr></thead><tbody>';
   rows.forEach((e) => {
     html += '<tr><td>' + e.rank + '</td><td>' + e.horse + '</td>' + finishCell(fin, e.horse) + '<td>'
@@ -5886,7 +5886,7 @@ function render(data) {
     '<span>狀態 <strong>' + lifeLabel + '</strong></span>' +
     '<span>金額單位：萬</span>' +
     '<span>Δ合計 <strong class="mono">' + moneyWan(data.delta_pool) + '</strong></span>' +
-    (data.delta_pool_win != null ? '<span>獨贏側 <strong class="mono">' + moneyWan(data.delta_pool_win) + '</strong></span>' : '') +
+    (data.delta_pool_win != null ? '<span>ΔWIN <strong class="mono">' + moneyWan(data.delta_pool_win) + '</strong></span>' : '') +
     (data.delta_pool_pla != null ? '<span>ΔPLA <strong class="mono">' + moneyWan(data.delta_pool_pla) + '</strong></span>' : '');
   // Consumer board: hide flags that are pure tech noise; keep meaningful ones
   const noisy = new Set(['need_more_snapshots']);
@@ -5928,7 +5928,7 @@ function paintIntervalBoard(data, replay) {
   }
   const comboCol = rows.some((e) => e.delta_combo != null);
   let html = '<table><thead><tr>'
-    + '<th>#</th><th>馬</th><th>區間合計</th><th>獨贏側</th><th>ΔPLA</th>'
+    + '<th>#</th><th>馬</th><th>區間合計</th><th>ΔWIN</th><th>ΔPLA</th>'
     + (comboCol ? '<th>Δ連贏+位置Q</th>' : '')
     + '<th>$/s</th><th>佔 ΔP</th><th>賠率</th><th>賠率動向</th>'
     + '</tr></thead><tbody>';
@@ -6481,7 +6481,7 @@ function renderStatsOverview() {
 function statsLagText(data) {
   const lag = (data.nodes || []).filter((n) => n.lag_zh && n.reached !== false)
     .map((n) => (n.label_zh || n.label) + ' ' + n.lag_zh);
-  if (data.scoring_version && data.scoring_version !== 4) lag.unshift('舊版計分');
+  if (data.scoring_version && data.scoring_version !== 5) lag.unshift('舊版計分');
   return lag.length ? ' · ' + lag.join(' · ') : '';
 }
 

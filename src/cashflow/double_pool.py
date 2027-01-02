@@ -6,9 +6,8 @@ method as the win pool: ``1 / win odds``, normalized, times that pool.
 孖寶下 splits the previous race's pool with this race's win odds.
 The two legs are separate. They are never added together.
 
-If 孖寶 is later added to an official index, its pool must be folded into the
-win pool. It must not be scored as an independent pool. This module does not
-change official scoring.
+孖寶 stays independent: it is not folded into the win pool and is not part of
+official scoring.
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from .seal import sealed_view
 
 ESTIMATE_ZH = "估算"
 HINT_ZH = (
-    "正式資金指數的獨贏側已含孖寶。孖寶上、孖寶下仍是分邊展示。"
+    "孖寶獨立，不計入正式資金指數。孖寶上、孖寶下分邊展示。"
     "孖寶彩池是已保存的總額。每匹馬的孖寶上和孖寶下都參照該場獨贏賠率拆分："
     "用 1／賠率 正規化後，乘以對應的孖寶彩池。"
     "孖寶上用本場彩池，孖寶下用上一場彩池。兩邊各自加總等於各自的彩池，不要相加。"

@@ -654,7 +654,7 @@ def test_settled_returns_resettle_when_seal_anchor_moves(tmp_path):
                        "races": {"1": _official_race(1, "1", 40.0), "2": _official_race(2, "1", 40.0)}})
     settle_day(store, results, returns, 574)
     before = returns.load(574)["races"]["1"]
-    assert before["scoring_version"] == 4
+    assert before["scoring_version"] == 5
 
     last = store.load_scene(1)[-1]
     moved = replace(last, fetched_at="2026-12-26T12:40:00+08:00", pool={"WIN": 5000.0, "PLA": 3000.0})
