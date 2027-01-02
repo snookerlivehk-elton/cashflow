@@ -513,9 +513,7 @@ PAGE_HTML = """<!DOCTYPE html>
     background: linear-gradient(135deg, #f0b429 0%, #ef7a45 55%, #e25b6a 100%);
     color: #fff; font: inherit; font-weight: 800; font-size: 0.92rem;
   }
-  .index-top6-tag { cursor: default; gap: 0.4rem; }
-  .index-top6-kind { padding: 0.15rem 0.4rem; border-radius: 999px; background: rgba(255, 255, 255, 0.92); color: #b8432f; font-size: 0.75rem; }
-  #poolIntervalBase > .fund-summary { position: sticky; left: 0; }
+  .index-top6-tag { cursor: default; }
   .fund-index-btn .chev { font-size: 0.72rem; line-height: 1; }
   .fund-index-menu {
     position: absolute; z-index: 4; top: calc(100% + 0.3rem); left: 0;
@@ -1022,7 +1020,6 @@ PAGE_HTML = """<!DOCTYPE html>
       <h2>區間資金指數</h2>
       <p class="hint">按最近一次彩池或賠率有變動的相鄰幀排名。全彩池流入＝獨贏側＋位置，有組合賠率時再加連贏和位置Q。獨贏側是獨贏加孖寶，孖寶按獨贏賠率拆分，不單獨計分。缺少組合賠率時仍按獨贏側＋位置。新快照若池子和賠率都沒變，排序保持上一輪。列出本場每一匹有可用賠率的馬，包括零與負流入。名次 1 在最上。封盤後只留封盤前最後一個有變動的間隔，不加總。賠率動向中，落飛是獨贏賠率下跌，回飛是獨贏賠率上升。已封盤場次可用時間軸回看當時的區間資金和累計名次。</p>
       <div class="cp-meta" id="liveIntervalMeta"></div>
-      <div class="fund-summary" id="intervalTop6"></div>
       <div id="board"><p class="empty">載入中…</p></div>
       <div class="interval-cum" id="intervalCum">
         <h3>累計名次指數<span id="intervalCumTitle"></span></h3>
@@ -4014,9 +4011,7 @@ function bindPoolIndex() {
     alt.id = view.prefix + 'Alt';
     alt.className = 'pool-index';
     alt.innerHTML = '<p class="pool-note" id="' + view.prefix + 'Hint"></p><div class="cp-meta" id="'
-      + view.prefix + 'Meta"></div>'
-      + (cum ? '<div class="fund-summary" id="poolIntervalTop6"></div>' : '')
-      + '<div id="' + view.prefix + 'Board"></div>';
+      + view.prefix + 'Meta"></div><div id="' + view.prefix + 'Board"></div>';
     if (cum) {
       const nav = document.createElement('div');
       nav.id = 'indexTimeline';
@@ -4032,7 +4027,6 @@ function resetPoolIndex(scope) {
   if (scope === 'live') {
     state.liveRankPoints = null; st.baseError = false; resetIndexFrames();
     indexPlaces.key = ''; indexPlaces.places = {};
-    setIndexTop6('intervalTop6', null); setIndexTop6('poolIntervalTop6', null);
   }
   renderPoolIndex(scope);
 }
@@ -4149,7 +4143,7 @@ function paintLiveInterval() {
   if (frame) paintIntervalBoard(frame[''].interval, true);
   else if (state.liveBoard) paintIntervalBoard(state.liveBoard, false);
 }
-const indexPlaces = { key: '', places: {}, at: 0, rows: { intervalTop6: null, intervalCumTop6: null } };
+const indexPlaces = { key: '', places: {}, at: 0, rows: { intervalCumTop6: null } };
 function loadIndexPlaces() {
   const src = state.liveRankPoints || state.liveBoard;
   if (!src || src.date_id == null || Number(src.scene_num) !== Number(state.scene)) return;
@@ -4163,11 +4157,10 @@ function loadIndexPlaces() {
     .then((data) => {
       if (!data || indexPlaces.key !== key) return;
       indexPlaces.places = data.places || {};
-      paintIndexTop6('intervalTop6');
       paintIndexTop6('intervalCumTop6');
     }).catch(() => {});
 }
-// Same picks as the funds table: first six, and only positive 累計名次 points.
+// Same picks as the funds table: first six with positive 累計名次 points.
 function setIndexTop6(id, rows) {
   indexPlaces.rows[id] = rows && rows.length ? rows : null;
   paintIndexTop6(id);
@@ -4177,15 +4170,14 @@ function paintIndexTop6(id) {
   if (!box) return;
   const rows = indexPlaces.rows[id];
   if (!rows) { box.innerHTML = ''; return; }
-  const cum = id === 'intervalCumTop6';
   const places = indexPlaces.places;
   const has = Object.keys(places).length > 0;
   const label = intervalPoolLabel(poolIndexState.live.pool);
-  const picks = rows.filter((r) => r && r.horse != null && (!cum || Number(r.points) > 0)).slice(0, 6)
+  const picks = rows.filter((r) => r && r.horse != null && Number(r.points) > 0).slice(0, 6)
     .map((r) => fundPickHtml({ horse: r.horse, finish_place: places[String(r.horse)] }, has, false)).join('')
     || '<span class="fund-pick">—</span>';
   box.innerHTML = '<div class="fund-summary-row"><span class="fund-index-btn index-top6-tag">' + label
-    + '排名指數<span class="index-top6-kind">' + (cum ? '累計' : '區間') + '</span></span><span class="fund-picks">' + picks + '</span></div>';
+    + '排名指數</span><span class="fund-picks">' + picks + '</span></div>';
 }
 function renderIntervalCum() {
   setIndexTop6('intervalCumTop6', null);
@@ -4228,7 +4220,6 @@ function renderPoolIndex(scope) {
     if (!st.pool) return;
     const boardId = view.prefix + 'Board', metaId = view.prefix + 'Meta';
     const box = $(boardId), meta = $(metaId), hint = $(view.prefix + 'Hint');
-    if (view.kind === 'interval') setIndexTop6('poolIntervalTop6', null);
     meta.textContent = '';
     hint.textContent = '';
     if (scope === 'hist' && (state.histDateId == null || state.histScene == null)) {
@@ -4255,7 +4246,6 @@ function renderPoolIndex(scope) {
       meta.textContent = pool.label + ' · ' + meta.textContent.replace('參考', '展示');
       return;
     }
-    setIndexTop6('poolIntervalTop6', rows);
     meta.textContent = pool.label + ' · 相鄰幀 ' + shortTime(part.window.t1) + ' → ' + shortTime(part.window.t2)
       + ' · 金額單位：萬 · 區間ΔP ' + moneyWan(part.delta_pool);
     let html = '<table><thead><tr><th>#</th><th>馬</th><th>' + pool.label + '流入</th><th>佔 ΔP</th><th>$/s</th><th>'
@@ -5661,7 +5651,6 @@ function render(data) {
 }
 function paintIntervalBoard(data, replay) {
   const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
-  setIndexTop6('intervalTop6', rows);
   const boardBox = $('board');
   const metaBox = $('liveIntervalMeta');
   const win = data.window || {};
